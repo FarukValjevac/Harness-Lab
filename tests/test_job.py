@@ -1,0 +1,99 @@
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from harness.agent import RunResult
+from harness.config import Config, HarnessConfig, SandboxConfig
+from harness.guides import TaskSpec
+from harness.job import Job, git
+from harness.model import FakeModel, call, say
+from harness.session import run_job, run_session
+from harness.tools.files import Workspace
+from harness.tools.shell import LocalRunner
+
+CONFIG = Config(
+    sandbox=SandboxConfig(kind="local"),
+    harness=HarnessConfig(checks=[], reviewer=False, check_after_edit=False),
+)
+
+
+def spec(id: str) -> TaskSpec:
+    return TaskSpec(id=id, goal=f"Create the file {id}.py", acceptance=["the file exists"])
+
+
+@pytest.fixture
+def job(tmp_path: Path) -> Job:
+    (tmp_path / "README.md").write_text("practice\n")
+    job = Job(tmp_path)
+    job.start([spec("one"), spec("two")])
+    return job
+
+
+def log(job: Job) -> list[str]:
+    return git(job.root, "log", "--format=%s").stdout.split("\n")[:-1]
+
+
+def test_features_pass_get_committed_and_noted(job: Job) -> None:
+    model = FakeModel(
+        [
+            call("write_file", path="one.py", content="x = 1\n"),
+            say("created one.py"),
+            call("write_file", path="two.py", content="y = 2\n"),
+            say("created two.py"),
+        ]
+    )
+    summary = run_job(job, CONFIG, model, runner=LocalRunner())
+    assert summary.passed == ["one", "two"] and not summary.failed
+    assert [f.passes for f in job.features()] == [True, True]
+    assert log(job) == [
+        "feat(two): Create the file two.py",
+        "feat(one): Create the file one.py",
+        "chore: starting point for the harness",
+    ]
+    assert "one · passed\ncreated one.py" in job.progress_file.read_text()
+    assert ".harness" not in git(job.root, "ls-files").stdout
+
+
+def test_second_session_sees_notes_and_commits(job: Job) -> None:
+    model = FakeModel([call("write_file", path="one.py", content="x = 1\n"), say("did one"), say("did two")])
+    run_job(job, CONFIG, model, runner=LocalRunner())
+    second_task = model.calls[2][1]["content"]
+    assert "Notes from earlier sessions" in second_task and "did one" in second_task
+    assert "feat(one): Create the file one.py" in second_task
+
+
+def test_memory_can_be_switched_off(job: Job) -> None:
+    config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"memory": False})})
+    model = FakeModel([say("did one"), say("did two")])
+    run_job(job, config, model, runner=LocalRunner())
+    assert "Notes from earlier sessions" not in model.calls[1][1]["content"]
+
+
+def test_failed_feature_is_discarded_and_job_resumes(job: Job) -> None:
+    def fails(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / "half-done.py").write_text("oops")
+        return RunResult("max_steps", reason="step limit")
+
+    summary = run_job(job, CONFIG, FakeModel([]), session=fails, runner=LocalRunner())
+    assert summary.failed == ["one"] and summary.remaining == ["two"]
+    assert not (job.root / "half-done.py").exists()
+    assert job.features()[0].attempts == 1 and not job.features()[0].passes
+
+    model = FakeModel([say("one"), say("two")])
+    assert run_job(job, CONFIG, model, runner=LocalRunner()).passed == ["one", "two"]
+
+
+def test_agent_cannot_touch_job_state_or_git(job: Job) -> None:
+    model = FakeModel(
+        [
+            call("write_file", path=".harness/features.json", content="[]"),
+            call("read_file", path=".git/config"),
+            say("done"),
+        ]
+    )
+    result = run_session(spec("one"), Workspace(job.root), CONFIG, model, runner=LocalRunner())
+    errors = [m["content"] for m in result.messages if m["role"] == "tool"]
+    assert all("managed by the harness" in e for e in errors)
+    assert len(json.loads(job.features_file.read_text())) == 2

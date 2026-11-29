@@ -80,6 +80,10 @@ class HarnessConfig(Strict):
     """A second agent reviews the finished work against a rubric and can send it back."""
     review_rounds: int = 2
     """How often the reviewer may reject before the work is accepted anyway (and marked as such)."""
+    memory: bool = True
+    """Give each session the progress notes and recent commits of earlier sessions."""
+    max_steps: int = 40
+    max_minutes: float = 15.0
 
 
 class Config(Strict):
