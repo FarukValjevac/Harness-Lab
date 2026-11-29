@@ -152,7 +152,7 @@ Tests use a scripted fake model and never call a real model or the network. The 
 
 ## Background
 
-- [Harness engineering: the work around the model](https://farukvaljevac.at/blog/harness-engineering/), the blog post behind this project
+- [Harness engineering: the work around the model](https://faruk-valjevac.at/blog/harness-engineering/), the blog post behind this project
 - Mitchell Hashimoto, [My AI Adoption Journey](https://mitchellh.com/writing/my-ai-adoption-journey), on engineering the harness
 - OpenAI, [Harness engineering: leveraging Codex in an agent-first world](https://openai.com/index/harness-engineering/)
 - Birgitta Böckeler, [Harness engineering for coding agent users](https://martinfowler.com/articles/exploring-gen-ai/harness-engineering.html), on guides and sensors
