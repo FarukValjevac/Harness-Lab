@@ -58,6 +58,18 @@ class RunResult:
         return self.status == "done"
 
 
+MAX_HISTORY_CHARS = 1_500
+"""Long prose from the model (often repetition) is cut in the history so the context stays useful."""
+
+
+def trimmed(message: Message) -> Message:
+    content = message.get("content") or ""
+    if len(content) <= MAX_HISTORY_CHARS:
+        return message
+    cut = len(content) - MAX_HISTORY_CHARS
+    return {**message, "content": f"{content[:MAX_HISTORY_CHARS]}\n… [{cut} characters of your reply cut]"}
+
+
 def _ignore(event: str, data: dict[str, Any]) -> None:
     pass
 
@@ -100,7 +112,7 @@ def run_agent(
                 "completion_tokens": reply.usage.completion_tokens,
             },
         )
-        messages.append(reply.as_message())
+        messages.append(trimmed(reply.as_message()))
 
         if not reply.tool_calls:
             if not reply.content.strip():

@@ -97,3 +97,13 @@ def test_giving_the_same_rejected_answer_again_is_called_out() -> None:
     assert "same answer again" not in model.calls[1][-1]["content"]
     assert "same answer again" in model.calls[2][-1]["content"]
     assert result.last_feedback.startswith("wrong")
+
+
+def test_long_replies_are_cut_in_the_history() -> None:
+    from harness.agent import MAX_HISTORY_CHARS
+
+    long = "its " * 2000
+    result, model = run([say(long), say("5")], gate=lambda a: None if a == "5" else "no")
+    assert result.ok
+    kept = model.calls[1][2]["content"]
+    assert len(kept) < MAX_HISTORY_CHARS + 100 and "of your reply cut" in kept
