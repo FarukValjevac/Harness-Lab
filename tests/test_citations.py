@@ -89,7 +89,7 @@ def test_research_job_is_gated_by_citations_and_saved(tmp_path: Path) -> None:
 
     summary = run_job(job, config, model, session=session)
     assert summary.passed == ["ada"]
-    assert "no 'Sources:' section" in model.calls[1][-1]["content"]
+    assert "you have not read any source yet" in model.calls[1][-1]["content"]
     saved = (tmp_path / "research" / "ada.md").read_text()
     assert saved.startswith("# Who was Ada Lovelace?") and "[1] https://en.wikipedia.org" in saved
 

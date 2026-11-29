@@ -1,0 +1,5 @@
+# The model the harness uses: qwen2.5-coder 3B with a fixed 8192-token context window.
+# Ollama's default is 4096 tokens and it silently drops the start of longer prompts.
+# Create it once with: ollama create harness-coder -f Modelfile
+FROM qwen2.5-coder:3b
+PARAMETER num_ctx 8192

@@ -112,8 +112,9 @@ def run_eval(
                 run_dir = out / eval_config.name / (task.id if repeat == 1 else f"{task.id}-{n}")
                 outcome = run_one(suite, task, eval_config, config, model, run_dir, runner, session)
                 outcomes.append(outcome)
+                # saved after every run, so stopping the eval keeps everything finished so far
+                (out / "results.json").write_text(json.dumps([asdict(o) for o in outcomes], indent=1))
                 progress(outcome)
-    (out / "results.json").write_text(json.dumps([asdict(o) for o in outcomes], indent=1))
     return outcomes
 
 

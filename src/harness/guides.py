@@ -74,8 +74,18 @@ def available_docs(ws: Workspace) -> list[str]:
     return sorted(p.stem for p in folder.glob("*.md")) if folder.is_dir() else []
 
 
+RESEARCH_FORMAT = (
+    "# Answer format\n"
+    "Write short paragraphs. End every paragraph with citations like [1] or [1][2].\n"
+    "Finish with a sources section, one fetched URL per line:\n\n"
+    "Sources:\n[1] https://en.wikipedia.org/wiki/Example\n[2] https://example.org/page"
+)
+
+
 def system_prompt(ws: Workspace, kind: Kind, guides: bool = True) -> str:
     parts = [ROLES[kind]]
+    if kind == "research":  # the workspace map is about code; the research guide is the answer format
+        return "\n\n".join([*parts, RESEARCH_FORMAT] if guides else parts)
     agents_md = ws.root / "AGENTS.md"
     if guides and agents_md.is_file():
         parts.append(f"# Workspace guide (AGENTS.md)\n{agents_md.read_text().strip()}")

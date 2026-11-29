@@ -84,3 +84,19 @@ def test_docker_sandbox_has_no_network(tmp_path: Path) -> None:
     outcome = runner.run(["python", "net.py"], tmp_path, 120)
     assert outcome.exit_code == 0 and outcome.output.strip() == "offline"
     assert runner.run(["pytest", "--version"], tmp_path, 60).exit_code == 0
+
+
+def test_docker_mounts_the_absolute_workspace_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[str]] = []
+
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "ws").mkdir()
+    runner = DockerRunner(SandboxConfig())
+    runner._image_ready = True
+    runner.run(["ls"], Path("ws"), 5)
+    assert f"{(tmp_path / 'ws').resolve()}:/workspace" in seen[0]

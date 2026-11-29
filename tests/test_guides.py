@@ -59,3 +59,9 @@ def test_invalid_specs_fail_clearly(tmp_path: Path, content: str, message: str) 
     path.write_text(content)
     with pytest.raises(SpecError, match=message):
         load_task(path)
+
+
+def test_research_guide_is_the_answer_format_not_the_code_map(ws: Workspace) -> None:
+    prompt = system_prompt(ws, "research")
+    assert "Sources:\n[1]" in prompt and "- src/: code" not in prompt
+    assert "Sources:" not in system_prompt(ws, "research", guides=False)

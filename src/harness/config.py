@@ -23,10 +23,12 @@ class Strict(BaseModel):
 
 class ModelConfig(Strict):
     provider: Provider = "ollama"
-    model: str = "qwen2.5-coder:3b"
+    model: str = "harness-coder"
     base_url: str | None = None
     api_key_env: str | None = None
     temperature: float = 0.2
+    max_tokens: int = 1500
+    """Cap on one reply. Small models sometimes never stop writing; without a cap one reply can take minutes."""
     timeout_s: float = 300.0
 
     def url(self) -> str:
@@ -92,8 +94,8 @@ class HarnessConfig(Strict):
     max_minutes: float = 15.0
     context_reset: bool = True
     """Start a fresh session with a handoff note before the context window overflows."""
-    context_tokens: int = 4096
-    """The model's context window. Ollama defaults to 4096; raise both with OLLAMA_CONTEXT_LENGTH (see README)."""
+    context_tokens: int = 8192
+    """The model's context window. Must match OLLAMA_CONTEXT_LENGTH; Ollama alone defaults to 4096 (see README)."""
     reset_at: float = 0.75
     max_resets: int = 3
 

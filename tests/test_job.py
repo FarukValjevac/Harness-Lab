@@ -121,7 +121,9 @@ def test_context_reset_hands_off_to_a_fresh_session(job: Job) -> None:
     assert len(fresh) == 2  # a new conversation, not the old transcript
     assert "Created one.py; still need to double-check it." in fresh[1]["content"]
     assert "Uncommitted work in progress" in fresh[1]["content"] and "one.py" in fresh[1]["content"]
-    assert "handoff after a context reset (1/3)" in job.progress_file.read_text()
+    progress = job.progress_file.read_text()
+    assert "handoff after a context reset (1/3)" in progress
+    assert "Harness: this feature is NOT done yet" in progress
 
 
 def test_resets_are_limited(job: Job) -> None:
@@ -149,3 +151,21 @@ def test_workspace_inside_another_repo_gets_its_own_repo(tmp_path: Path) -> None
     assert git(outer, "log", "--format=%s").stdout.split("\n")[0] == "outer"
     assert (outer / "uncommitted.txt").read_text() == "work in progress"
     assert (job.root / ".git").is_dir()
+
+
+def test_broken_work_is_discarded_before_the_next_session(job: Job) -> None:
+    from harness.checks import CHECKS_FAILED
+
+    calls: list[bool] = []
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        calls.append((job.root / "broken.py").exists())
+        if len(calls) == 1:
+            (job.root / "broken.py").write_text("oops")
+            return RunResult("reset", answer="Done!", last_feedback=f"{CHECKS_FAILED}\n## pytest failed")
+        return RunResult("done", answer="fixed")
+
+    summary = run_job(job, CONFIG, FakeModel([]), session=session, runner=LocalRunner())
+    assert summary.passed == ["one", "two"]
+    assert calls[1] is False  # the second session did not inherit the broken file
+    assert "were discarded" in job.progress_file.read_text()
