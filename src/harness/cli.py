@@ -8,6 +8,8 @@ from typing import Any
 
 from harness import __version__
 from harness.config import load_config
+from harness.evals import Outcome, eval_dir, load_configs, run_eval, write_results
+from harness.grading import load_suite
 from harness.guides import SpecError, load_task
 from harness.job import Job
 from harness.model import ModelError, create_model
@@ -28,6 +30,14 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--task", type=Path, action="append", default=[], help="task spec (.toml); repeat for more")
     run.add_argument("--resume", action="store_true", help="continue the job already in the workspace")
     run.add_argument("--runs", type=Path, default=Path("runs"), help="where traces are written (default: runs/)")
+    ev = commands.add_parser("eval", help="run the task suite under several harness configurations")
+    ev.add_argument("--suite", type=Path, default=Path("practice"), help="task suite (default: practice/)")
+    ev.add_argument("--configs", type=Path, default=Path("evals.toml"), help="configurations to compare")
+    ev.add_argument("--only", default="", help="comma-separated config names, e.g. bare,full")
+    ev.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
+    ev.add_argument("--repeat", type=int, default=1, help="runs per task and config")
+    ev.add_argument("--runs", type=Path, default=Path("runs"))
+    ev.add_argument("--results", type=Path, default=Path("results"))
     trace = commands.add_parser("trace", help="turn a run's trace into one HTML page")
     trace.add_argument("path", type=Path, help="a run directory or its trace.jsonl")
     return parser
@@ -83,12 +93,35 @@ def ping() -> int:
     return 0
 
 
+def evaluate(args: argparse.Namespace) -> int:
+    def split(value: str) -> list[str] | None:
+        return [v.strip() for v in value.split(",") if v.strip()] or None
+
+    config = load_config()
+    suite = load_suite(args.suite)
+    configs = load_configs(args.configs, config.harness, split(args.only))
+    out = eval_dir(args.runs, config.model.model)
+    print(f"{len(configs)} configs × {len(suite.tasks(split(args.tasks)))} tasks × {args.repeat} · traces in {out}")
+
+    def progress(o: Outcome) -> None:
+        mark = "✓" if o.passed else "✗"
+        print(f"  {mark} {o.config:<12} {o.task:<20} {o.steps:>3} steps {o.seconds:>6.0f}s  {o.detail}")
+
+    outcomes = run_eval(
+        suite, configs, config, create_model(config.model), out, split(args.tasks), args.repeat, progress=progress
+    )
+    print(f"\nresults: {write_results(outcomes, config.model.model, args.results)}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "ping":
         return ping()
     if args.command == "run":
         return run(args.workspace, args.task, args.resume, args.runs)
+    if args.command == "eval":
+        return evaluate(args)
     if args.command == "trace":
         path = args.path / "trace.jsonl" if args.path.is_dir() else args.path
         if not path.is_file():

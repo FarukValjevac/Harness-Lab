@@ -1,0 +1,60 @@
+from pathlib import Path
+from typing import Any
+
+from harness.agent import RunResult
+from harness.config import Config, HarnessConfig, SandboxConfig
+from harness.evals import Outcome, load_configs, results_table, run_eval
+from harness.grading import apply_edits, load_suite
+from harness.model import FakeModel
+from harness.tools.files import Workspace
+from harness.tools.shell import LocalRunner
+
+ROOT = Path(__file__).parent.parent
+SUITE = load_suite(ROOT / "practice")
+
+
+def test_configs_override_the_base_harness() -> None:
+    configs = {c.name: c.harness for c in load_configs(ROOT / "evals.toml", HarnessConfig())}
+    assert configs["full"] == HarnessConfig()
+    assert configs["bare"].checks == [] and not configs["bare"].reviewer and not configs["bare"].guides
+    assert configs["no-reviewer"].checks == HarnessConfig().checks and not configs["no-reviewer"].reviewer
+    assert [c.name for c in load_configs(ROOT / "evals.toml", HarnessConfig(), only=["bare"])] == ["bare"]
+
+
+def test_eval_runs_grades_and_counts_crashes(tmp_path: Path) -> None:
+    def solve(spec: Any, ws: Workspace, *args: Any, **kwargs: Any) -> RunResult:
+        if spec.id == "slugify":
+            apply_edits(ws.root, SUITE.solution("slugify"))
+        if spec.id == "roman":
+            raise RuntimeError("model went away")
+        return RunResult("done", answer="done")
+
+    config = Config(sandbox=SandboxConfig(kind="local"))
+    configs = load_configs(ROOT / "evals.toml", config.harness, only=["bare"])
+    outcomes = run_eval(
+        SUITE,
+        configs,
+        config,
+        model=FakeModel([]),
+        out=tmp_path,
+        tasks=["slugify", "chunk", "roman"],
+        runner=LocalRunner(),
+        session=solve,
+    )
+    assert [(o.task, o.passed) for o in outcomes] == [("chunk", False), ("roman", False), ("slugify", True)]
+    assert outcomes[1].detail == "crash: RuntimeError: model went away"
+    assert (tmp_path / "results.json").exists()
+    assert (tmp_path / "bare" / "slugify" / "trace.jsonl").exists()
+
+
+def test_results_table() -> None:
+    outcomes = [
+        Outcome("bare", "a", "code", False, "", 10, 60),
+        Outcome("bare", "r", "research", False, "", 4, 60),
+        Outcome("full", "a", "code", True, "", 6, 120),
+        Outcome("full", "r", "research", True, "", 8, 120),
+    ]
+    table = results_table(outcomes, "qwen2.5-coder:3b", date="2026-11-29")
+    assert "| bare | **0/2** (0%) | 0/1 | 0/1 | 7.0 | 1.0 min |" in table
+    assert "| full | **2/2** (100%) | 1/1 | 1/1 | 7.0 | 2.0 min |" in table
+    assert "| a | ✗ | ✓ |" in table
