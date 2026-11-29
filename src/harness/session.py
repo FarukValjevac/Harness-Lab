@@ -119,7 +119,14 @@ def run_job(
         result = session(feature, ws, config, model, runner=runner, extra_context=context, emit=emit)
         if result.status == "reset" and resets < config.harness.max_resets:
             resets += 1  # keep the work in progress; the next session starts from the handoff note
-            job.note(feature.id, f"handoff after a context reset ({resets}/{config.harness.max_resets})", result.answer)
+            facts = "Harness: this feature is NOT done yet; the checks have not passed."
+            if result.last_feedback:
+                facts += f" Last time the work was sent back because:\n{result.last_feedback[:600]}"
+            job.note(
+                feature.id,
+                f"handoff after a context reset ({resets}/{config.harness.max_resets})",
+                f"{result.answer}\n\n{facts}",
+            )
             continue
         resets = 0
         passed = result.ok

@@ -121,7 +121,9 @@ def test_context_reset_hands_off_to_a_fresh_session(job: Job) -> None:
     assert len(fresh) == 2  # a new conversation, not the old transcript
     assert "Created one.py; still need to double-check it." in fresh[1]["content"]
     assert "Uncommitted work in progress" in fresh[1]["content"] and "one.py" in fresh[1]["content"]
-    assert "handoff after a context reset (1/3)" in job.progress_file.read_text()
+    progress = job.progress_file.read_text()
+    assert "handoff after a context reset (1/3)" in progress
+    assert "Harness: this feature is NOT done yet" in progress
 
 
 def test_resets_are_limited(job: Job) -> None:
