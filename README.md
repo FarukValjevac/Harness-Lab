@@ -1,14 +1,159 @@
 # harness-lab
 
-A small, readable agent harness that makes free local models do real work, and measures how much each part of the harness helps.
+A small, readable agent harness that makes a free local model do real work, and measures how much each part of the harness helps.
 
-> Agent = model + harness. This repository is about the harness.
+> **Agent = model + harness.** The model writes the code. The harness decides what the model sees, what it may do, how its work is checked, and what happens when it goes wrong. This repository is about the harness.
 
+Everything runs on your own machine with free tools: a 3B coding model in [Ollama](https://ollama.com), a Docker sandbox, plain Python. No API keys, no agent framework, about 2,600 lines you can read in an afternoon.
+
+## Why
+
+A small model on its own guesses file contents, repeats the same failing edit forty times and calls the job done when it isn't. The same model inside a good harness reads before it edits, gets told when tests fail, is stopped when it loops, and is checked by a reviewer before anything is committed.
+
+The [evals](#results) compare the bare model with the full harness, and with the full harness minus one part at a time, on the same tasks.
+
+## How it works
+
+```mermaid
+flowchart LR
+    T[Task spec] --> S[Session]
+    G["Guides<br/>AGENTS.md map · docs on request"] --> S
+    S <--> L["Agent loop<br/>model ↔ tools"]
+    L <--> Tools["Tools<br/>files · search · sandboxed commands · web"]
+    L -- "I'm done" --> C{"Checks<br/>ruff · mypy · pytest · imports · citations"}
+    C -- fail: report --> L
+    C -- pass --> R{"Reviewer<br/>rubric, no tools"}
+    R -- reject: reasons --> L
+    R -- approve --> J["Job<br/>mark passed · commit · progress note"]
+    L -- context full --> H[Handoff note] --> S
+    L -. every event .-> Tr[Trace] --> E[Evals · lessons]
+```
+
+| Part | What it does | Code |
+|---|---|---|
+| **Agent loop** | Model ↔ tools until a final answer or a limit. Stops loops of the same failing call. | [`agent.py`](src/harness/agent.py) |
+| **Tools** | File and search tools locked to the workspace; commands only from an allowlist, in a Docker container without network; Wikipedia search and page fetching that refuses local addresses. | [`tools/`](src/harness/tools) |
+| **Guides** | A short `AGENTS.md` map in the prompt, longer docs only on request, validated task specs. | [`guides.py`](src/harness/guides.py) |
+| **Checks** | ruff, mypy, pytest and architecture rules run when the agent says it is done; failures go back as a short report. Fast checks also run after every edit. | [`checks.py`](src/harness/checks.py) |
+| **Citations** | Research answers must cite fetched sources, and quotes must really be on the page. | [`citations.py`](src/harness/citations.py) |
+| **Reviewer** | A second agent with a fixed rubric sees only the task and the diff and can send the work back. | [`reviewer.py`](src/harness/reviewer.py) |
+| **Memory** | A feature list only the harness can mark as passed, progress notes, one commit per feature, resumable jobs. | [`job.py`](src/harness/job.py) |
+| **Context reset** | Before the context window overflows, the agent writes a handoff note and a fresh session continues. | [`agent.py`](src/harness/agent.py), [`session.py`](src/harness/session.py) |
+| **Traces** | Every event as JSON lines, secrets removed, viewable as one HTML page. | [`trace.py`](src/harness/trace.py) |
+| **Evals** | A practice project with 8 coding and 4 research tasks, hidden graders, and a runner that compares harness configurations. | [`evals.py`](src/harness/evals.py), [`grading.py`](src/harness/grading.py), [`practice/`](practice) |
+| **Lessons** | Classifies failures across traces and proposes `AGENTS.md` rules for repeated ones; a human accepts them. | [`lessons.py`](src/harness/lessons.py) |
+
+Every part can be switched off in [`harness.toml`](harness.toml). That is how the evals measure what each one adds.
+
+## Quickstart
+
+On a Mac with [Homebrew](https://brew.sh) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) running:
+
+```sh
+brew install uv ollama
+brew services start ollama
+ollama pull qwen2.5-coder:3b          # about 2 GB
+
+git clone https://github.com/FarukValjevac/harness-lab.git
+cd harness-lab
+uv sync
+uv run harness ping                   # checks the model answers
+```
+
+Run the agent on a copy of the practice project:
+
+```sh
+cp -r practice/workspace /tmp/textkit
+uv run harness run /tmp/textkit --task practice/tasks/slugify.toml
+uv run harness trace runs/<the new run>   # open the printed HTML file in a browser
+```
+
+The first command in the sandbox builds a small Docker image with pytest, ruff and mypy; after that, commands start in about a second.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `harness ping` | Checks that the configured model answers. |
+| `harness run WORKSPACE --task T.toml [--task …]` | Starts a job and works through the tasks feature by feature. |
+| `harness run WORKSPACE --resume` | Continues an interrupted job. |
+| `harness eval [--only bare,full] [--tasks …] [--repeat N]` | Runs the task suite for the configurations in [`evals.toml`](evals.toml) and writes a results table to `results/`. |
+| `harness trace RUN_DIR` | Turns a trace into one HTML page. |
+| `harness lessons [RUNS_DIR] [--workspace W]` | Writes `failures.md` and proposes rules for repeated failures. |
+
+## Models
+
+Any server that speaks the OpenAI chat-completions API works. Change [`harness.toml`](harness.toml) or set environment variables:
+
+```sh
+HARNESS_MODEL=qwen2.5-coder:7b uv run harness ping                                    # a bigger local model
+HARNESS_PROVIDER=github HARNESS_MODEL=openai/gpt-4.1-mini GITHUB_TOKEN=$(gh auth token) uv run harness ping
+```
+
+GitHub Models has a free tier for every GitHub account (rate-limited). Local models also run in [LM Studio](https://lmstudio.ai) with `provider = "openai-compatible"` and its `base_url`.
+
+**Context window:** Ollama loads models with 4,096 tokens by default and silently drops the start of longer prompts, including the instructions. The harness hands off to a fresh session at 75% of `context_tokens`. To give the model more room, raise both:
+
+```sh
+launchctl setenv OLLAMA_CONTEXT_LENGTH 8192 && brew services restart ollama
+# and in harness.toml: context_tokens = 8192
+```
+
+## Results
+
+Results are written by `harness eval` to [`results/`](results). The latest run ([`results/2026-11-29-harness-coder.md`](results/2026-11-29-harness-coder.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
+
+| Harness | Passed | Code | Research | Avg steps | Avg time |
+|---|---|---|---|---|---|
+| bare | **0/4** (0%) | 0/3 | 0/1 | 5.2 | 1.4 min |
+| full | **4/4** (100%) | 3/3 | 1/1 | 18.0 | 7.9 min |
+
+| Task | bare | full |
+|---|---|---|
+| fix-word-count | ✗ | ✓ |
+| research-python | ✗ | ✓ |
+| slugify | ✗ | ✓ |
+| title-small-words | ✗ | ✓ |
+
+**What it shows.** The same 3B model fails every task on its own and passes every task inside the harness. The bare model stops early: it averages about five steps and declares the work done before the change is made or tested. Without checks nothing stops it, so the first plain-text reply ends the run. With the full harness it can't finish until ruff, mypy, pytest and the reviewer agree (or, for research, the citation check passes). It takes more steps to get there, and the hidden graders confirm the work.
+
+**What it doesn't show yet.**
+
+- *Which part matters most.* Only `bare` and `full` ran. The single-part ablations in [`evals.toml`](evals.toml) did not, so the gain can't be split between guides, checks, reviewer and context reset.
+- *How it does on new tasks.* These 4 tasks are the ones the first eval run exposed problems on, and the harness was fixed against them ([#43](https://github.com/FarukValjevac/harness-lab/issues/43)). The other 8 tasks in the suite were not run.
+- *How stable it is.* Each task ran once, and the full harness averaged 7.9 minutes against an 8-minute limit per session, so some passes were close to timing out. Expect some variance with `--repeat`.
+- *A fair research comparison.* Without guides the model is never told the `Sources:` answer format that the grader requires, so bare research fails on format, whatever the model knows.
+- *Whether the harness matters more than the model.* Only one model was tested. That claim needs a bigger model running bare as a baseline.
+- *How often the reviewer approved.* After two rejections the reviewer lets the work through. The hidden graders still decide pass or fail, but the run doesn't record how often that happened.
+
+To reproduce: `uv run harness eval --only bare,full --tasks fix-word-count,research-python,slugify,title-small-words`.
+
+## Safety
+
+- Commands run in a throwaway Docker container with `--network none`, memory, CPU and process limits, and a timeout. Only allowlisted programs run; there is no shell.
+- File tools cannot leave the workspace (`..`, absolute paths and symlinks are refused) and cannot touch `.git` or `.harness`.
+- Web tools only fetch public http(s) addresses, so the agent cannot reach your machine or local network.
+- Every workspace gets its own git repository; the harness never commits to or resets a repository it does not own.
+- Traces never contain tokens or keys.
+
+`sandbox.kind = "local"` runs commands directly on your machine without isolation. Only use it with models you trust.
 
 ## Development
 
 ```sh
-uv sync
-uv run harness --help
 uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest
 ```
+
+Tests use a scripted fake model and never call a real model or the network. The one Docker test is skipped when Docker is not running.
+
+## Background
+
+- [Harness engineering: the work around the model](https://farukvaljevac.at/blog/harness-engineering/), the blog post behind this project
+- Mitchell Hashimoto, [My AI Adoption Journey](https://mitchellh.com/writing/my-ai-adoption-journey), on engineering the harness
+- OpenAI, [Harness engineering: leveraging Codex in an agent-first world](https://openai.com/index/harness-engineering/)
+- Birgitta Böckeler, [Harness engineering for coding agent users](https://martinfowler.com/articles/exploring-gen-ai/harness-engineering.html), on guides and sensors
+- Anthropic, [Effective harnesses for long-running agents](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)
+
+## License
+
+[MIT](LICENSE)
