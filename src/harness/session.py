@@ -3,16 +3,20 @@
 from collections.abc import Callable
 from typing import Any
 
-from harness.agent import Emit, Limits, RunResult, run_agent
-from harness.checks import check_after_edit, checks_gate, standard_checks
+import httpx
+
+from harness.agent import Emit, Gate, Limits, RunResult, run_agent
+from harness.checks import CheckResult, check_after_edit, checks_gate, standard_checks
+from harness.citations import citation_gate
 from harness.config import Config
 from harness.guides import TaskSpec, doc_tool, system_prompt, task_prompt
 from harness.job import Job, JobSummary, commit, discard_changes, git, recent_commits
 from harness.model import Model
 from harness.reviewer import all_gates, reviewer_gate, workspace_diff
-from harness.tools import Toolbox
+from harness.tools import Tool, Toolbox
 from harness.tools.files import Workspace, file_tools
 from harness.tools.shell import Runner, command_tool, make_runner
+from harness.tools.web import PageCache, web_tools
 
 
 def memory_context(job: Job) -> str:
@@ -35,33 +39,44 @@ def run_session(
     model: Model,
     *,
     runner: Runner | None = None,
+    web_client: httpx.Client | None = None,
     extra_context: str = "",
     emit: Emit = lambda *_: None,
 ) -> RunResult:
     h = config.harness
-    runner = runner or make_runner(config.sandbox)
-    checks = standard_checks(h.checks, ws, runner) if spec.kind == "code" else []
-    tools = [*file_tools(ws), command_tool(ws, runner, config.sandbox)]
-    if h.guides:
-        tools.append(doc_tool(ws))
-    if h.check_after_edit:
-        tools = check_after_edit(tools, checks)
 
-    def on_checks(results: list[Any]) -> None:
+    def on_checks(results: list[CheckResult]) -> None:
         emit("checks", {"results": [{"name": r.name, "ok": r.ok, "report": r.report} for r in results]})
 
-    gate = all_gates(
-        checks_gate(checks, on_checks) if checks else None,
-        reviewer_gate(
-            model,
-            spec.kind,
-            task_prompt(spec),
-            lambda _: workspace_diff(ws),
-            h.review_rounds,
-            lambda r: emit("review", {"verdict": r.verdict, "reasons": r.reasons}),
-        )
-        if h.reviewer
-        else None,
+    tools: list[Tool]
+    check_gate: Gate | None
+    work: Callable[[str], str]
+    if spec.kind == "research":
+        cache = PageCache()
+        tools = web_tools(cache, web_client)
+        check_gate = citation_gate(cache, on_checks) if "citations" in h.checks else None
+
+        def work(answer: str) -> str:
+            return answer  # the reviewer reads the answer itself
+    else:
+        runner = runner or make_runner(config.sandbox)
+        checks = standard_checks([c for c in h.checks if c != "citations"], ws, runner)
+        tools = [*file_tools(ws), command_tool(ws, runner, config.sandbox)]
+        if h.check_after_edit:
+            tools = check_after_edit(tools, checks)
+        check_gate = checks_gate(checks, on_checks) if checks else None
+
+        def work(answer: str) -> str:
+            return workspace_diff(ws)
+
+    if h.guides:
+        tools.append(doc_tool(ws))
+
+    def on_review(review: Any) -> None:
+        emit("review", {"verdict": review.verdict, "reasons": review.reasons})
+
+    review_gate = (
+        reviewer_gate(model, spec.kind, task_prompt(spec), work, h.review_rounds, on_review) if h.reviewer else None
     )
     task = task_prompt(spec) + (f"\n\n{extra_context}" if extra_context else "")
     return run_agent(
@@ -74,9 +89,15 @@ def run_session(
             max_seconds=h.max_minutes * 60,
             reset_at_tokens=int(h.context_tokens * h.reset_at) if h.context_reset else None,
         ),
-        gate=gate,
+        gate=all_gates(check_gate, review_gate),  # cheap, deterministic checks first
         emit=emit,
     )
+
+
+def save_research(job: Job, feature: TaskSpec, answer: str) -> None:
+    path = job.root / "research" / f"{feature.id}.md"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f"# {feature.goal}\n\n{answer.strip()}\n")
 
 
 def run_job(
@@ -105,6 +126,8 @@ def run_job(
         job.update(feature.id, passed=passed)
         job.note(feature.id, "passed" if passed else f"stopped ({result.status}: {result.reason})", result.answer)
         if passed:
+            if feature.kind == "research":
+                save_research(job, feature, result.answer)
             commit(job.root, f"feat({feature.id}): {feature.goal}")
             summary.passed.append(feature.id)
             continue
