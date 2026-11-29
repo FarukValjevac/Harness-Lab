@@ -12,6 +12,7 @@ from harness.guides import SpecError, load_task
 from harness.job import Job
 from harness.model import ModelError, create_model
 from harness.session import run_job
+from harness.trace import Tracer, fan_out, new_run_dir, write_html
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -26,6 +27,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("workspace", type=Path, help="the directory the agent works in")
     run.add_argument("--task", type=Path, action="append", default=[], help="task spec (.toml); repeat for more")
     run.add_argument("--resume", action="store_true", help="continue the job already in the workspace")
+    run.add_argument("--runs", type=Path, default=Path("runs"), help="where traces are written (default: runs/)")
+    trace = commands.add_parser("trace", help="turn a run's trace into one HTML page")
+    trace.add_argument("path", type=Path, help="a run directory or its trace.jsonl")
     return parser
 
 
@@ -45,7 +49,7 @@ def console(event: str, data: dict[str, Any]) -> None:
         print(f"  ■ {data['status']} after {data['steps']} steps ({data['reason']})")
 
 
-def run(workspace: Path, tasks: list[Path], resume: bool) -> int:
+def run(workspace: Path, tasks: list[Path], resume: bool, runs: Path = Path("runs")) -> int:
     job = Job(workspace.resolve())
     if resume and not job.exists():
         print(f"error: no job in {workspace}; start one with --task", file=sys.stderr)
@@ -60,7 +64,9 @@ def run(workspace: Path, tasks: list[Path], resume: bool) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
     config = load_config()
-    summary = run_job(job, config, create_model(config.model), emit=console)
+    tracer = Tracer(new_run_dir(runs, workspace.resolve().name))
+    summary = run_job(job, config, create_model(config.model), emit=fan_out(console, tracer.emit))
+    print(f"trace: {write_html(tracer.path)}")
     print(f"\npassed: {summary.passed or '-'}  failed: {summary.failed or '-'}  remaining: {summary.remaining or '-'}")
     return 0 if not summary.failed and not summary.remaining else 1
 
@@ -82,6 +88,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "ping":
         return ping()
     if args.command == "run":
-        return run(args.workspace, args.task, args.resume)
+        return run(args.workspace, args.task, args.resume, args.runs)
+    if args.command == "trace":
+        path = args.path / "trace.jsonl" if args.path.is_dir() else args.path
+        if not path.is_file():
+            print(f"error: no trace at {path}", file=sys.stderr)
+            return 2
+        print(write_html(path))
+        return 0
     build_parser().print_help()
     return 0

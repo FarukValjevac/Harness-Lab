@@ -70,6 +70,7 @@ def run_agent(
     messages: list[Message] = [{"role": "system", "content": system}, {"role": "user", "content": task}]
     started = clock()
     last_failure, repeats = "", 0
+    emit("start", {"system": system, "task": task, "model": model.name})
 
     def stop(status: Status, reason: str, steps: int, answer: str = "") -> RunResult:
         emit("stop", {"status": status, "reason": reason, "steps": steps})

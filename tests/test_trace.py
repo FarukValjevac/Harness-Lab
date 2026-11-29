@@ -1,0 +1,38 @@
+from pathlib import Path
+
+from harness.agent import run_agent
+from harness.model import FakeModel, call, say
+from harness.tools import Toolbox
+from harness.tools.files import Workspace, file_tools
+from harness.trace import Tracer, read_trace, redact, render_html, secret_values, write_html
+
+
+def test_trace_records_a_whole_run(tmp_path: Path) -> None:
+    tracer = Tracer(tmp_path / "run", secrets=[])
+    ws = Workspace(tmp_path)
+    model = FakeModel([call("list_files"), call("read_file", path="missing.py"), say("done")])
+    run_agent("look around", model=model, tools=Toolbox(file_tools(ws)), system="sys", emit=tracer.emit)
+    records = read_trace(tracer.path)
+    assert [r["event"] for r in records] == ["start", "model", "tool", "model", "tool", "model", "stop"]
+    assert records[0]["task"] == "look around" and records[0]["system"] == "sys"
+    assert records[4]["ok"] is False and "no such file" in records[4]["output"]
+    assert all("time" in r and "elapsed_s" in r for r in records)
+
+    page = write_html(tracer.path).read_text()
+    assert page.startswith("<!doctype html>") and "<script" not in page
+    assert "3 model calls" in page and "2 tool calls (1 failed)" in page and "stopped: <b>done</b>" in page
+
+
+def test_secrets_never_reach_the_trace(tmp_path: Path) -> None:
+    secrets = secret_values({"GITHUB_TOKEN": "s3cr3t-value", "HOME": "/Users/x", "API_KEY": "short"})
+    assert secrets == ["s3cr3t-value"]
+    tracer = Tracer(tmp_path, secrets=secrets)
+    tracer.emit("tool", {"output": "token s3cr3t-value and ghp_" + "a" * 30, "nested": ["sk-" + "b" * 24]})
+    text = tracer.path.read_text()
+    assert "s3cr3t" not in text and "ghp_" not in text and "sk-b" not in text
+    assert redact({"a": [1, "x"]}, []) == {"a": [1, "x"]}
+
+
+def test_html_escapes_model_output() -> None:
+    page = render_html([{"event": "model", "step": 1, "content": "<script>x</script>", "elapsed_s": 0}], "t")
+    assert "<script>x" not in page and "&lt;script&gt;" in page

@@ -1,0 +1,165 @@
+"""Traces: every event of a run as one JSON line, plus a self-contained HTML view of it.
+
+You can't improve a harness you can't see. The trace is the raw material for evals and for
+learning from failures (see lessons.py).
+"""
+
+import html
+import json
+import os
+import re
+import time
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from harness.agent import Emit
+
+SECRET_PATTERNS = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9-]{20,})")
+SECRET_ENV = re.compile(r"(TOKEN|KEY|SECRET|PASSWORD)", re.IGNORECASE)
+
+
+def secret_values(env: dict[str, str] | None = None) -> list[str]:
+    env = dict(os.environ) if env is None else env
+    return [v for k, v in env.items() if SECRET_ENV.search(k) and len(v) >= 8]
+
+
+def redact(value: Any, secrets: list[str]) -> Any:
+    if isinstance(value, str):
+        for secret in secrets:
+            value = value.replace(secret, "[redacted]")
+        return SECRET_PATTERNS.sub("[redacted]", value)
+    if isinstance(value, dict):
+        return {k: redact(v, secrets) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact(v, secrets) for v in value]
+    return value
+
+
+class Tracer:
+    def __init__(self, run_dir: Path, secrets: list[str] | None = None) -> None:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        self.path = run_dir / "trace.jsonl"
+        self._secrets = secret_values() if secrets is None else secrets
+        self._started = time.monotonic()
+
+    def emit(self, event: str, data: dict[str, Any]) -> None:
+        record = {
+            "time": datetime.now(UTC).isoformat(timespec="seconds"),
+            "elapsed_s": round(time.monotonic() - self._started, 2),
+            "event": event,
+            **data,
+        }
+        with self.path.open("a") as fh:
+            fh.write(json.dumps(redact(record, self._secrets), ensure_ascii=False) + "\n")
+
+
+def new_run_dir(base: Path, label: str) -> Path:
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return base / f"{stamp}-{re.sub(r'[^a-z0-9-]+', '-', label.lower()).strip('-')}"
+
+
+def fan_out(*emits: Emit) -> Emit:
+    def emit(event: str, data: dict[str, Any]) -> None:
+        for e in emits:
+            e(event, data)
+
+    return emit
+
+
+def read_trace(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+# ── HTML view ──────────────────────────────────────────────────────────────────
+
+CSS = """
+body{font:14px/1.5 system-ui,sans-serif;margin:2rem auto;max-width:60rem;padding:0 1rem;
+color:#1d2733;background:#f7f6f2}
+h1{font-size:1.4rem} .meta{color:#5b6878} .ev{border-left:3px solid #c9d2dc;padding:.4rem .8rem;
+margin:.5rem 0;background:#fff}
+.ev.ok{border-color:#2e9e5b} .ev.bad{border-color:#d0453a} .ev.info{border-color:#1f6fb2} .ev.warn{border-color:#d69b13}
+.t{color:#5b6878;font:12px ui-monospace,monospace;margin-right:.6rem} pre{white-space:pre-wrap;margin:.4rem 0;
+font:12px/1.45 ui-monospace,monospace;background:#f1f3f5;padding:.5rem;border-radius:4px;max-height:24rem;overflow:auto}
+summary{cursor:pointer} .stats span{margin-right:1.2rem}
+@media (prefers-color-scheme:dark){body{background:#0d151e;color:#e6edf3}.ev{background:#152230}pre{background:#0d151e}}
+"""
+
+
+def _pre(text: Any) -> str:
+    return f"<pre>{html.escape(str(text))}</pre>"
+
+
+def _row(record: dict[str, Any]) -> tuple[str, str, str]:
+    """(css class, headline, details html)."""
+    e = record["event"]
+    if e == "start":
+        return (
+            "info",
+            "session started",
+            f"<details><summary>system prompt</summary>{_pre(record['system'])}</details>"
+            f"<details open><summary>task</summary>{_pre(record['task'])}</details>",
+        )
+    if e == "feature":
+        return "info", f"feature <b>{html.escape(record['id'])}</b>: {html.escape(record['goal'])}", ""
+    if e == "model":
+        tokens = f"{record.get('prompt_tokens', 0)}+{record.get('completion_tokens', 0)} tokens"
+        text = record.get("content") or ""
+        return "", f"step {record['step']} · model · {tokens}", _pre(text) if text.strip() else ""
+    if e == "tool":
+        args = ", ".join(f"{k}={json.dumps(v, ensure_ascii=False)[:80]}" for k, v in record["arguments"].items())
+        return (
+            "ok" if record["ok"] else "bad",
+            f"step {record['step']} · <b>{html.escape(record['name'])}</b>({html.escape(args)})",
+            f"<details><summary>output</summary>{_pre(record['output'])}</details>",
+        )
+    if e == "checks":
+        ok = all(r["ok"] for r in record["results"])
+        names = ", ".join(f"{r['name']} {'✓' if r['ok'] else '✗'}" for r in record["results"])
+        details = "".join(_pre(f"{r['name']}:\n{r['report']}") for r in record["results"] if not r["ok"])
+        return "ok" if ok else "bad", f"checks: {names}", details
+    if e == "review":
+        reasons = "\n".join(f"- {r}" for r in record["reasons"])
+        return (
+            "ok" if record["verdict"] == "approve" else "bad",
+            f"review: {record['verdict']}",
+            _pre(reasons) if reasons else "",
+        )
+    if e in ("gate", "stuck"):
+        return "warn", e, _pre(record.get("feedback", f"repeated a failing call {record.get('repeats')} times"))
+    if e == "reset":
+        return "warn", f"context reset at {record['prompt_tokens']} tokens", _pre(record["note"])
+    if e == "stop":
+        return (
+            "ok" if record["status"] == "done" else "bad",
+            f"stopped: <b>{record['status']}</b> after {record['steps']} steps ({html.escape(record['reason'])})",
+            "",
+        )
+    return "", html.escape(e), _pre(json.dumps(record, ensure_ascii=False, indent=1))
+
+
+def render_html(records: Iterable[dict[str, Any]], title: str) -> str:
+    records = list(records)
+    steps = sum(1 for r in records if r["event"] == "model")
+    tools = [r for r in records if r["event"] == "tool"]
+    tokens = sum(r.get("prompt_tokens", 0) + r.get("completion_tokens", 0) for r in records if r["event"] == "model")
+    duration = records[-1]["elapsed_s"] if records else 0
+    rows = []
+    for record in records:
+        css, headline, details = _row(record)
+        rows.append(
+            f'<div class="ev {css}"><span class="t">{record.get("elapsed_s", 0):>7.1f}s</span>{headline}{details}</div>'
+        )
+    return (
+        f"<!doctype html><html lang='en'><meta charset='utf-8'><title>{html.escape(title)}</title><style>{CSS}</style>"
+        f"<h1>{html.escape(title)}</h1><p class='stats meta'><span>{steps} model calls</span>"
+        f"<span>{len(tools)} tool calls ({sum(not t['ok'] for t in tools)} failed)</span>"
+        f"<span>{tokens} tokens</span><span>{duration:.0f}s</span></p>{''.join(rows)}</html>"
+    )
+
+
+def write_html(trace: Path) -> Path:
+    out = trace.with_suffix(".html")
+    out.write_text(render_html(read_trace(trace), f"Trace · {trace.parent.name}"))
+    return out
