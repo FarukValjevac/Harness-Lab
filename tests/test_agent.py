@@ -82,3 +82,10 @@ def test_emits_events() -> None:
     events: list[str] = []
     run([call("add", a=2, b=3), say("5")], emit=lambda name, _: events.append(name))
     assert events == ["model", "tool", "model", "stop"]
+
+
+def test_repeating_a_failing_call_triggers_a_change_of_approach() -> None:
+    result, model = run([call("add", a=-1, b=1), call("add", a=-1, b=1), call("add", a=2, b=3), say("5")])
+    assert result.ok
+    assert "same failing call 2 times" in model.calls[2][-1]["content"]
+    assert all("same failing call" not in m.get("content", "") for m in model.calls[1])

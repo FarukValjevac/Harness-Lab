@@ -46,7 +46,8 @@ def test_symlinks_leaving_the_workspace_are_refused(ws: Workspace) -> None:
 
 
 def test_edit_needs_exactly_one_match(ws: Workspace) -> None:
-    assert "not found" in run(ws, "edit_file", path="pkg/app.py", old="nope", new="x")
+    missed = run(ws, "edit_file", path="pkg/app.py", old="nope", new="x")
+    assert "not found" in missed and "return 'hi'" in missed  # shows the real content
     (ws.root / "dup.py").write_text("a\na\n")
     assert "occurs 2 times" in run(ws, "edit_file", path="dup.py", old="a", new="b")
 
