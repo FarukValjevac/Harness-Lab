@@ -25,6 +25,14 @@ CURLY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"
 FORMAT_HELP = "End the answer with a 'Sources:' section listing each source as '[n] URL'."
 
 
+def clean_url(url: str) -> str:
+    """Strip punctuation that ends a sentence, but keep balanced brackets: Python_(programming_language)."""
+    url = url.rstrip(".,;:")
+    while url.endswith(")") and url.count(")") > url.count("("):
+        url = url[:-1].rstrip(".,;:")
+    return url
+
+
 def normalize(text: str) -> str:
     text = text.translate(CURLY)
     return re.sub(r"\s+", " ", text).strip().lower()
@@ -35,7 +43,7 @@ def check_citations(answer: str, cache: PageCache) -> CheckResult:
     if not match:
         return CheckResult("citations", False, f"The answer has no 'Sources:' section. {FORMAT_HELP}")
     body, sources_text = answer[: match.start()], answer[match.end() :]
-    sources = {int(n): url.rstrip(").,") for n, url in SOURCE_LINE.findall(sources_text)}
+    sources = {int(n): clean_url(url) for n, url in SOURCE_LINE.findall(sources_text)}
     if not sources:
         return CheckResult("citations", False, f"The 'Sources:' section lists no sources. {FORMAT_HELP}")
 

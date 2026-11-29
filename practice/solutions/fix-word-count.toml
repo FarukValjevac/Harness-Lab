@@ -1,0 +1,13 @@
+[[edit]]
+file = "src/textkit/core.py"
+old = 'return len(text.split(" "))'
+new = "return len(text.split())"
+
+[[edit]]
+file = "tests/test_core.py"
+new = '''
+
+def test_word_count_handles_runs_of_whitespace() -> None:
+    assert word_count("a  b\nc") == 3
+    assert word_count("") == 0
+'''

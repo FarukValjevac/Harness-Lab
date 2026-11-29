@@ -1,0 +1,4 @@
+# Architecture rule checked by the harness: core stays pure.
+[[imports]]
+module = "textkit.core"
+must_not_import = ["textkit.cli", "sys", "os"]

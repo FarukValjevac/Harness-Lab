@@ -1,0 +1,8 @@
+id = "cli-count"
+goal = "Add a 'count' command to the CLI in src/textkit/cli.py that prints the number of words in the text"
+acceptance = [
+  "python -m textkit count 'one two three' prints 3",
+  "the command uses word_count from core; core must not import the cli",
+  "the usage message lists the new command",
+  "a test for the command is added to tests/test_cli.py",
+]

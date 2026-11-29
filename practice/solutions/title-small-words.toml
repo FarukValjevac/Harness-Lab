@@ -1,0 +1,17 @@
+[[edit]]
+file = "src/textkit/core.py"
+old = '''    """Capitalise every word."""
+    return " ".join(word.capitalize() for word in text.split())'''
+new = '''    """Capitalise every word except small words that are not first."""
+    words = text.split()
+    return " ".join(
+        word if i and word in SMALL_WORDS else word.capitalize() for i, word in enumerate(words)
+    )'''
+
+[[edit]]
+file = "tests/test_core.py"
+new = '''
+
+def test_title_case_keeps_small_words_lowercase() -> None:
+    assert title_case("the lord of the rings") == "The Lord of the Rings"
+'''

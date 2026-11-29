@@ -1,0 +1,7 @@
+id = "roman"
+goal = "Add to_roman(number: int) -> str to src/textkit/core.py that writes a number as a Roman numeral"
+acceptance = [
+  "to_roman(1994) returns 'MCMXCIV' and to_roman(4) returns 'IV'",
+  "numbers outside 1 to 3999 raise ValueError",
+  "tests for to_roman are added to tests/test_core.py",
+]

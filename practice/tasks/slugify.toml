@@ -1,0 +1,8 @@
+id = "slugify"
+goal = "Add a function slugify(text: str) -> str to src/textkit/core.py that turns a title into a URL slug"
+acceptance = [
+  "slugify('Hello, World!') returns 'hello-world'",
+  "letters and digits are kept, every run of other characters becomes a single '-'",
+  "there are no leading or trailing '-' characters",
+  "tests for slugify are added to tests/test_core.py",
+]

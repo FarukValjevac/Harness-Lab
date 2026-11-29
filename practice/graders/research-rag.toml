@@ -1,0 +1,2 @@
+# Each group needs at least one of its phrases in the answer (case-insensitive).
+facts = [["retriev"], ["document", "knowledge", "data", "source"], ["accura", "hallucinat", "up-to-date", "current"]]

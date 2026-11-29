@@ -1,0 +1,7 @@
+id = "parse-duration"
+goal = "Add parse_duration(text: str) -> int to src/textkit/core.py that converts durations like '1h30m' or '45s' to seconds"
+acceptance = [
+  "units h, m and s are supported in that order and each is optional: '1h30m' -> 5400, '2m5s' -> 125, '45s' -> 45",
+  "empty or malformed input such as '', '10', '5x' or 'h1' raises ValueError",
+  "tests for parse_duration are added to tests/test_core.py",
+]

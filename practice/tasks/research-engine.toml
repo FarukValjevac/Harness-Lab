@@ -1,0 +1,4 @@
+id = "research-engine"
+kind = "research"
+goal = "What was the Analytical Engine, and who designed it? Answer in one or two short paragraphs"
+acceptance = ["names the designer", "every paragraph cites a source you fetched"]

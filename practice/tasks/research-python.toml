@@ -1,0 +1,4 @@
+id = "research-python"
+kind = "research"
+goal = "When was the Python programming language first released, and who created it? Answer in one short paragraph"
+acceptance = ["one short paragraph with the year and the creator", "the paragraph cites a source you fetched"]

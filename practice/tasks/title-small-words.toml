@@ -1,0 +1,7 @@
+id = "title-small-words"
+goal = "Change title_case in src/textkit/core.py so that small words stay lowercase unless they are the first word"
+acceptance = [
+  "the small words are the ones in SMALL_WORDS in core.py",
+  "title_case('the lord of the rings') returns 'The Lord of the Rings'",
+  "the existing tests still pass and a test for small words is added",
+]
