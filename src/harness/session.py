@@ -6,7 +6,7 @@ from typing import Any
 import httpx
 
 from harness.agent import Emit, Gate, Limits, RunResult, run_agent
-from harness.checks import CheckResult, check_after_edit, checks_gate, standard_checks
+from harness.checks import CHECKS_FAILED, CheckResult, check_after_edit, checks_gate, standard_checks
 from harness.citations import citation_gate
 from harness.config import Config
 from harness.guides import TaskSpec, doc_tool, system_prompt, task_prompt
@@ -118,10 +118,13 @@ def run_job(
         context = memory_context(job) if config.harness.memory else ""
         result = session(feature, ws, config, model, runner=runner, extra_context=context, emit=emit)
         if result.status == "reset" and resets < config.harness.max_resets:
-            resets += 1  # keep the work in progress; the next session starts from the handoff note
+            resets += 1  # the next session starts from the handoff note
             facts = "Harness: this feature is NOT done yet; the checks have not passed."
             if result.last_feedback:
                 facts += f" Last time the work was sent back because:\n{result.last_feedback[:600]}"
+            if result.last_feedback.startswith(CHECKS_FAILED):
+                discard_changes(job.root)  # don't hand broken code to the next session
+                facts += "\nThe unfinished changes broke the checks and were discarded: start again from clean code."
             job.note(
                 feature.id,
                 f"handoff after a context reset ({resets}/{config.harness.max_resets})",

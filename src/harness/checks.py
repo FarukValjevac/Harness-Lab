@@ -149,11 +149,14 @@ def run_checks(checks: Sequence[Check]) -> list[CheckResult]:
     return [c.run() for c in checks]
 
 
+CHECKS_FAILED = "Your work is not done yet: these checks fail."
+
+
 def failure_report(results: Sequence[CheckResult]) -> str:
     failed = [r for r in results if not r.ok]
     sections = [f"## {r.name} failed\n{r.report}" for r in failed]
     return (
-        "Your work is not done yet: these checks fail.\n\n" + "\n\n".join(sections) + "\n\n"
+        f"{CHECKS_FAILED}\n\n" + "\n\n".join(sections) + "\n\n"
         "Fix the problems, run the checks again, then give your final answer."
     )
 
