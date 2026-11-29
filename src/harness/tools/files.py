@@ -34,9 +34,7 @@ class Workspace:
         if under.is_file():
             return [under]
         return sorted(
-            p
-            for p in under.rglob("*")
-            if p.is_file() and not SKIP_DIRS.intersection(p.relative_to(self.root).parts)
+            p for p in under.rglob("*") if p.is_file() and not SKIP_DIRS.intersection(p.relative_to(self.root).parts)
         )
 
 
@@ -92,9 +90,7 @@ def file_tools(ws: Workspace) -> list[Tool]:
         text = target.read_text()
         count = text.count(a.old) if a.old else 0
         if count == 0:
-            raise ToolError(
-                f"the text to replace was not found in {a.path}; read the file and copy it exactly"
-            )
+            raise ToolError(f"the text to replace was not found in {a.path}; read the file and copy it exactly")
         if count > 1:
             raise ToolError(f"the text to replace occurs {count} times in {a.path}; include more context")
         target.write_text(text.replace(a.old, a.new, 1))
@@ -120,9 +116,7 @@ def file_tools(ws: Workspace) -> list[Tool]:
             except UnicodeDecodeError:
                 continue
             matches += [
-                f"{ws.relative(path)}:{n}: {line.strip()}"
-                for n, line in enumerate(lines, 1)
-                if regex.search(line)
+                f"{ws.relative(path)}:{n}: {line.strip()}" for n, line in enumerate(lines, 1) if regex.search(line)
             ]
         if not matches:
             return "no matches"

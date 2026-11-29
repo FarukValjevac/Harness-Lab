@@ -26,9 +26,7 @@ def run(ws: Workspace, name: str, **args: object) -> str:
 
 def test_read_write_and_edit(ws: Workspace) -> None:
     assert "return 'hi'" in run(ws, "read_file", path="pkg/app.py")
-    assert (
-        run(ws, "write_file", path="pkg/new/mod.py", content="x = 1\n") == "wrote 1 lines to pkg/new/mod.py"
-    )
+    assert run(ws, "write_file", path="pkg/new/mod.py", content="x = 1\n") == "wrote 1 lines to pkg/new/mod.py"
     assert run(ws, "edit_file", path="pkg/app.py", old="'hi'", new="'hello'") == "edited pkg/app.py"
     assert "'hello'" in (ws.root / "pkg/app.py").read_text()
     assert ws.changed == {"pkg/new/mod.py", "pkg/app.py"}
