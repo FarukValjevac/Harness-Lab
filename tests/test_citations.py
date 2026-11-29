@@ -92,3 +92,13 @@ def test_research_job_is_gated_by_citations_and_saved(tmp_path: Path) -> None:
     assert "no 'Sources:' section" in model.calls[1][-1]["content"]
     saved = (tmp_path / "research" / "ada.md").read_text()
     assert saved.startswith("# Who was Ada Lovelace?") and "[1] https://en.wikipedia.org" in saved
+
+
+def test_urls_keep_balanced_brackets() -> None:
+    from harness.citations import clean_url
+
+    assert clean_url("https://en.wikipedia.org/wiki/Python_(programming_language)") == (
+        "https://en.wikipedia.org/wiki/Python_(programming_language)"
+    )
+    assert clean_url("https://example.org/a).") == "https://example.org/a"
+    assert clean_url("https://example.org/a),") == "https://example.org/a"
