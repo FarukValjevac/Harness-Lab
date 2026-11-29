@@ -1,0 +1,109 @@
+"""The agent loop: ask the model, run the tools it calls, feed the results back, repeat.
+
+Everything that makes the agent *reliable* lives outside this file, in the harness parts
+that plug in through `gate` (may the agent finish?) and `emit` (what happened?).
+"""
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from harness.model import Message, Model, ModelError
+from harness.tools import Toolbox
+
+Status = Literal["done", "max_steps", "timeout", "model_error"]
+
+Emit = Callable[[str, dict[str, Any]], None]
+Gate = Callable[[str], str | None]
+"""Called with the agent's final answer. Return None to accept it, or feedback to send it back to work."""
+
+NUDGE = "You replied with nothing. Call a tool, or give your final answer as plain text."
+
+
+@dataclass(frozen=True)
+class Limits:
+    max_steps: int = 40
+    max_seconds: float = 900.0
+
+
+@dataclass
+class RunResult:
+    status: Status
+    answer: str = ""
+    steps: int = 0
+    reason: str = ""
+    messages: list[Message] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "done"
+
+
+def _ignore(event: str, data: dict[str, Any]) -> None:
+    pass
+
+
+def run_agent(
+    task: str,
+    *,
+    model: Model,
+    tools: Toolbox,
+    system: str,
+    limits: Limits = Limits(),
+    gate: Gate | None = None,
+    emit: Emit = _ignore,
+    clock: Callable[[], float] = time.monotonic,
+) -> RunResult:
+    messages: list[Message] = [{"role": "system", "content": system}, {"role": "user", "content": task}]
+    started = clock()
+
+    def stop(status: Status, reason: str, steps: int, answer: str = "") -> RunResult:
+        emit("stop", {"status": status, "reason": reason, "steps": steps})
+        return RunResult(status, answer, steps, reason, messages)
+
+    for step in range(1, limits.max_steps + 1):
+        if clock() - started > limits.max_seconds:
+            return stop("timeout", f"time limit of {limits.max_seconds:.0f}s reached", step - 1)
+        try:
+            reply = model.chat(messages, tools.specs)
+        except ModelError as exc:
+            return stop("model_error", str(exc), step - 1)
+        emit(
+            "model",
+            {
+                "step": step,
+                "content": reply.content,
+                "tool_calls": len(reply.tool_calls),
+                "prompt_tokens": reply.usage.prompt_tokens,
+                "completion_tokens": reply.usage.completion_tokens,
+            },
+        )
+        messages.append(reply.as_message())
+
+        if not reply.tool_calls:
+            if not reply.content.strip():
+                messages.append({"role": "user", "content": NUDGE})
+                continue
+            feedback = gate(reply.content) if gate else None
+            if feedback is None:
+                return stop("done", "final answer accepted", step, reply.content)
+            emit("gate", {"step": step, "feedback": feedback})
+            messages.append({"role": "user", "content": feedback})
+            continue
+
+        for call in reply.tool_calls:
+            result = tools.execute(call)
+            emit(
+                "tool",
+                {
+                    "step": step,
+                    "name": call.name,
+                    "arguments": call.arguments,
+                    "ok": result.ok,
+                    "output": result.text,
+                },
+            )
+            messages.append({"role": "tool", "tool_call_id": call.id, "content": result.text})
+
+    return stop("max_steps", f"step limit of {limits.max_steps} reached", limits.max_steps)
