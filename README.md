@@ -4,7 +4,6 @@ A small, readable agent harness that makes free local models do real work, and m
 
 > Agent = model + harness. This repository is about the harness.
 
-Work in progress. See the [project board](https://github.com/users/FarukValjevac/projects/7) for the plan.
 
 ## Development
 
