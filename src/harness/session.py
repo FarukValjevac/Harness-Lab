@@ -7,7 +7,7 @@ from harness.agent import Emit, Limits, RunResult, run_agent
 from harness.checks import check_after_edit, checks_gate, standard_checks
 from harness.config import Config
 from harness.guides import TaskSpec, doc_tool, system_prompt, task_prompt
-from harness.job import Job, JobSummary, commit, discard_changes, recent_commits
+from harness.job import Job, JobSummary, commit, discard_changes, git, recent_commits
 from harness.model import Model
 from harness.reviewer import all_gates, reviewer_gate, workspace_diff
 from harness.tools import Toolbox
@@ -17,11 +17,14 @@ from harness.tools.shell import Runner, command_tool, make_runner
 
 def memory_context(job: Job) -> str:
     notes, commits = job.recent_notes(), recent_commits(job.root)
+    pending = git(job.root, "status", "--short").stdout.strip()
     parts = []
     if notes:
         parts.append(f"## Notes from earlier sessions\n{notes}")
     if commits:
         parts.append(f"## Recent commits\n{commits}")
+    if pending:
+        parts.append(f"## Uncommitted work in progress (from the previous session)\n{pending}")
     return "\n\n".join(parts)
 
 
@@ -66,7 +69,11 @@ def run_session(
         model=model,
         tools=Toolbox(tools),
         system=system_prompt(ws, spec.kind, h.guides),
-        limits=Limits(max_steps=h.max_steps, max_seconds=h.max_minutes * 60),
+        limits=Limits(
+            max_steps=h.max_steps,
+            max_seconds=h.max_minutes * 60,
+            reset_at_tokens=int(h.context_tokens * h.reset_at) if h.context_reset else None,
+        ),
         gate=gate,
         emit=emit,
     )
@@ -84,10 +91,16 @@ def run_job(
     """Work through open features until all pass or one fails. Resumable: state lives in `.harness/`."""
     ws = Workspace(job.root)
     summary = JobSummary()
+    resets = 0
     while (feature := job.next_open()) is not None:
         emit("feature", {"id": feature.id, "goal": feature.goal})
         context = memory_context(job) if config.harness.memory else ""
         result = session(feature, ws, config, model, runner=runner, extra_context=context, emit=emit)
+        if result.status == "reset" and resets < config.harness.max_resets:
+            resets += 1  # keep the work in progress; the next session starts from the handoff note
+            job.note(feature.id, f"handoff after a context reset ({resets}/{config.harness.max_resets})", result.answer)
+            continue
+        resets = 0
         passed = result.ok
         job.update(feature.id, passed=passed)
         job.note(feature.id, "passed" if passed else f"stopped ({result.status}: {result.reason})", result.answer)

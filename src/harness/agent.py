@@ -12,13 +12,18 @@ from typing import Any, Literal
 from harness.model import Message, Model, ModelError
 from harness.tools import Toolbox
 
-Status = Literal["done", "max_steps", "timeout", "model_error"]
+Status = Literal["done", "max_steps", "timeout", "model_error", "reset"]
 
 Emit = Callable[[str, dict[str, Any]], None]
 Gate = Callable[[str], str | None]
 """Called with the agent's final answer. Return None to accept it, or feedback to send it back to work."""
 
 NUDGE = "You replied with nothing. Call a tool, or give your final answer as plain text."
+HANDOFF = (
+    "Your context is almost full, so this session ends now and a fresh one continues your work. "
+    "Write a short handoff note for it: what is done, what is left, and anything you learned "
+    "(file names, errors, decisions). Reply with the note only, no tool calls."
+)
 REPEAT_LIMIT = 2
 STUCK = (
     "You made the same failing call {n} times in a row. It will not work. Stop and change your approach: "
@@ -30,6 +35,8 @@ STUCK = (
 class Limits:
     max_steps: int = 40
     max_seconds: float = 900.0
+    reset_at_tokens: int | None = None
+    """End the session with a handoff note once a prompt reaches this many tokens."""
 
 
 @dataclass
@@ -90,32 +97,41 @@ def run_agent(
         if not reply.tool_calls:
             if not reply.content.strip():
                 messages.append({"role": "user", "content": NUDGE})
-                continue
-            feedback = gate(reply.content) if gate else None
-            if feedback is None:
-                return stop("done", "final answer accepted", step, reply.content)
-            emit("gate", {"step": step, "feedback": feedback})
-            messages.append({"role": "user", "content": feedback})
-            continue
+            else:
+                feedback = gate(reply.content) if gate else None
+                if feedback is None:
+                    return stop("done", "final answer accepted", step, reply.content)
+                emit("gate", {"step": step, "feedback": feedback})
+                messages.append({"role": "user", "content": feedback})
+        else:
+            for call in reply.tool_calls:
+                result = tools.execute(call)
+                emit(
+                    "tool",
+                    {
+                        "step": step,
+                        "name": call.name,
+                        "arguments": call.arguments,
+                        "ok": result.ok,
+                        "output": result.text,
+                    },
+                )
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": result.text})
+                signature = f"{call.name}:{sorted(call.arguments.items())!r}"
+                repeats = repeats + 1 if not result.ok and signature == last_failure else int(not result.ok)
+                last_failure = signature if not result.ok else ""
+            if repeats >= REPEAT_LIMIT:
+                emit("stuck", {"step": step, "repeats": repeats})
+                messages.append({"role": "user", "content": STUCK.format(n=repeats)})
 
-        for call in reply.tool_calls:
-            result = tools.execute(call)
-            emit(
-                "tool",
-                {
-                    "step": step,
-                    "name": call.name,
-                    "arguments": call.arguments,
-                    "ok": result.ok,
-                    "output": result.text,
-                },
-            )
-            messages.append({"role": "tool", "tool_call_id": call.id, "content": result.text})
-            signature = f"{call.name}:{sorted(call.arguments.items())!r}"
-            repeats = repeats + 1 if not result.ok and signature == last_failure else int(not result.ok)
-            last_failure = signature if not result.ok else ""
-        if repeats >= REPEAT_LIMIT:
-            emit("stuck", {"step": step, "repeats": repeats})
-            messages.append({"role": "user", "content": STUCK.format(n=repeats)})
+        # Finish the step, then hand off before the context window overflows and the model loses the start.
+        if limits.reset_at_tokens and reply.usage.prompt_tokens >= limits.reset_at_tokens:
+            messages.append({"role": "user", "content": HANDOFF})
+            try:
+                note = model.chat(messages).content.strip()
+            except ModelError as exc:
+                note = f"(no handoff note: {exc})"
+            emit("reset", {"step": step, "prompt_tokens": reply.usage.prompt_tokens, "note": note})
+            return stop("reset", f"context reached {reply.usage.prompt_tokens} tokens", step, note)
 
     return stop("max_steps", f"step limit of {limits.max_steps} reached", limits.max_steps)

@@ -8,7 +8,7 @@ from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.guides import TaskSpec
 from harness.job import Job, git
-from harness.model import FakeModel, call, say
+from harness.model import FakeModel, Reply, ToolCall, Usage, call, say
 from harness.session import run_job, run_session
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
@@ -97,3 +97,35 @@ def test_agent_cannot_touch_job_state_or_git(job: Job) -> None:
     errors = [m["content"] for m in result.messages if m["role"] == "tool"]
     assert all("managed by the harness" in e for e in errors)
     assert len(json.loads(job.features_file.read_text())) == 2
+
+
+def big(reply: Reply) -> Reply:
+    return Reply(reply.content, reply.tool_calls, Usage(prompt_tokens=9_000))
+
+
+def test_context_reset_hands_off_to_a_fresh_session(job: Job) -> None:
+    write = Reply(tool_calls=[ToolCall("c", "write_file", {"path": "one.py", "content": "x = 1\n"})])
+    model = FakeModel(
+        [
+            big(write),
+            say("Created one.py; still need to double-check it."),  # session 1: full context, handoff
+            say("one is done"),
+            say("two is done"),  # session 2 finishes one, session 3 does two
+        ]
+    )
+    summary = run_job(job, CONFIG, model, runner=LocalRunner())
+    assert summary.passed == ["one", "two"]
+    handoff_request = model.calls[1][-1]["content"]
+    assert handoff_request.startswith("Your context is almost full")
+    fresh = model.calls[2]
+    assert len(fresh) == 2  # a new conversation, not the old transcript
+    assert "Created one.py; still need to double-check it." in fresh[1]["content"]
+    assert "Uncommitted work in progress" in fresh[1]["content"] and "one.py" in fresh[1]["content"]
+    assert "handoff after a context reset (1/3)" in job.progress_file.read_text()
+
+
+def test_resets_are_limited(job: Job) -> None:
+    config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"max_resets": 1})})
+    model = FakeModel([big(call("list_files")), say("note 1"), big(call("list_files")), say("note 2")])
+    summary = run_job(job, config, model, runner=LocalRunner())
+    assert summary.failed == ["one"]

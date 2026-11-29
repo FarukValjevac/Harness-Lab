@@ -13,3 +13,13 @@ temperature = 0.2
 # "local": runs directly on this machine without isolation. Only for trusted models.
 kind = "docker"
 timeout_s = 120
+
+[harness]
+# Every part can be switched off, which is how the evals measure what each part adds.
+guides = true            # AGENTS.md map + docs on request
+checks = ["ruff", "mypy", "pytest", "imports"]
+check_after_edit = true
+reviewer = true
+memory = true            # progress notes and commits from earlier sessions
+context_reset = true     # hand off to a fresh session before the context overflows
+context_tokens = 4096    # Ollama's default; raise together with OLLAMA_CONTEXT_LENGTH

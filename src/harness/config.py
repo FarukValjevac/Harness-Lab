@@ -84,6 +84,12 @@ class HarnessConfig(Strict):
     """Give each session the progress notes and recent commits of earlier sessions."""
     max_steps: int = 40
     max_minutes: float = 15.0
+    context_reset: bool = True
+    """Start a fresh session with a handoff note before the context window overflows."""
+    context_tokens: int = 4096
+    """The model's context window. Ollama defaults to 4096; raise both with OLLAMA_CONTEXT_LENGTH (see README)."""
+    reset_at: float = 0.75
+    max_resets: int = 3
 
 
 class Config(Strict):
