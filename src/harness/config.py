@@ -72,6 +72,10 @@ class HarnessConfig(Strict):
     """Switches for each part of the harness, so evals can measure what each one adds."""
 
     guides: bool = True
+    checks: list[Literal["ruff", "mypy", "pytest", "imports"]] = ["ruff", "mypy", "pytest", "imports"]
+    """Checks that must pass before the agent may finish. Empty list = trust the agent."""
+    check_after_edit: bool = True
+    """Run the fast checks (ruff, imports) after every edit and show the result right away."""
 
 
 class Config(Strict):
