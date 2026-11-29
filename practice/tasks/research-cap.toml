@@ -1,0 +1,4 @@
+id = "research-cap"
+kind = "research"
+goal = "What does the CAP theorem in distributed systems state? Answer in one short paragraph"
+acceptance = ["names all three properties", "the paragraph cites a source you fetched"]

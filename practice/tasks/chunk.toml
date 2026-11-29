@@ -1,0 +1,8 @@
+id = "chunk"
+goal = "Add chunk(items: list[T], size: int) -> list[list[T]] to src/textkit/core.py that splits a list into pieces of at most size items"
+acceptance = [
+  "chunk([1, 2, 3, 4, 5], 2) returns [[1, 2], [3, 4], [5]] and chunk([], 3) returns []",
+  "a size smaller than 1 raises ValueError",
+  "the function is generic: it has a type variable so mypy knows chunk(['a'], 1) is list[list[str]]",
+  "tests for chunk are added to tests/test_core.py",
+]

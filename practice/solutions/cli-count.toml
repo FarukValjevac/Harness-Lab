@@ -1,0 +1,21 @@
+[[edit]]
+file = "src/textkit/cli.py"
+old = "from textkit.core import title_case"
+new = "from textkit.core import title_case, word_count"
+
+[[edit]]
+file = "src/textkit/cli.py"
+old = 'COMMANDS: dict[str, Callable[[str], str]] = {"title": title_case}'
+new = '''COMMANDS: dict[str, Callable[[str], str]] = {
+    "title": title_case,
+    "count": lambda text: str(word_count(text)),
+}'''
+
+[[edit]]
+file = "tests/test_cli.py"
+new = '''
+
+def test_count_command(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["count", "one two three"]) == 0
+    assert capsys.readouterr().out == "3\n"
+'''

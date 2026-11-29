@@ -1,0 +1,29 @@
+[[edit]]
+file = "src/textkit/core.py"
+new = '''
+
+def truncate(text: str, width: int, suffix: str = "…") -> str:
+    """Shorten text to at most width characters without cutting words."""
+    if width < 1:
+        raise ValueError("width must be positive")
+    if len(text) <= width:
+        return text
+    room = width - len(suffix)
+    kept = ""
+    for word in text.split():
+        candidate = f"{kept} {word}".strip()
+        if len(candidate) > room:
+            break
+        kept = candidate
+    return (kept + suffix)[:width]
+'''
+
+[[edit]]
+file = "tests/test_core.py"
+new = '''
+
+def test_truncate_cuts_at_word_boundary() -> None:
+    from textkit.core import truncate
+
+    assert truncate("the quick brown fox", 12) == "the quick…"
+'''

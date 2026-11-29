@@ -1,0 +1,28 @@
+[[edit]]
+file = "src/textkit/core.py"
+new = '''
+
+NUMERALS = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+            (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
+
+
+def to_roman(number: int) -> str:
+    """Write a number from 1 to 3999 as a Roman numeral."""
+    if not 1 <= number <= 3999:
+        raise ValueError("number must be between 1 and 3999")
+    result = ""
+    for value, numeral in NUMERALS:
+        count, number = divmod(number, value)
+        result += numeral * count
+    return result
+'''
+
+[[edit]]
+file = "tests/test_core.py"
+new = '''
+
+def test_to_roman_uses_subtractive_notation() -> None:
+    from textkit.core import to_roman
+
+    assert to_roman(1994) == "MCMXCIV"
+'''

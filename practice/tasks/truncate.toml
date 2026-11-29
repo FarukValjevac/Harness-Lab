@@ -1,0 +1,9 @@
+id = "truncate"
+goal = "Add truncate(text: str, width: int, suffix: str = '…') -> str to src/textkit/core.py that shortens text to at most width characters without cutting words"
+acceptance = [
+  "text that fits within width is returned unchanged",
+  "longer text is cut at the last whole word that fits, then suffix is appended, and the result is at most width characters",
+  "a width smaller than 1 raises ValueError",
+  "tests for truncate are added to tests/test_core.py",
+]
+hints = ["Read docs/conventions.md for how errors are raised."]

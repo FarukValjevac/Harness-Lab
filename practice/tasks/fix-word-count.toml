@@ -1,0 +1,7 @@
+id = "fix-word-count"
+goal = "Fix word_count in src/textkit/core.py: it counts wrong when words are separated by several spaces or newlines"
+acceptance = [
+  "word_count('a  b\\nc') returns 3",
+  "word_count('') and word_count('   ') return 0",
+  "a regression test is added to tests/test_core.py",
+]

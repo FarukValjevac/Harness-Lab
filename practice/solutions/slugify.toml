@@ -1,0 +1,25 @@
+[[edit]]
+file = "src/textkit/core.py"
+old = '"""Pure text functions."""'
+new = '''"""Pure text functions."""
+
+import re'''
+
+[[edit]]
+file = "src/textkit/core.py"
+new = '''
+
+def slugify(text: str) -> str:
+    """Turn a title into a URL slug."""
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+'''
+
+[[edit]]
+file = "tests/test_core.py"
+new = '''
+
+def test_slugify_joins_words_with_hyphens() -> None:
+    from textkit.core import slugify
+
+    assert slugify("Hello, World!") == "hello-world"
+'''

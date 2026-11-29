@@ -1,0 +1,20 @@
+[[edit]]
+file = "src/textkit/core.py"
+new = '''
+
+def chunk[T](items: list[T], size: int) -> list[list[T]]:
+    """Split a list into pieces of at most size items."""
+    if size < 1:
+        raise ValueError("size must be positive")
+    return [items[i : i + size] for i in range(0, len(items), size)]
+'''
+
+[[edit]]
+file = "tests/test_core.py"
+new = '''
+
+def test_chunk_splits_into_pieces() -> None:
+    from textkit.core import chunk
+
+    assert chunk([1, 2, 3], 2) == [[1, 2], [3]]
+'''

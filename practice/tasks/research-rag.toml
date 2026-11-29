@@ -1,0 +1,4 @@
+id = "research-rag"
+kind = "research"
+goal = "Explain in two short paragraphs what retrieval-augmented generation (RAG) is and why it helps language models give more accurate answers"
+acceptance = ["two short paragraphs", "every paragraph cites a source you fetched"]

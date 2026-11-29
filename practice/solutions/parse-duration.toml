@@ -1,0 +1,32 @@
+[[edit]]
+file = "src/textkit/core.py"
+old = '"""Pure text functions."""'
+new = '''"""Pure text functions."""
+
+import re'''
+
+[[edit]]
+file = "src/textkit/core.py"
+new = '''
+
+DURATION = re.compile(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?")
+
+
+def parse_duration(text: str) -> int:
+    """Convert a duration like '1h30m' to seconds."""
+    match = DURATION.fullmatch(text)
+    if not text or match is None or not any(match.groups()):
+        raise ValueError(f"invalid duration: {text!r}")
+    hours, minutes, seconds = (int(g or 0) for g in match.groups())
+    return hours * 3600 + minutes * 60 + seconds
+'''
+
+[[edit]]
+file = "tests/test_core.py"
+new = '''
+
+def test_parse_duration_supports_hours_minutes_seconds() -> None:
+    from textkit.core import parse_duration
+
+    assert parse_duration("1h30m") == 5400
+'''
