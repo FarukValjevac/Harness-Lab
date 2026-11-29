@@ -1,0 +1,61 @@
+"""Configuration: `harness.toml` in the working directory, overridable by environment variables."""
+
+import os
+import tomllib
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+Provider = Literal["ollama", "github", "openai-compatible"]
+
+# Free providers that speak the OpenAI chat-completions API.
+PRESETS: dict[str, tuple[str, str | None]] = {
+    "ollama": ("http://localhost:11434/v1", None),
+    "github": ("https://models.github.ai/inference", "GITHUB_TOKEN"),
+}
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ModelConfig(Strict):
+    provider: Provider = "ollama"
+    model: str = "qwen2.5-coder:3b"
+    base_url: str | None = None
+    api_key_env: str | None = None
+    temperature: float = 0.2
+    timeout_s: float = 300.0
+
+    def url(self) -> str:
+        if self.base_url:
+            return self.base_url.rstrip("/")
+        if self.provider in PRESETS:
+            return PRESETS[self.provider][0]
+        raise ValueError("provider 'openai-compatible' needs model.base_url")
+
+    def api_key(self, env: Mapping[str, str] = os.environ) -> str | None:
+        name = self.api_key_env or PRESETS.get(self.provider, ("", None))[1]
+        return env.get(name) if name else None
+
+
+class Config(Strict):
+    model: ModelConfig = ModelConfig()
+
+
+ENV_OVERRIDES = {
+    "HARNESS_PROVIDER": "provider",
+    "HARNESS_MODEL": "model",
+    "HARNESS_BASE_URL": "base_url",
+}
+
+
+def load_config(path: Path | None = None, env: Mapping[str, str] = os.environ) -> Config:
+    """Read `harness.toml` (if present), then apply `HARNESS_*` environment overrides."""
+    path = path or Path("harness.toml")
+    data: dict[str, object] = tomllib.loads(path.read_text()) if path.exists() else {}
+    model = dict(data.get("model", {}) or {})  # type: ignore[call-overload]
+    model.update({field: env[var] for var, field in ENV_OVERRIDES.items() if env.get(var)})
+    return Config.model_validate({**data, "model": model})
