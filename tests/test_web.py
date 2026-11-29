@@ -1,0 +1,65 @@
+from typing import Any
+
+import httpx
+import pytest
+
+from harness.model import ToolCall
+from harness.tools import Toolbox
+from harness.tools.web import CHUNK_CHARS, PageCache, check_public_url, html_to_text, web_tools
+
+ARTICLE = """<html><head><title>Ada Lovelace</title><style>p{}</style></head>
+<body><nav>Menu</nav><h1>Ada Lovelace</h1><p>Ada wrote   the first program.</p>
+<script>alert(1)</script><p>She worked with Babbage.</p></body></html>"""
+
+
+def handler(request: httpx.Request) -> httpx.Response:
+    params = dict(request.url.params)
+    if request.url.host == "en.wikipedia.org" and params.get("list") == "search":
+        hits = [{"title": "Ada Lovelace", "snippet": "first <span>computer</span> programmer"}]
+        return httpx.Response(200, json={"query": {"search": hits}})
+    if request.url.host == "en.wikipedia.org" and params.get("prop") == "extracts":
+        page = {"title": params["titles"], "extract": "Ada Lovelace was an English mathematician. " * 200}
+        return httpx.Response(200, json={"query": {"pages": {"1": page}}})
+    if request.url.host == "example.org":
+        return httpx.Response(200, text=ARTICLE)
+    return httpx.Response(404)
+
+
+def run(cache: PageCache, name: str, **args: Any) -> str:
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return Toolbox(web_tools(cache, client, check_url=False)).execute(ToolCall("c", name, args)).text
+
+
+def test_html_to_text_keeps_content_only() -> None:
+    title, text = html_to_text(ARTICLE)
+    assert title == "Ada Lovelace"
+    assert text == "Ada Lovelace\n\nAda wrote the first program.\n\nShe worked with Babbage."
+
+
+def test_search_wikipedia() -> None:
+    assert run(PageCache(), "search_wikipedia", query="first programmer") == (
+        "- Ada Lovelace — https://en.wikipedia.org/wiki/Ada_Lovelace\n  first computer programmer"
+    )
+
+
+def test_fetch_caches_pages_and_reads_in_chunks() -> None:
+    cache = PageCache()
+    first = run(cache, "fetch_page", url="https://en.wikipedia.org/wiki/Ada_Lovelace")
+    assert first.startswith("# Ada Lovelace\n") and f"call again with start={CHUNK_CHARS}" in first
+    assert cache.get("https://en.wikipedia.org/wiki/Ada_Lovelace#Life") is not None
+    assert "English mathematician" in run(
+        cache, "fetch_page", url="https://en.wikipedia.org/wiki/Ada_Lovelace", start=CHUNK_CHARS
+    )
+    assert "Ada wrote the first program." in run(cache, "fetch_page", url="https://example.org/ada")
+
+
+def test_fetch_errors_go_back_to_the_agent() -> None:
+    assert run(PageCache(), "fetch_page", url="https://example.com/missing").startswith("error: could not fetch")
+
+
+@pytest.mark.parametrize(
+    "url", ["file:///etc/passwd", "http://localhost:11434/api/tags", "http://127.0.0.1/", "http://10.0.0.1/"]
+)
+def test_local_and_non_http_urls_are_refused(url: str) -> None:
+    with pytest.raises(Exception, match=r"only http|local or private"):
+        check_public_url(url)
