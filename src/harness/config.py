@@ -68,9 +68,16 @@ class SandboxConfig(Strict):
     cpus: float = 1.0
 
 
+class HarnessConfig(Strict):
+    """Switches for each part of the harness, so evals can measure what each one adds."""
+
+    guides: bool = True
+
+
 class Config(Strict):
     model: ModelConfig = ModelConfig()
     sandbox: SandboxConfig = SandboxConfig()
+    harness: HarnessConfig = HarnessConfig()
 
 
 ENV_OVERRIDES = {

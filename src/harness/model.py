@@ -120,9 +120,7 @@ def parse_reply(data: dict[str, Any], tool_names: set[str]) -> Reply:
     for i, raw in enumerate(message.get("tool_calls") or []):
         fn = raw.get("function", {})
         args, error = _parse_arguments(fn.get("arguments"))
-        calls.append(
-            ToolCall(id=raw.get("id") or f"call_{i}", name=fn.get("name", ""), arguments=args, error=error)
-        )
+        calls.append(ToolCall(id=raw.get("id") or f"call_{i}", name=fn.get("name", ""), arguments=args, error=error))
     if not calls and tool_names and (embedded := _tool_call_in_content(content, tool_names)):
         calls, content = [embedded], ""
     usage = data.get("usage") or {}
@@ -150,9 +148,7 @@ class OpenAICompatibleModel:
         self.config = config
         key = config.api_key()
         headers = {"Authorization": f"Bearer {key}"} if key else {}
-        self._http = httpx.Client(
-            base_url=config.url(), headers=headers, timeout=config.timeout_s, transport=transport
-        )
+        self._http = httpx.Client(base_url=config.url(), headers=headers, timeout=config.timeout_s, transport=transport)
         self._retries = retries
         self._sleep = sleep
 
@@ -186,9 +182,7 @@ class OpenAICompatibleModel:
 class FakeModel:
     """Replays scripted replies and records what it was sent. Deterministic and offline."""
 
-    def __init__(
-        self, script: Sequence[Reply | Callable[[Sequence[Message]], Reply]], name: str = "fake"
-    ) -> None:
+    def __init__(self, script: Sequence[Reply | Callable[[Sequence[Message]], Reply]], name: str = "fake") -> None:
         self.name = name
         self._script = list(script)
         self.calls: list[list[Message]] = []

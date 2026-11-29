@@ -1,0 +1,61 @@
+from pathlib import Path
+
+import pytest
+
+from harness.guides import SpecError, doc_tool, load_task, system_prompt, task_prompt
+from harness.model import ToolCall
+from harness.tools import Toolbox
+from harness.tools.files import Workspace
+
+
+@pytest.fixture
+def ws(tmp_path: Path) -> Workspace:
+    (tmp_path / "AGENTS.md").write_text("# Map\n- src/: code\n- tests/: pytest")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "architecture.md").write_text("Long architecture notes")
+    return Workspace(tmp_path)
+
+
+def test_prompt_contains_map_and_doc_names_but_not_doc_content(ws: Workspace) -> None:
+    prompt = system_prompt(ws, "code")
+    assert "- src/: code" in prompt
+    assert "read_doc: architecture" in prompt
+    assert "Long architecture notes" not in prompt
+
+
+def test_guides_can_be_switched_off(ws: Workspace) -> None:
+    prompt = system_prompt(ws, "code", guides=False)
+    assert "AGENTS.md" not in prompt and "read_doc" not in prompt
+
+
+def test_workspace_without_agents_md_works(tmp_path: Path) -> None:
+    assert system_prompt(Workspace(tmp_path), "research").startswith("You are a careful researcher")
+
+
+def test_read_doc(ws: Workspace) -> None:
+    box = Toolbox([doc_tool(ws)])
+    assert box.execute(ToolCall("c", "read_doc", {"name": "architecture"})).text == "Long architecture notes"
+    assert "Available: architecture" in box.execute(ToolCall("c", "read_doc", {"name": "../AGENTS"})).text
+
+
+def test_task_spec(tmp_path: Path) -> None:
+    path = tmp_path / "t.toml"
+    path.write_text('id = "add-slugify"\ngoal = "Add a slugify function"\nacceptance = ["tests pass"]\n')
+    spec = load_task(path)
+    assert task_prompt(spec) == "Task: Add a slugify function\n\nDone when:\n- tests pass"
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ('id = "Bad Id"\ngoal = "Add a slugify function"\nacceptance = ["x"]', "id"),
+        ('id = "ok"\ngoal = "Add a slugify function"\nacceptance = []', "acceptance"),
+        ('id = "ok"\ngoal = "Add a slugify"\nacceptance = ["x"]\nextra = 1', "extra"),
+        ("id = ", "cannot read"),
+    ],
+)
+def test_invalid_specs_fail_clearly(tmp_path: Path, content: str, message: str) -> None:
+    path = tmp_path / "t.toml"
+    path.write_text(content)
+    with pytest.raises(SpecError, match=message):
+        load_task(path)

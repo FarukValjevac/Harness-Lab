@@ -71,9 +71,7 @@ class Toolbox:
         try:
             args = tool.args.model_validate(call.arguments)
         except ValidationError as exc:
-            problems = "; ".join(
-                f"{'.'.join(map(str, e['loc'])) or 'arguments'}: {e['msg']}" for e in exc.errors()
-            )
+            problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'arguments'}: {e['msg']}" for e in exc.errors())
             return ToolResult(f"error: invalid arguments for {call.name}: {problems}", False)
         try:
             return ToolResult(truncate(tool.run(args)), True)

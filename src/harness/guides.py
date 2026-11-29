@@ -1,0 +1,98 @@
+"""Guides steer the agent *before* it acts: its role, the workspace map (AGENTS.md) and the task spec.
+
+Long documentation stays out of the prompt; the agent pulls it in with `read_doc` when it needs it.
+Small models have small context windows, so a short map beats a long manual.
+"""
+
+import tomllib
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from harness.tools.base import Tool, ToolError
+from harness.tools.files import Workspace
+
+Kind = Literal["code", "research"]
+
+ROLES: dict[Kind, str] = {
+    "code": (
+        "You are a careful software engineer working in a Python repository through tools.\n"
+        "Rules:\n"
+        "- Look before you change: list and read the relevant files first. Never guess file contents.\n"
+        "- Change one thing at a time with edit_file, then run the tests with run_command.\n"
+        "- Only change what the task needs.\n"
+        "- When the task is complete, reply with a short summary of what you changed, without a tool call."
+    ),
+    "research": (
+        "You are a careful researcher. You answer questions using sources you have actually read through tools.\n"
+        "Rules:\n"
+        "- Search, then read the pages you want to use. Never cite a page you have not fetched.\n"
+        "- Every paragraph needs at least one citation like [1]; quotes must be copied exactly from the page.\n"
+        "- When you are done, reply with the final answer only, without a tool call."
+    ),
+}
+
+
+class TaskSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
+    kind: Kind = "code"
+    goal: str = Field(min_length=10)
+    acceptance: list[str] = Field(min_length=1)
+    hints: list[str] = []
+
+
+class SpecError(ValueError):
+    pass
+
+
+def load_task(path: Path) -> TaskSpec:
+    try:
+        return TaskSpec.model_validate(tomllib.loads(path.read_text()))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise SpecError(f"cannot read task {path}: {exc}") from exc
+    except ValidationError as exc:
+        problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
+        raise SpecError(f"invalid task {path.name}: {problems}") from exc
+
+
+def task_prompt(spec: TaskSpec) -> str:
+    lines = [f"Task: {spec.goal}", "", "Done when:", *(f"- {a}" for a in spec.acceptance)]
+    if spec.hints:
+        lines += ["", "Hints:", *(f"- {h}" for h in spec.hints)]
+    return "\n".join(lines)
+
+
+def docs_dir(ws: Workspace) -> Path:
+    return ws.root / "docs"
+
+
+def available_docs(ws: Workspace) -> list[str]:
+    folder = docs_dir(ws)
+    return sorted(p.stem for p in folder.glob("*.md")) if folder.is_dir() else []
+
+
+def system_prompt(ws: Workspace, kind: Kind, guides: bool = True) -> str:
+    parts = [ROLES[kind]]
+    agents_md = ws.root / "AGENTS.md"
+    if guides and agents_md.is_file():
+        parts.append(f"# Workspace guide (AGENTS.md)\n{agents_md.read_text().strip()}")
+    if guides and (docs := available_docs(ws)):
+        parts.append(f"More documentation is available with read_doc: {', '.join(docs)}.")
+    return "\n\n".join(parts)
+
+
+class DocArgs(BaseModel):
+    name: str = Field(description="Document name, as listed in the system prompt")
+
+
+def doc_tool(ws: Workspace) -> Tool:
+    def read_doc(a: DocArgs) -> str:
+        docs = available_docs(ws)
+        if a.name.removesuffix(".md") not in docs:
+            raise ToolError(f"no document '{a.name}'. Available: {', '.join(docs) or 'none'}")
+        return (docs_dir(ws) / f"{a.name.removesuffix('.md')}.md").read_text()
+
+    return Tool("read_doc", "Read a project document from docs/ by name.", DocArgs, read_doc)

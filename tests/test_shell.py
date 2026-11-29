@@ -53,9 +53,7 @@ def test_reports_exit_code_and_output(tmp_path: Path) -> None:
 
 
 def test_timeouts_are_reported(tmp_path: Path) -> None:
-    assert "was stopped after 5s" in run(
-        Workspace(tmp_path), Recorder(Outcome(-1, "", timed_out=True)), "pytest"
-    )
+    assert "was stopped after 5s" in run(Workspace(tmp_path), Recorder(Outcome(-1, "", timed_out=True)), "pytest")
 
 
 def test_long_output_keeps_both_ends() -> None:
@@ -71,8 +69,7 @@ def test_local_runner(tmp_path: Path) -> None:
 
 def docker_available() -> bool:
     return (
-        shutil.which("docker") is not None
-        and subprocess.run(["docker", "info"], capture_output=True).returncode == 0
+        shutil.which("docker") is not None and subprocess.run(["docker", "info"], capture_output=True).returncode == 0
     )
 
 

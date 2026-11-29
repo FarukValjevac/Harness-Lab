@@ -52,9 +52,7 @@ def test_unexpected_response_raises_model_error() -> None:
 
 
 def client(handler: Any, **config: Any) -> OpenAICompatibleModel:
-    return OpenAICompatibleModel(
-        ModelConfig(**config), transport=httpx.MockTransport(handler), sleep=lambda _: None
-    )
+    return OpenAICompatibleModel(ModelConfig(**config), transport=httpx.MockTransport(handler), sleep=lambda _: None)
 
 
 def test_sends_tools_and_auth_header(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -77,9 +75,7 @@ def test_sends_tools_and_auth_header(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_retries_server_errors_then_succeeds() -> None:
-    responses = iter(
-        [httpx.Response(503, text="busy"), httpx.Response(200, json=completion({"content": "ok"}))]
-    )
+    responses = iter([httpx.Response(503, text="busy"), httpx.Response(200, json=completion({"content": "ok"}))])
     assert client(lambda _: next(responses)).chat([]).content == "ok"
 
 
