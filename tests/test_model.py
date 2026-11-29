@@ -106,3 +106,19 @@ def test_fake_model_replays_and_records() -> None:
     assert fake.calls[0][0]["content"] == "go"
     with pytest.raises(ModelError, match="exhausted"):
         fake.chat([])
+
+
+def test_tool_call_json_with_raw_newlines_and_escaped_quotes_is_recovered() -> None:
+    escaped_quote = "\\'"  # backslash + quote, as small models write it
+    content = (
+        '```json\n{"name": "read_file", "arguments": {"path": "a'
+        + escaped_quote
+        + 's.py", "note": "line1\nline2"}}\n```'
+    )
+    reply = parse_reply(completion({"content": content}), {"read_file"})
+    assert reply.tool_calls[0].arguments == {"path": "a's.py", "note": "line1\nline2"}
+
+
+def test_broken_tool_call_for_a_known_tool_becomes_an_error() -> None:
+    reply = parse_reply(completion({"content": '{"name": "read_file", "arguments": {"path": }}'}), {"read_file"})
+    assert reply.tool_calls[0].name == "read_file" and "not valid JSON" in str(reply.tool_calls[0].error)

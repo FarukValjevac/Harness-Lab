@@ -95,14 +95,25 @@ def _parse_arguments(raw: object) -> tuple[dict[str, Any], str | None]:
 _JSON_BLOCK = re.compile(r"^\s*(?:```(?:json)?\s*)?(\{.*\})\s*(?:```)?\s*$", re.DOTALL)
 
 
+_NAMED_TOOL = re.compile(r'"name"\s*:\s*"([\w-]+)"')
+
+
+def _lenient_json(text: str) -> object:
+    """Small models write JSON with raw newlines inside strings and \\' escapes; accept both."""
+    return json.loads(text.replace("\\'", "'"), strict=False)
+
+
 def _tool_call_in_content(content: str, tool_names: set[str]) -> ToolCall | None:
     """Small local models sometimes write the tool call as JSON text instead of using the API."""
     match = _JSON_BLOCK.match(content)
     if not match:
         return None
     try:
-        data = json.loads(match.group(1))
-    except json.JSONDecodeError:
+        data = _lenient_json(match.group(1))
+    except json.JSONDecodeError as exc:
+        named = _NAMED_TOOL.search(match.group(1))
+        if named and named.group(1) in tool_names:  # clearly meant as a tool call: say why it failed
+            return ToolCall("call_text_0", named.group(1), {}, error=f"your tool call is not valid JSON ({exc.msg})")
         return None
     if not isinstance(data, dict) or data.get("name") not in tool_names:
         return None
