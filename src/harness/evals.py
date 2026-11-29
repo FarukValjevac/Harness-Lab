@@ -1,0 +1,173 @@
+"""Evals: run the task suite under several harness configurations and compare pass rates.
+
+This is how the repository backs up its claim that the harness matters more than the model:
+the same model, the same tasks, one harness part switched off at a time.
+"""
+
+import json
+import time
+import tomllib
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from harness.agent import RunResult
+from harness.config import Config, HarnessConfig
+from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
+from harness.guides import TaskSpec
+from harness.job import Job
+from harness.model import Model
+from harness.session import run_job, run_session
+from harness.tools.shell import Runner, make_runner
+from harness.trace import Tracer, read_trace
+
+
+@dataclass(frozen=True)
+class EvalConfig:
+    name: str
+    harness: HarnessConfig
+
+
+@dataclass
+class Outcome:
+    config: str
+    task: str
+    kind: str
+    passed: bool
+    detail: str
+    steps: int
+    seconds: float
+
+
+def load_configs(path: Path, base: HarnessConfig, only: list[str] | None = None) -> list[EvalConfig]:
+    entries = tomllib.loads(path.read_text())["config"]
+    configs = []
+    for entry in entries:
+        name = entry.pop("name")
+        if not only or name in only:
+            configs.append(EvalConfig(name, HarnessConfig.model_validate({**base.model_dump(), **entry})))
+    return configs
+
+
+def run_one(
+    suite: Suite,
+    task: TaskSpec,
+    eval_config: EvalConfig,
+    config: Config,
+    model: Model,
+    run_dir: Path,
+    runner: Runner,
+    session: Callable[..., RunResult] = run_session,
+) -> Outcome:
+    started = time.monotonic()
+    tracer = Tracer(run_dir)
+    try:
+        ws = fresh_copy(suite, run_dir / "workspace")
+        job = Job(ws)
+        job.start([task])
+        run_job(
+            job,
+            config.model_copy(update={"harness": eval_config.harness}),
+            model,
+            session=session,
+            runner=runner,
+            emit=tracer.emit,
+        )
+        if task.kind == "code":
+            grade = grade_code(suite, task, ws, runner)
+        else:
+            answer_file = ws / "research" / f"{task.id}.md"
+            grade = (
+                grade_research(suite, task, answer_file.read_text())
+                if answer_file.exists()
+                else Grade(False, "no answer")
+            )
+    except Exception as exc:  # a crash is a failed run, not a skipped one
+        grade = Grade(False, f"crash: {type(exc).__name__}: {exc}")
+    steps = sum(1 for r in read_trace(tracer.path) if r["event"] == "model") if tracer.path.exists() else 0
+    return Outcome(
+        eval_config.name, task.id, task.kind, grade.passed, grade.detail, steps, round(time.monotonic() - started, 1)
+    )
+
+
+def run_eval(
+    suite: Suite,
+    configs: list[EvalConfig],
+    config: Config,
+    model: Model,
+    out: Path,
+    tasks: list[str] | None = None,
+    repeat: int = 1,
+    runner: Runner | None = None,
+    session: Callable[..., RunResult] = run_session,
+    progress: Callable[[Outcome], None] = lambda _: None,
+) -> list[Outcome]:
+    runner = runner or make_runner(config.sandbox)
+    outcomes = []
+    for eval_config in configs:
+        for task in suite.tasks(tasks):
+            for n in range(1, repeat + 1):
+                run_dir = out / eval_config.name / (task.id if repeat == 1 else f"{task.id}-{n}")
+                outcome = run_one(suite, task, eval_config, config, model, run_dir, runner, session)
+                outcomes.append(outcome)
+                progress(outcome)
+    (out / "results.json").write_text(json.dumps([asdict(o) for o in outcomes], indent=1))
+    return outcomes
+
+
+def _rate(items: list[Outcome]) -> str:
+    return f"{sum(o.passed for o in items)}/{len(items)}" if items else "–"
+
+
+def results_table(outcomes: list[Outcome], model_name: str, date: str | None = None) -> str:
+    date = date or datetime.now().strftime("%Y-%m-%d")
+    configs = list(dict.fromkeys(o.config for o in outcomes))
+    tasks = list(dict.fromkeys(o.task for o in outcomes))
+    lines = [
+        f"### Results · {model_name} · {date}",
+        "",
+        "| Harness | Passed | Code | Research | Avg steps | Avg time |",
+        "|---|---|---|---|---|---|",
+    ]
+    for name in configs:
+        rows = [o for o in outcomes if o.config == name]
+        passed = sum(o.passed for o in rows)
+        minutes = sum(o.seconds for o in rows) / len(rows) / 60
+        lines.append(
+            f"| {name} | **{passed}/{len(rows)}** ({passed / len(rows):.0%}) "
+            f"| {_rate([o for o in rows if o.kind == 'code'])} | {_rate([o for o in rows if o.kind == 'research'])} "
+            f"| {sum(o.steps for o in rows) / len(rows):.1f} | {minutes:.1f} min |"
+        )
+    lines += [
+        "",
+        "<details><summary>Per task</summary>",
+        "",
+        "| Task | " + " | ".join(configs) + " |",
+        "|---|" + "---|" * len(configs),
+    ]
+    for task in tasks:
+        cells = []
+        for name in configs:
+            runs = [o for o in outcomes if o.config == name and o.task == task]
+            cells.append("✓" * sum(o.passed for o in runs) + "✗" * sum(not o.passed for o in runs))
+        lines.append(f"| {task} | " + " | ".join(cells) + " |")
+    lines += ["", "</details>", ""]
+    return "\n".join(lines)
+
+
+def eval_dir(base: Path, model_name: str) -> Path:
+    safe = "".join(c if c.isalnum() else "-" for c in model_name).strip("-")
+    return base / f"eval-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{safe}"
+
+
+def write_results(outcomes: list[Outcome], model_name: str, results_dir: Path) -> Path:
+    results_dir.mkdir(exist_ok=True)
+    path = results_dir / f"{datetime.now().strftime('%Y-%m-%d')}-{model_name.replace('/', '-').replace(':', '-')}.md"
+    path.write_text(results_table(outcomes, model_name))
+    return path
+
+
+def as_records(outcomes: list[Outcome]) -> list[dict[str, Any]]:
+    return [asdict(o) for o in outcomes]

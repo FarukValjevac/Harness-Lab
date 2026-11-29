@@ -27,6 +27,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001"]  # typographic characters (✓, ×, –) in output are intentional
 
 [tool.mypy]
 strict = true

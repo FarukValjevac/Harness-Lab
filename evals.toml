@@ -1,0 +1,30 @@
+# Harness configurations compared by `harness eval`. Each entry overrides [harness] in harness.toml.
+# "bare" is the model with tools and nothing else; "full" is everything; the rest remove one part each.
+
+[[config]]
+name = "bare"
+guides = false
+checks = []
+check_after_edit = false
+reviewer = false
+context_reset = false
+
+[[config]]
+name = "full"
+
+[[config]]
+name = "no-guides"
+guides = false
+
+[[config]]
+name = "no-checks"
+checks = []
+check_after_edit = false
+
+[[config]]
+name = "no-reviewer"
+reviewer = false
+
+[[config]]
+name = "no-reset"
+context_reset = false
