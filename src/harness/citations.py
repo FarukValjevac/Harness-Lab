@@ -22,6 +22,13 @@ QUOTE = re.compile('["\u201c]([^"\u201d]+)["\u201d]')
 MIN_QUOTE_WORDS = 4
 
 CURLY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+NOTHING_FETCHED = (
+    "Your answer is not ready: you have not read any source yet, so nothing can be cited.\n"
+    "1. Call search_wikipedia with the topic.\n"
+    "2. Call fetch_page with the most relevant URL from the results.\n"
+    "3. Answer using only what the page says, cite it like [1], and end with:\n"
+    "Sources:\n[1] <the URL you fetched>"
+)
 FORMAT_HELP = "End the answer with a 'Sources:' section listing each source as '[n] URL'."
 
 
@@ -78,6 +85,9 @@ def citation_gate(
     on_result: Callable[[list[CheckResult]], None] = lambda _: None,
 ) -> Callable[[str], str | None]:
     def gate(answer: str) -> str | None:
+        if not cache.pages:  # the most common failure of small models: answering from memory
+            on_result([CheckResult("citations", False, "no page was fetched")])
+            return NOTHING_FETCHED
         result = check_citations(answer, cache)
         on_result([result])
         if result.ok:
