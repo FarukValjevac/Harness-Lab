@@ -101,9 +101,32 @@ launchctl setenv OLLAMA_CONTEXT_LENGTH 8192 && brew services restart ollama
 
 ## Results
 
-Results are written by `harness eval` to [`results/`](results). The latest run:
+Results are written by `harness eval` to [`results/`](results). The latest run ([`results/2026-11-29-harness-coder.md`](results/2026-11-29-harness-coder.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
 
-<!-- results -->
+| Harness | Passed | Code | Research | Avg steps | Avg time |
+|---|---|---|---|---|---|
+| bare | **0/4** (0%) | 0/3 | 0/1 | 5.2 | 1.4 min |
+| full | **4/4** (100%) | 3/3 | 1/1 | 18.0 | 7.9 min |
+
+| Task | bare | full |
+|---|---|---|
+| fix-word-count | ✗ | ✓ |
+| research-python | ✗ | ✓ |
+| slugify | ✗ | ✓ |
+| title-small-words | ✗ | ✓ |
+
+**What it shows.** The same 3B model fails every task on its own and passes every task inside the harness. The bare model stops early: it averages about five steps and declares the work done before the change is made or tested. Without checks nothing stops it, so the first plain-text reply ends the run. With the full harness it can't finish until ruff, mypy, pytest and the reviewer agree (or, for research, the citation check passes). It takes more steps to get there, and the hidden graders confirm the work.
+
+**What it doesn't show yet.**
+
+- *Which part matters most.* Only `bare` and `full` ran. The single-part ablations in [`evals.toml`](evals.toml) did not, so the gain can't be split between guides, checks, reviewer and context reset.
+- *How it does on new tasks.* These 4 tasks are the ones the first eval run exposed problems on, and the harness was fixed against them ([#43](https://github.com/FarukValjevac/harness-lab/issues/43)). The other 8 tasks in the suite were not run.
+- *How stable it is.* Each task ran once, and the full harness averaged 7.9 minutes against an 8-minute limit per session, so some passes were close to timing out. Expect some variance with `--repeat`.
+- *A fair research comparison.* Without guides the model is never told the `Sources:` answer format that the grader requires, so bare research fails on format, whatever the model knows.
+- *Whether the harness matters more than the model.* Only one model was tested. That claim needs a bigger model running bare as a baseline.
+- *How often the reviewer approved.* After two rejections the reviewer lets the work through. The hidden graders still decide pass or fail, but the run doesn't record how often that happened.
+
+To reproduce: `uv run harness eval --only bare,full --tasks fix-word-count,research-python,slugify,title-small-words`.
 
 ## Safety
 
