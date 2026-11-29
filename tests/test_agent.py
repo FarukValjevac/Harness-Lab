@@ -81,7 +81,7 @@ def test_gate_can_send_the_agent_back_to_work() -> None:
 def test_emits_events() -> None:
     events: list[str] = []
     run([call("add", a=2, b=3), say("5")], emit=lambda name, _: events.append(name))
-    assert events == ["model", "tool", "model", "stop"]
+    assert events == ["start", "model", "tool", "model", "stop"]
 
 
 def test_repeating_a_failing_call_triggers_a_change_of_approach() -> None:
