@@ -154,6 +154,8 @@ def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)  # show progress live, also when piped to a file
     args = build_parser().parse_args(argv)
     if args.command == "ping":
         return ping()
