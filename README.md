@@ -8,7 +8,11 @@ Everything runs on your own machine with free tools: a 3B coding model in [Ollam
 
 ## Why
 
-A small model on its own guesses file contents, repeats the same failing edit forty times and calls the job done when it isn't. The same model inside a good harness reads before it edits, gets told when tests fail, is stopped when it loops, and is checked by a reviewer before anything is committed.
+harness-lab is a **proof of concept**. I wanted to see harness engineering work, not just read about it: can its ideas be built small, run for free on an ordinary laptop, and be checked by anyone?
+
+**Why a 3B model.** On purpose. A strong model hides the problems a harness exists to solve. A 3B model guesses file contents, repeats the same failing edit and calls the job done when it isn't, so every part of the harness has visible work to do, and every fix shows up in the traces.
+
+**Why it matters for top-tier models.** The harness doesn't depend on the model's size. It depends on clear rules, checks the agent can't skip, and someone reading the traces. Stronger models fail less often, but they take on far bigger jobs, where a mistake costs more and is just as invisible in the model's own answer. Done right, the same approach around a top-tier model is where the real leverage is.
 
 The [evals](#results) compare the bare model with the full harness, and with the full harness minus one part at a time, on the same tasks.
 
