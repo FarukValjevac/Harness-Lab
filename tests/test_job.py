@@ -129,3 +129,23 @@ def test_resets_are_limited(job: Job) -> None:
     model = FakeModel([big(call("list_files")), say("note 1"), big(call("list_files")), say("note 2")])
     summary = run_job(job, config, model, runner=LocalRunner())
     assert summary.failed == ["one"]
+
+
+def test_workspace_inside_another_repo_gets_its_own_repo(tmp_path: Path) -> None:
+    outer = tmp_path / "outer"
+    (outer / "runs" / "ws").mkdir(parents=True)
+    (outer / "precious.txt").write_text("do not touch")
+    git(outer, "init", "-q")
+    git(outer, "add", ".")
+    git(outer, "commit", "-qm", "outer")
+    (outer / "uncommitted.txt").write_text("work in progress")
+
+    job = Job(outer / "runs" / "ws")
+    job.start([spec("one")])
+    summary = run_job(
+        job, CONFIG, FakeModel([call("write_file", path="one.py", content="x = 1\n"), say("ok")]), runner=LocalRunner()
+    )
+    assert summary.passed == ["one"]
+    assert git(outer, "log", "--format=%s").stdout.split("\n")[0] == "outer"
+    assert (outer / "uncommitted.txt").read_text() == "work in progress"
+    assert (job.root / ".git").is_dir()

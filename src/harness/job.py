@@ -83,9 +83,19 @@ def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(root), *GIT_IDENTITY, *args], capture_output=True, text=True)
 
 
+def owns_repo(root: Path) -> bool:
+    """True only if root is the top of its own repository, never a folder inside someone else's repo."""
+    top = git(root, "rev-parse", "--show-toplevel")
+    return top.returncode == 0 and Path(top.stdout.strip()).resolve() == root.resolve()
+
+
 def ensure_repo(root: Path) -> None:
-    """Version control is part of the harness: every finished feature becomes one commit."""
-    if git(root, "rev-parse", "--git-dir").returncode != 0:
+    """Version control is part of the harness: every finished feature becomes one commit.
+
+    The workspace always gets a repository of its own. Reusing an enclosing repository would let the
+    harness commit, reset and clean files that have nothing to do with the job.
+    """
+    if not owns_repo(root):
         git(root, "init", "-q")
     exclude = root / ".git" / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)
@@ -98,6 +108,8 @@ def ensure_repo(root: Path) -> None:
 
 
 def commit(root: Path, message: str) -> bool:
+    if not owns_repo(root):
+        raise RuntimeError(f"refusing to commit in {root}: it is not the top of its own git repository")
     git(root, "add", "-A")
     if git(root, "diff", "--cached", "--quiet").returncode == 0:
         return False
@@ -106,6 +118,8 @@ def commit(root: Path, message: str) -> bool:
 
 def discard_changes(root: Path) -> None:
     """Throw away a failed attempt so the next one starts clean."""
+    if not owns_repo(root):
+        raise RuntimeError(f"refusing to reset {root}: it is not the top of its own git repository")
     git(root, "reset", "-q", "--hard")
     git(root, "clean", "-q", "-fd")
 

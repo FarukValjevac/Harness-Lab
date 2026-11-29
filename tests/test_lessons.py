@@ -1,0 +1,82 @@
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from harness.lessons import accept_lessons, add_lessons, analyse, failures_markdown, proposals
+from harness.trace import Tracer
+
+
+def trace(base: Path, name: str, events: list[tuple[str, dict[str, Any]]]) -> Path:
+    tracer = Tracer(base / name, secrets=[])
+    for event, data in events:
+        tracer.emit(event, data)
+    return tracer.path
+
+
+MISS: tuple[str, dict[str, Any]] = (
+    "tool",
+    {"name": "edit_file", "ok": False, "output": "error: the text to replace was not found in a.py."},
+)
+PYTEST: tuple[str, dict[str, Any]] = (
+    "checks",
+    {"results": [{"name": "pytest", "ok": False, "report": "1 failed"}, {"name": "ruff", "ok": True}]},
+)
+
+
+def runs(tmp_path: Path) -> list[Path]:
+    return [
+        trace(tmp_path, "one", [MISS, MISS, PYTEST, ("stop", {"status": "max_steps", "reason": "step limit"})]),
+        trace(
+            tmp_path,
+            "two",
+            [
+                MISS,
+                ("review", {"verdict": "reject", "reasons": ["no test"]}),
+                ("stop", {"status": "done", "reason": "ok"}),
+            ],
+        ),
+    ]
+
+
+def test_failures_are_classified_once_per_run(tmp_path: Path) -> None:
+    report = analyse(runs(tmp_path))
+    assert report.runs == 2 and report.failed_runs == 1
+    assert report.counts() == {"edit-miss": 2, "check:pytest": 1, "step-limit": 1, "review-reject": 1}
+    page = failures_markdown(report, tmp_path)
+    assert (
+        "| edit-miss | 2 | edit_file: error: the text to replace was not found in a.py. ([trace](one/trace.html)) |"
+        in page
+    )
+
+
+def test_only_repeated_failures_become_proposals(tmp_path: Path) -> None:
+    found = proposals(analyse(runs(tmp_path)))
+    assert [c for c, _, _ in found] == ["edit-miss"]
+
+
+def test_lessons_are_added_once_under_a_heading(tmp_path: Path) -> None:
+    agents = tmp_path / "AGENTS.md"
+    agents.write_text("# Map\n")
+    assert add_lessons(agents, ["Rule A"]) == ["Rule A"]
+    assert add_lessons(agents, ["Rule A", "Rule B"]) == ["Rule B"]
+    assert agents.read_text() == "# Map\n\n## Lessons learned\n- Rule A\n- Rule B\n"
+
+
+def test_only_confirmed_lessons_are_added_and_committed(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "AGENTS.md").write_text("# Map\n")
+    subprocess.run(["git", "-C", str(ws), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(ws), "add", "."], check=True)
+    subprocess.run(
+        ["git", "-C", str(ws), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], check=True
+    )
+    report = analyse(runs(tmp_path))
+
+    assert accept_lessons(report, ws, ask=lambda _: "n") == []
+    assert (ws / "AGENTS.md").read_text() == "# Map\n"
+
+    added = accept_lessons(report, ws, ask=lambda _: "y")
+    assert added and "Read a file with read_file before editing it" in (ws / "AGENTS.md").read_text()
+    log = subprocess.run(["git", "-C", str(ws), "log", "--format=%s", "-1"], capture_output=True, text=True).stdout
+    assert log.strip() == "docs: add 1 lesson(s) learned from failed runs to AGENTS.md"

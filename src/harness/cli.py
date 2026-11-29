@@ -12,6 +12,7 @@ from harness.evals import Outcome, eval_dir, load_configs, run_eval, write_resul
 from harness.grading import load_suite
 from harness.guides import SpecError, load_task
 from harness.job import Job
+from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.model import ModelError, create_model
 from harness.session import run_job
 from harness.trace import Tracer, fan_out, new_run_dir, write_html
@@ -38,6 +39,10 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--repeat", type=int, default=1, help="runs per task and config")
     ev.add_argument("--runs", type=Path, default=Path("runs"))
     ev.add_argument("--results", type=Path, default=Path("results"))
+    lessons = commands.add_parser("lessons", help="summarise failures in traces and propose rules for AGENTS.md")
+    lessons.add_argument("runs", type=Path, nargs="?", default=Path("runs"), help="directory with traces")
+    lessons.add_argument("--workspace", type=Path, help="workspace whose AGENTS.md may receive accepted rules")
+    lessons.add_argument("--min-runs", type=int, default=2, help="propose a rule after this many failing runs")
     trace = commands.add_parser("trace", help="turn a run's trace into one HTML page")
     trace.add_argument("path", type=Path, help="a run directory or its trace.jsonl")
     return parser
@@ -114,6 +119,29 @@ def evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
+    traces = sorted(runs.rglob("trace.jsonl"))
+    if not traces:
+        print(f"no traces under {runs}", file=sys.stderr)
+        return 2
+    report = analyse(traces)
+    out = runs / "failures.md"
+    out.write_text(failures_markdown(report, runs))
+    print(f"{report.runs} runs, {report.failed_runs} did not finish · {out}")
+    found = proposals(report, min_runs)
+    if not found:
+        print("no repeated failures with a known fix")
+        return 0
+    if workspace is None:
+        for category, count, rule in found:
+            print(f"  [{category}, {count} runs] {rule}")
+        print("pass --workspace to add accepted rules to its AGENTS.md")
+        return 0
+    added = accept_lessons(report, workspace, min_runs=min_runs)
+    print(f"added {len(added)} rule(s) to {workspace / 'AGENTS.md'}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "ping":
@@ -122,6 +150,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run(args.workspace, args.task, args.resume, args.runs)
     if args.command == "eval":
         return evaluate(args)
+    if args.command == "lessons":
+        return learn(args.runs, args.workspace, args.min_runs)
     if args.command == "trace":
         path = args.path / "trace.jsonl" if args.path.is_dir() else args.path
         if not path.is_file():
