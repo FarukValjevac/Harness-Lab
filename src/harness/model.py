@@ -168,6 +168,7 @@ class OpenAICompatibleModel:
             "model": self.config.model,
             "messages": list(messages),
             "temperature": self.config.temperature,
+            "max_tokens": self.config.max_tokens,
         }
         if tools:
             body["tools"] = [t.to_openai() for t in tools]

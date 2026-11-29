@@ -72,6 +72,7 @@ def test_sends_tools_and_auth_header(monkeypatch: pytest.MonkeyPatch) -> None:
     assert seen["auth"] == "Bearer secret"
     assert seen["url"] == "https://models.github.ai/inference/chat/completions"
     assert seen["body"]["tools"][0]["function"]["name"] == "read_file"
+    assert seen["body"]["max_tokens"] == 1500
 
 
 def test_retries_server_errors_then_succeeds() -> None:

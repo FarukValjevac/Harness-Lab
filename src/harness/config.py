@@ -27,6 +27,8 @@ class ModelConfig(Strict):
     base_url: str | None = None
     api_key_env: str | None = None
     temperature: float = 0.2
+    max_tokens: int = 1500
+    """Cap on one reply. Small models sometimes never stop writing; without a cap one reply can take minutes."""
     timeout_s: float = 300.0
 
     def url(self) -> str:
