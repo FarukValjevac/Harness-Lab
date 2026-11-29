@@ -88,7 +88,7 @@ class DockerRunner:
             "--pids-limit",
             "256",
             "-v",
-            f"{cwd}:/workspace",
+            f"{cwd.resolve()}:/workspace",
             "-w",
             "/workspace",
             self.config.image,
