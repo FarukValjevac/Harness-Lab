@@ -7,3 +7,9 @@ provider = "ollama"            # HARNESS_PROVIDER
 model = "qwen2.5-coder:3b"     # HARNESS_MODEL, e.g. "openai/gpt-4.1-mini" for GitHub Models
 # base_url = "http://localhost:1234/v1"   # HARNESS_BASE_URL
 temperature = 0.2
+
+[sandbox]
+# "docker": every command runs in a throwaway container without network (default).
+# "local": runs directly on this machine without isolation. Only for trusted models.
+kind = "docker"
+timeout_s = 120
