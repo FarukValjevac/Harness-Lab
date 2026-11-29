@@ -7,9 +7,13 @@ from pydantic import BaseModel, Field
 
 from harness.tools.base import Tool, ToolError
 
-SKIP_DIRS = {".git", ".venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache", "node_modules"}
+SKIP_DIRS = {".git", ".harness", ".venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache", "node_modules"}
+PROTECTED = {".git", ".harness"}
+"""Job state and version control belong to the harness, not the agent."""
 MAX_LIST = 200
 MAX_MATCHES = 100
+SHOW_ON_MISS = 60
+"""When an edit misses, show the file: small models often guess contents instead of reading them."""
 
 
 class Workspace:
@@ -25,6 +29,8 @@ class Workspace:
         target = (self.root / path).resolve()  # follows symlinks, so links pointing outside are caught too
         if target != self.root and not target.is_relative_to(self.root):
             raise ToolError(f"'{path}' is outside the workspace")
+        if target != self.root and target.relative_to(self.root).parts[0] in PROTECTED:
+            raise ToolError(f"'{path}' is managed by the harness and cannot be accessed")
         return target
 
     def relative(self, path: Path) -> str:
@@ -90,7 +96,13 @@ def file_tools(ws: Workspace) -> list[Tool]:
         text = target.read_text()
         count = text.count(a.old) if a.old else 0
         if count == 0:
-            raise ToolError(f"the text to replace was not found in {a.path}; read the file and copy it exactly")
+            lines = text.splitlines()
+            shown = "\n".join(lines[:SHOW_ON_MISS])
+            more = f"\n… {len(lines) - SHOW_ON_MISS} more lines" if len(lines) > SHOW_ON_MISS else ""
+            raise ToolError(
+                f"the text to replace was not found in {a.path}. Copy it exactly from the current content:\n"
+                f"{shown}{more}"
+            )
         if count > 1:
             raise ToolError(f"the text to replace occurs {count} times in {a.path}; include more context")
         target.write_text(text.replace(a.old, a.new, 1))
