@@ -69,7 +69,7 @@ def run_session(
         def work(answer: str) -> str:
             return workspace_diff(ws)
 
-    if h.guides:
+    if h.guides and spec.kind == "code":
         tools.append(doc_tool(ws))
 
     def on_review(review: Any) -> None:
