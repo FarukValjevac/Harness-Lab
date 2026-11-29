@@ -23,7 +23,7 @@ class Strict(BaseModel):
 
 class ModelConfig(Strict):
     provider: Provider = "ollama"
-    model: str = "qwen2.5-coder:3b"
+    model: str = "harness-coder"
     base_url: str | None = None
     api_key_env: str | None = None
     temperature: float = 0.2

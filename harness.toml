@@ -4,7 +4,7 @@
 # "ollama" (local, default), "github" (GitHub Models, free tier, needs GITHUB_TOKEN)
 # or "openai-compatible" (any other server; set base_url).
 provider = "ollama"            # HARNESS_PROVIDER
-model = "qwen2.5-coder:3b"     # HARNESS_MODEL, e.g. "openai/gpt-4.1-mini" for GitHub Models
+model = "harness-coder"        # qwen2.5-coder:3b with 8192 tokens, see Modelfile; HARNESS_MODEL overrides
 # base_url = "http://localhost:1234/v1"   # HARNESS_BASE_URL
 temperature = 0.2
 
