@@ -23,3 +23,7 @@ reviewer = true
 memory = true            # progress notes and commits from earlier sessions
 context_reset = true     # hand off to a fresh session before the context overflows
 context_tokens = 8192    # must match OLLAMA_CONTEXT_LENGTH (Ollama defaults to 4096)
+# Limits per task: small models rarely recover after this, and evals stay short.
+max_steps = 25
+max_minutes = 8
+max_resets = 1
