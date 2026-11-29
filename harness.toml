@@ -22,4 +22,4 @@ check_after_edit = true
 reviewer = true
 memory = true            # progress notes and commits from earlier sessions
 context_reset = true     # hand off to a fresh session before the context overflows
-context_tokens = 4096    # Ollama's default; raise together with OLLAMA_CONTEXT_LENGTH
+context_tokens = 8192    # must match OLLAMA_CONTEXT_LENGTH (Ollama defaults to 4096)
