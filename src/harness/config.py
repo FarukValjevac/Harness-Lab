@@ -41,8 +41,36 @@ class ModelConfig(Strict):
         return env.get(name) if name else None
 
 
+DEFAULT_ALLOW = [
+    "python",
+    "pytest",
+    "ruff",
+    "mypy",
+    "ls",
+    "cat",
+    "head",
+    "tail",
+    "wc",
+    "grep",
+    "find",
+    "diff",
+    "echo",
+]
+
+
+class SandboxConfig(Strict):
+    kind: Literal["docker", "local"] = "docker"
+    # "local" runs commands directly on this machine without isolation: only for trusted models.
+    image: str = "harness-sandbox:1"
+    allow: list[str] = DEFAULT_ALLOW
+    timeout_s: float = 120.0
+    memory: str = "1g"
+    cpus: float = 1.0
+
+
 class Config(Strict):
     model: ModelConfig = ModelConfig()
+    sandbox: SandboxConfig = SandboxConfig()
 
 
 ENV_OVERRIDES = {
