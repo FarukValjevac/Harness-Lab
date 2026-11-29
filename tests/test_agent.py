@@ -89,3 +89,11 @@ def test_repeating_a_failing_call_triggers_a_change_of_approach() -> None:
     assert result.ok
     assert "same failing call 2 times" in model.calls[2][-1]["content"]
     assert all("same failing call" not in m.get("content", "") for m in model.calls[1])
+
+
+def test_giving_the_same_rejected_answer_again_is_called_out() -> None:
+    result, model = run([say("5?"), say("5?"), say("5")], gate=lambda a: None if a == "5" else "wrong")
+    assert result.ok
+    assert "same answer again" not in model.calls[1][-1]["content"]
+    assert "same answer again" in model.calls[2][-1]["content"]
+    assert result.last_feedback.startswith("wrong")

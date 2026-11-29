@@ -25,6 +25,10 @@ HANDOFF = (
     "(file names, errors, decisions). Reply with the note only, no tool calls."
 )
 REPEAT_LIMIT = 2
+SAME_ANSWER = (
+    "You gave the same answer again, so it will be rejected again for the same reason. "
+    "Do something different first: use a tool to get what is missing, then answer."
+)
 STUCK = (
     "You made the same failing call {n} times in a row. It will not work. Stop and change your approach: "
     "read the relevant file first, look at the error message, or use a different tool."
@@ -46,6 +50,8 @@ class RunResult:
     steps: int = 0
     reason: str = ""
     messages: list[Message] = field(default_factory=list)
+    last_feedback: str = ""
+    """The last reason the work was sent back, so a handoff can carry the real state."""
 
     @property
     def ok(self) -> bool:
@@ -70,11 +76,12 @@ def run_agent(
     messages: list[Message] = [{"role": "system", "content": system}, {"role": "user", "content": task}]
     started = clock()
     last_failure, repeats = "", 0
+    last_feedback, rejected_answer = "", ""
     emit("start", {"system": system, "task": task, "model": model.name})
 
     def stop(status: Status, reason: str, steps: int, answer: str = "") -> RunResult:
         emit("stop", {"status": status, "reason": reason, "steps": steps})
-        return RunResult(status, answer, steps, reason, messages)
+        return RunResult(status, answer, steps, reason, messages, last_feedback)
 
     for step in range(1, limits.max_steps + 1):
         if clock() - started > limits.max_seconds:
@@ -103,7 +110,11 @@ def run_agent(
                 if feedback is None:
                     return stop("done", "final answer accepted", step, reply.content)
                 emit("gate", {"step": step, "feedback": feedback})
+                if reply.content.strip() == rejected_answer:  # same answer, same rejection: break the loop
+                    emit("stuck", {"step": step, "repeats": 2})
+                    feedback = f"{feedback}\n\n{SAME_ANSWER}"
                 messages.append({"role": "user", "content": feedback})
+                last_feedback, rejected_answer = feedback, reply.content.strip()
         else:
             for call in reply.tool_calls:
                 result = tools.execute(call)
