@@ -61,3 +61,9 @@ def test_workspace_diff_includes_new_files(tmp_path: Path) -> None:
     (tmp_path / "b.py").write_text("y = 1\n")
     diff = workspace_diff(Workspace(tmp_path))
     assert "+x = 2" in diff and "+y = 1" in diff
+
+
+def test_code_without_changes_is_never_accepted() -> None:
+    gate = reviewer_gate(FakeModel([]), "code", "task", lambda _: "", rounds=0)
+    feedback = gate("done")
+    assert feedback is not None and "not changed any file" in feedback

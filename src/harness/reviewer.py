@@ -91,6 +91,9 @@ def workspace_diff(ws: Workspace) -> str:
     return subprocess.run([*git, "diff", "HEAD"], capture_output=True, text=True).stdout
 
 
+NO_CHANGES = "You have not changed any file yet, so the task cannot be done. Make the change with the file tools."
+
+
 def reviewer_gate(
     model: Model,
     kind: Kind,
@@ -104,9 +107,12 @@ def reviewer_gate(
 
     def gate(answer: str) -> str | None:
         nonlocal rejections
+        submitted = work(answer)
+        if kind == "code" and not submitted.strip():  # nothing changed: never accept, and no model call needed
+            return NO_CHANGES
         if rejections >= rounds:
             return None
-        result = review(model, kind, task, work(answer))
+        result = review(model, kind, task, submitted)
         on_review(result)
         if result.approved:
             return None
