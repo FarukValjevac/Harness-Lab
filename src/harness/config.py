@@ -76,6 +76,10 @@ class HarnessConfig(Strict):
     """Checks that must pass before the agent may finish. Empty list = trust the agent."""
     check_after_edit: bool = True
     """Run the fast checks (ruff, imports) after every edit and show the result right away."""
+    reviewer: bool = True
+    """A second agent reviews the finished work against a rubric and can send it back."""
+    review_rounds: int = 2
+    """How often the reviewer may reject before the work is accepted anyway (and marked as such)."""
 
 
 class Config(Strict):
