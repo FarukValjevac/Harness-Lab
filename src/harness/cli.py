@@ -112,10 +112,21 @@ def evaluate(args: argparse.Namespace) -> int:
         mark = "✓" if o.passed else "✗"
         print(f"  {mark} {o.config:<12} {o.task:<20} {o.steps:>3} steps {o.seconds:>6.0f}s  {o.detail}")
 
-    outcomes = run_eval(
-        suite, configs, config, create_model(config.model), out, split(args.tasks), args.repeat, progress=progress
-    )
-    print(f"\nresults: {write_results(outcomes, config.model.model, args.results)}")
+    finished: list[Outcome] = []
+
+    def record(o: Outcome) -> None:
+        finished.append(o)
+        progress(o)
+
+    try:
+        run_eval(
+            suite, configs, config, create_model(config.model), out, split(args.tasks), args.repeat, progress=record
+        )
+    except KeyboardInterrupt:
+        print(f"\nstopped after {len(finished)} runs")
+        if not finished:
+            return 130
+    print(f"\nresults: {write_results(finished, config.model.model, args.results)}")
     return 0
 
 
