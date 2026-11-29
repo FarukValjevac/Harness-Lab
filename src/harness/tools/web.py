@@ -1,0 +1,204 @@
+"""Free research tools: search Wikipedia and read web pages. No paid search API.
+
+Every page the agent reads is kept in a per-run cache, so citation checks can verify claims
+against exactly the text the agent saw.
+"""
+
+import ipaddress
+import re
+import socket
+from dataclasses import dataclass
+from html.parser import HTMLParser
+from urllib.parse import unquote, urlparse
+
+import httpx
+from pydantic import BaseModel, Field
+
+from harness.tools.base import Tool, ToolError
+
+USER_AGENT = "harness-lab/0.1 (https://github.com/FarukValjevac/harness-lab)"
+MAX_PAGE_BYTES = 2_000_000
+CHUNK_CHARS = 3_000
+"""Small models have small context windows: pages are read in chunks."""
+WIKI_API = "https://en.wikipedia.org/w/api.php"
+
+
+@dataclass(frozen=True)
+class Page:
+    url: str
+    title: str
+    text: str
+
+
+class PageCache:
+    """Pages fetched during one run, by URL."""
+
+    def __init__(self) -> None:
+        self.pages: dict[str, Page] = {}
+
+    def add(self, page: Page) -> None:
+        self.pages[normalize_url(page.url)] = page
+
+    def get(self, url: str) -> Page | None:
+        return self.pages.get(normalize_url(url))
+
+
+def normalize_url(url: str) -> str:
+    return url.strip().split("#", 1)[0].rstrip("/")
+
+
+class _TextExtractor(HTMLParser):
+    SKIP = frozenset({"script", "style", "noscript", "svg", "head", "nav", "footer", "form"})
+    BLOCK = frozenset({"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "section", "article", "blockquote"})
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+        self.title = ""
+        self._skip = 0
+        self._in_title = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "title":
+            self._in_title = True
+        if tag in self.SKIP:
+            self._skip += 1
+        elif tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "title":
+            self._in_title = False
+        if tag in self.SKIP and self._skip:
+            self._skip -= 1
+        elif tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title += data
+        elif not self._skip:
+            self.parts.append(data)
+
+
+def html_to_text(html: str) -> tuple[str, str]:
+    parser = _TextExtractor()
+    parser.feed(html)
+    text = re.sub(r"[ \t\r\f\v]+", " ", "".join(parser.parts))
+    text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
+    return parser.title.strip(), text
+
+
+def check_public_url(url: str) -> None:
+    """Only public http(s) addresses: the agent must not reach this machine or the local network."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ToolError(f"only http and https URLs can be fetched, not '{url}'")
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, None)
+    except socket.gaierror:
+        raise ToolError(f"cannot resolve {parsed.hostname}") from None
+    for info in infos:
+        address = ipaddress.ip_address(info[4][0])
+        if not address.is_global:
+            raise ToolError(f"{parsed.hostname} is a local or private address and cannot be fetched")
+
+
+def wikipedia_title(url: str) -> str | None:
+    parsed = urlparse(url)
+    if parsed.hostname == "en.wikipedia.org" and parsed.path.startswith("/wiki/"):
+        return unquote(parsed.path.removeprefix("/wiki/")).replace("_", " ")
+    return None
+
+
+class FetchArgs(BaseModel):
+    url: str = Field(description="The page URL (http or https)")
+    start: int = Field(0, ge=0, description="Character offset to continue reading a long page")
+
+
+class SearchArgs(BaseModel):
+    query: str = Field(min_length=2, description="What to search for")
+
+
+def web_tools(cache: PageCache, client: httpx.Client | None = None, check_url: bool = True) -> list[Tool]:
+    http = client or httpx.Client(timeout=20, follow_redirects=True, headers={"User-Agent": USER_AGENT})
+
+    def load(url: str) -> Page:
+        if (cached := cache.get(url)) is not None:
+            return cached
+        if check_url:
+            check_public_url(url)
+        try:
+            if title := wikipedia_title(url):
+                page = _wikipedia_page(http, url, title)
+            else:
+                response = http.get(url)
+                response.raise_for_status()
+                if len(response.content) > MAX_PAGE_BYTES:
+                    raise ToolError(f"{url} is too large to read")
+                page_title, text = html_to_text(response.text)
+                page = Page(url, page_title or url, text)
+        except httpx.HTTPError as exc:
+            raise ToolError(f"could not fetch {url}: {exc}") from None
+        cache.add(page)
+        return page
+
+    def fetch_page(a: FetchArgs) -> str:
+        page = load(a.url)
+        chunk = page.text[a.start : a.start + CHUNK_CHARS]
+        end = a.start + len(chunk)
+        more = (
+            f"\n… {len(page.text) - end} more characters: call again with start={end}" if end < len(page.text) else ""
+        )
+        return f"# {page.title}\n{page.url}\n\n{chunk}{more}"
+
+    def search_wikipedia(a: SearchArgs) -> str:
+        params = {"action": "query", "list": "search", "srsearch": a.query, "srlimit": "5", "format": "json"}
+        try:
+            response = http.get(WIKI_API, params=params)
+            response.raise_for_status()
+            results = response.json()["query"]["search"]
+        except (httpx.HTTPError, KeyError, ValueError) as exc:
+            raise ToolError(f"Wikipedia search failed: {exc}") from None
+        if not results:
+            return "no results"
+        lines = []
+        for r in results:
+            snippet = re.sub(r"<[^>]+>", "", r.get("snippet", ""))
+            url = "https://en.wikipedia.org/wiki/" + r["title"].replace(" ", "_")
+            lines.append(f"- {r['title']} — {url}\n  {snippet}")
+        return "\n".join(lines)
+
+    return [
+        Tool(
+            "search_wikipedia",
+            "Search English Wikipedia; returns titles, URLs and snippets.",
+            SearchArgs,
+            search_wikipedia,
+        ),
+        Tool(
+            "fetch_page",
+            "Read a web page as text, in chunks. Only pages you fetched may be cited.",
+            FetchArgs,
+            fetch_page,
+        ),
+    ]
+
+
+def _wikipedia_page(http: httpx.Client, url: str, title: str) -> Page:
+    """Wikipedia's API returns clean plain text: far fewer tokens than the HTML page."""
+    params = {
+        "action": "query",
+        "prop": "extracts",
+        "explaintext": "1",
+        "redirects": "1",
+        "titles": title,
+        "format": "json",
+    }
+    response = http.get(WIKI_API, params=params)
+    response.raise_for_status()
+    pages = response.json().get("query", {}).get("pages", {})
+    page: dict[str, str] = next(iter(pages.values()), {})
+    if "extract" not in page:
+        raise ToolError(f"no Wikipedia article for '{title}'")
+    return Page(url, page.get("title", title), page["extract"])
