@@ -19,6 +19,11 @@ Gate = Callable[[str], str | None]
 """Called with the agent's final answer. Return None to accept it, or feedback to send it back to work."""
 
 NUDGE = "You replied with nothing. Call a tool, or give your final answer as plain text."
+REPEAT_LIMIT = 2
+STUCK = (
+    "You made the same failing call {n} times in a row. It will not work. Stop and change your approach: "
+    "read the relevant file first, look at the error message, or use a different tool."
+)
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,7 @@ def run_agent(
 ) -> RunResult:
     messages: list[Message] = [{"role": "system", "content": system}, {"role": "user", "content": task}]
     started = clock()
+    last_failure, repeats = "", 0
 
     def stop(status: Status, reason: str, steps: int, answer: str = "") -> RunResult:
         emit("stop", {"status": status, "reason": reason, "steps": steps})
@@ -105,5 +111,11 @@ def run_agent(
                 },
             )
             messages.append({"role": "tool", "tool_call_id": call.id, "content": result.text})
+            signature = f"{call.name}:{sorted(call.arguments.items())!r}"
+            repeats = repeats + 1 if not result.ok and signature == last_failure else int(not result.ok)
+            last_failure = signature if not result.ok else ""
+        if repeats >= REPEAT_LIMIT:
+            emit("stuck", {"step": step, "repeats": repeats})
+            messages.append({"role": "user", "content": STUCK.format(n=repeats)})
 
     return stop("max_steps", f"step limit of {limits.max_steps} reached", limits.max_steps)
