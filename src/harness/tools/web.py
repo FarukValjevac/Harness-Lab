@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from harness.tools.base import Tool, ToolError
 
-USER_AGENT = "harness-lab/0.1 (https://github.com/FarukValjevac/harness-lab)"
+USER_AGENT = "harness-lab/0.1 (https://github.com/FarukValjevac/Harness-Lab)"
 MAX_PAGE_BYTES = 2_000_000
 CHUNK_CHARS = 3_000
 """Small models have small context windows: pages are read in chunks."""
