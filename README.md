@@ -58,7 +58,7 @@ brew install uv ollama
 brew services start ollama
 ollama pull qwen2.5-coder:3b          # about 2 GB
 
-git clone https://github.com/FarukValjevac/harness-lab.git
+git clone https://github.com/FarukValjevac/Harness-Lab.git
 cd harness-lab
 uv sync
 uv run harness ping                   # checks the model answers
@@ -124,7 +124,7 @@ Results are written by `harness eval` to [`results/`](results). The latest run (
 **What it doesn't show yet.**
 
 - *Which part matters most.* Only `bare` and `full` ran. The single-part ablations in [`evals.toml`](evals.toml) did not, so the gain can't be split between guides, checks, reviewer and context reset.
-- *How it does on new tasks.* These 4 tasks are the ones the first eval run exposed problems on, and the harness was fixed against them ([#43](https://github.com/FarukValjevac/harness-lab/issues/43)). The other 8 tasks in the suite were not run.
+- *How it does on new tasks.* These 4 tasks are the ones the first eval run exposed problems on, and the harness was fixed against them ([#43](https://github.com/FarukValjevac/Harness-Lab/issues/43)). The other 8 tasks in the suite were not run.
 - *How stable it is.* Each task ran once, and the full harness averaged 7.9 minutes against an 8-minute limit per session, so some passes were close to timing out. Expect some variance with `--repeat`.
 - *A fair research comparison.* Without guides the model is never told the `Sources:` answer format that the grader requires, so bare research fails on format, whatever the model knows.
 - *Whether the harness matters more than the model.* Only one model was tested. That claim needs a bigger model running bare as a baseline.
