@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from harness.config import ModelConfig, load_config
+from harness.config import PRESETS, ModelConfig, load_config
 
 
 def test_defaults_to_local_ollama(tmp_path: Path) -> None:
@@ -20,6 +20,26 @@ def test_file_and_env_overrides(tmp_path: Path) -> None:
     assert config.model.model == "openai/gpt-4.1"
     assert config.model.url() == "https://models.github.ai/inference"
     assert config.model.api_key(env={"GITHUB_TOKEN": "t"}) == "t"
+
+
+@pytest.mark.parametrize(
+    ("provider", "url", "key_env"),
+    [
+        ("groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+        ("openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+        ("gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
+    ],
+)
+def test_free_hosted_presets(tmp_path: Path, provider: str, url: str, key_env: str) -> None:
+    config = load_config(tmp_path / "missing.toml", env={"HARNESS_PROVIDER": provider})
+    assert config.model.url() == url
+    assert config.model.api_key(env={key_env: "k"}) == "k"
+    assert config.model.api_key(env={}) is None
+
+
+def test_every_preset_is_a_valid_provider() -> None:
+    for name in PRESETS:
+        assert ModelConfig.model_validate({"provider": name}).url() == PRESETS[name][0]
 
 
 def test_custom_server_needs_base_url() -> None:

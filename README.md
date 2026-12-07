@@ -87,14 +87,24 @@ The first command in the sandbox builds a small Docker image with pytest, ruff a
 
 ## Models
 
-Any server that speaks the OpenAI chat-completions API works. Change [`harness.toml`](harness.toml) or set environment variables:
+Any server that speaks the OpenAI chat-completions API works. Local Ollama is the default; free hosted APIs are optional and let you try bigger models without a bigger machine. Change [`harness.toml`](harness.toml) or set environment variables:
 
 ```sh
 HARNESS_MODEL=qwen2.5-coder:7b uv run harness ping                                    # a bigger local model
 HARNESS_PROVIDER=github HARNESS_MODEL=openai/gpt-4.1-mini GITHUB_TOKEN=$(gh auth token) uv run harness ping
+HARNESS_PROVIDER=groq HARNESS_MODEL=<model id> GROQ_API_KEY=... uv run harness ping
 ```
 
-GitHub Models has a free tier for every GitHub account (rate-limited). Local models also run in [LM Studio](https://lmstudio.ai) with `provider = "openai-compatible"` and its `base_url`.
+| Provider | `provider` | API key variable | Free tier |
+|---|---|---|---|
+| [Ollama](https://ollama.com) (local) | `ollama` | none | Unlimited, on your machine |
+| [GitHub Models](https://github.com/marketplace/models) | `github` | `GITHUB_TOKEN` | Every GitHub account |
+| [Groq](https://console.groq.com) | `groq` | `GROQ_API_KEY` | No card needed |
+| [OpenRouter](https://openrouter.ai) | `openrouter` | `OPENROUTER_API_KEY` | Model ids ending in `:free` |
+| [Google Gemini](https://aistudio.google.com) | `gemini` | `GEMINI_API_KEY` | No card needed |
+| Anything else (LM Studio, vLLM, ...) | `openai-compatible` | `api_key_env` | Set `base_url` |
+
+Pick the model id from the provider's model list, and choose one that supports tool calling: the agent works only through tools. Free tiers come with per-minute and daily request limits that change often; the provider's console shows the current ones. Hosted models have far bigger context windows than a local 3B model, so raise `context_tokens` in `harness.toml` to match, or the harness hands off to a fresh session after a few thousand tokens.
 
 **Context window:** Ollama loads models with 4,096 tokens by default and silently drops the start of longer prompts, including the instructions. The harness hands off to a fresh session at 75% of `context_tokens`. To give the model more room, raise both:
 
@@ -164,6 +174,7 @@ To reproduce: `uv run harness eval --only bare,full --tasks fix-word-count,resea
 - Web tools only fetch public http(s) addresses, so the agent cannot reach your machine or local network.
 - Every workspace gets its own git repository; the harness never commits to or resets a repository it does not own.
 - Traces never contain tokens or keys.
+- With a hosted provider, everything the agent sends leaves your machine: the task, the files it reads and command output. Some free tiers may use that data to train their models. Use hosted providers only for code you are allowed to share, and check the provider's terms.
 
 `sandbox.kind = "local"` runs commands directly on your machine without isolation. Only use it with models you trust.
 
