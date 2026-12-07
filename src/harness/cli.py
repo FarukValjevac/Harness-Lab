@@ -13,7 +13,7 @@ from harness.grading import load_suite
 from harness.guides import SpecError, load_task
 from harness.job import Job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
-from harness.model import ModelError, create_model
+from harness.model import Model, ModelError, ToolSpec, create_model
 from harness.session import run_job
 from harness.trace import Tracer, fan_out, new_run_dir, write_html
 
@@ -25,7 +25,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", metavar="<command>")
-    commands.add_parser("ping", help="check that the configured model answers")
+    commands.add_parser("ping", help="check that the configured model answers and can call tools")
     run = commands.add_parser("run", help="run the agent on a workspace until its features pass")
     run.add_argument("workspace", type=Path, help="the directory the agent works in")
     run.add_argument("--task", type=Path, action="append", default=[], help="task spec (.toml); repeat for more")
@@ -86,15 +86,45 @@ def run(workspace: Path, tasks: list[Path], resume: bool, runs: Path = Path("run
     return 0 if not summary.failed and not summary.remaining else 1
 
 
+PING_TOOL = ToolSpec(
+    "add",
+    "Add two integers and return the sum.",
+    {
+        "type": "object",
+        "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+        "required": ["a", "b"],
+    },
+)
+
+
+def tool_check(model: Model) -> str | None:
+    """None if the model calls a tool when asked to, else what went wrong. The agent works only through tools."""
+    reply = model.chat([{"role": "user", "content": "Use the add tool to add 2 and 3."}], [PING_TOOL])
+    calls = [c for c in reply.tool_calls if c.name == PING_TOOL.name]
+    if not calls:
+        answer = reply.content.strip()[:200] or "(empty reply)"
+        return f"the model answered in text instead of calling the tool: {answer}"
+    if calls[0].error or not {"a", "b"} <= calls[0].arguments.keys():
+        return f"the model called the tool with unusable arguments: {calls[0].error or calls[0].arguments}"
+    return None
+
+
 def ping() -> int:
     config = load_config()
     print(f"{config.model.provider} · {config.model.model} · {config.model.url()}")
+    model = create_model(config.model)
     try:
-        reply = create_model(config.model).chat([{"role": "user", "content": "Reply with the word OK."}])
+        reply = model.chat([{"role": "user", "content": "Reply with the word OK."}])
+        print(f"model says: {reply.content.strip()[:200]}")
+        problem = tool_check(model)
     except ModelError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(f"model says: {reply.content.strip()[:200]}")
+    if problem:
+        print(f"tool calls: ✗ {problem}", file=sys.stderr)
+        print("The agent works only through tools: pick a model that supports tool calling.", file=sys.stderr)
+        return 1
+    print("tool calls: ✓")
     return 0
 
 
