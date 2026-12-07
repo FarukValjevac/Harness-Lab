@@ -132,3 +132,5 @@ class JobSummary(BaseModel):
     passed: list[str] = []
     failed: list[str] = []
     remaining: list[str] = []
+    paused: str = ""
+    """Why the job stopped early without failing (a provider's rate limit); resume it later."""

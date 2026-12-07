@@ -34,6 +34,10 @@ class ModelConfig(Strict):
     max_tokens: int = 1500
     """Cap on one reply. Small models sometimes never stop writing; without a cap one reply can take minutes."""
     timeout_s: float = 300.0
+    requests_per_minute: float | None = None
+    """Space requests out to stay under a free tier's per-minute limit. None (local models): no spacing."""
+    max_wait_s: float = 120.0
+    """Longest wait for a rate limit to reset. A longer one (a daily cap) pauses the job, to be resumed later."""
 
     def url(self) -> str:
         if self.base_url:

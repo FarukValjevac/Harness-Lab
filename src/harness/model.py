@@ -4,6 +4,7 @@ Messages use the OpenAI chat format (dicts with role/content/tool_calls), so any
 OpenAI-compatible server works: Ollama, LM Studio, GitHub Models, vLLM ...
 """
 
+import email.utils
 import json
 import re
 import time
@@ -69,6 +70,10 @@ class Reply:
 
 class ModelError(RuntimeError):
     """The model endpoint failed (network, HTTP error, unusable response)."""
+
+
+class RateLimited(ModelError):
+    """The provider's rate limit needs a longer wait than allowed (a daily cap): pause and resume later."""
 
 
 class Model(Protocol):
@@ -144,6 +149,26 @@ def parse_reply(data: dict[str, Any], tool_names: set[str]) -> Reply:
 
 # ── Real client ────────────────────────────────────────────────────────────────
 
+RATE_LIMIT_RETRIES = 5
+RATE_LIMIT_BACKOFF_S = 5.0
+"""Without a Retry-After header, a 429 waits 5, 10, 20, 40, 80 seconds before giving up."""
+
+
+def retry_after(response: httpx.Response, now: Callable[[], float] = time.time) -> float | None:
+    """Seconds the server asks to wait, from a Retry-After header in seconds or as an HTTP date."""
+    value = response.headers.get("retry-after", "").strip()
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, when.timestamp() - now())
+
 
 class OpenAICompatibleModel:
     """Talks to any server that implements `POST /chat/completions`."""
@@ -154,6 +179,7 @@ class OpenAICompatibleModel:
         transport: httpx.BaseTransport | None = None,
         retries: int = 2,
         sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.name = config.model
         self.config = config
@@ -162,6 +188,17 @@ class OpenAICompatibleModel:
         self._http = httpx.Client(base_url=config.url(), headers=headers, timeout=config.timeout_s, transport=transport)
         self._retries = retries
         self._sleep = sleep
+        self._clock = clock
+        self._last_request: float | None = None
+
+    def _pace(self) -> None:
+        """Wait until the next request fits under `requests_per_minute`."""
+        rpm = self.config.requests_per_minute
+        if rpm and self._last_request is not None:
+            wait = self._last_request + 60 / rpm - self._clock()
+            if wait > 0:
+                self._sleep(wait)
+        self._last_request = self._clock()
 
     def chat(self, messages: Sequence[Message], tools: Sequence[ToolSpec] = ()) -> Reply:
         body: dict[str, Any] = {
@@ -172,20 +209,35 @@ class OpenAICompatibleModel:
         }
         if tools:
             body["tools"] = [t.to_openai() for t in tools]
-        for attempt in range(self._retries + 1):
+        attempt = rate_limited = 0
+        max_wait = self.config.max_wait_s
+        while True:
+            self._pace()
             try:
                 response = self._http.post("/chat/completions", json=body)
             except httpx.TransportError as exc:
-                error: str = f"cannot reach {self.config.url()}: {exc}"
+                error = f"cannot reach {self.config.url()}: {exc}"
+                wait = 2.0**attempt
             else:
                 if response.status_code < 400:
                     return parse_reply(response.json(), {t.name for t in tools})
                 error = f"HTTP {response.status_code}: {response.text[:300]}"
-                if response.status_code < 500 and response.status_code != 429:
+                if response.status_code == 429:  # rate limited: wait as long as the provider asks, within limits
+                    wait = retry_after(response) or RATE_LIMIT_BACKOFF_S * 2**rate_limited
+                    if wait > max_wait:
+                        raise RateLimited(f"rate limit: asked to wait {wait:.0f}s, over max_wait_s ({max_wait:.0f})")
+                    if rate_limited >= RATE_LIMIT_RETRIES:
+                        raise RateLimited(f"rate limit: still limited after {rate_limited} retries ({error})")
+                    rate_limited += 1
+                    self._sleep(wait)
+                    continue
+                if response.status_code < 500:
                     raise ModelError(error)
-            if attempt < self._retries:
-                self._sleep(2**attempt)
-        raise ModelError(error)
+                wait = min(retry_after(response) or 2.0**attempt, max_wait)
+            if attempt >= self._retries:
+                raise ModelError(error)
+            attempt += 1
+            self._sleep(wait)
 
 
 # ── Fake for tests ─────────────────────────────────────────────────────────────
