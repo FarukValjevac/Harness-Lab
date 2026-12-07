@@ -117,6 +117,11 @@ def run_job(
         emit("feature", {"id": feature.id, "goal": feature.goal})
         context = memory_context(job) if config.harness.memory else ""
         result = session(feature, ws, config, model, runner=runner, extra_context=context, emit=emit)
+        if result.status == "rate_limited":  # not the agent's fault: no attempt counted, resume later
+            discard_changes(job.root)
+            job.note(feature.id, "paused (rate limit)", f"{result.reason}\nResume the job later with --resume.")
+            summary.paused = result.reason
+            break
         if result.status == "reset" and resets < config.harness.max_resets:
             resets += 1  # the next session starts from the handoff note
             facts = "Harness: this feature is NOT done yet; the checks have not passed."

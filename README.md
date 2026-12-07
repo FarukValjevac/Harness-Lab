@@ -113,6 +113,15 @@ launchctl setenv OLLAMA_CONTEXT_LENGTH 8192 && brew services restart ollama
 # and in harness.toml: context_tokens = 8192
 ```
 
+**Rate limits:** free hosted tiers allow a few requests per minute and a daily cap, and an eval makes hundreds of requests. Two settings in `[model]` keep a run alive:
+
+```toml
+requests_per_minute = 20   # space requests out to stay under the per-minute limit (default: no spacing)
+max_wait_s = 120           # longest wait for a limit to reset (default: 120)
+```
+
+When the provider answers 429, the harness waits as long as its `Retry-After` header asks, or backs off from 5 seconds up to 80, retrying up to five times. If the provider asks to wait longer than `max_wait_s`, usually because the daily cap is used up, the job pauses instead of failing the feature: no attempt is counted, and `harness run WORKSPACE --resume` continues later. `harness eval` stops and writes the results of the runs it finished.
+
 ## Results
 
 Results are written by `harness eval` to [`results/`](results). The latest run ([`results/2026-11-29-harness-coder.md`](results/2026-11-29-harness-coder.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:

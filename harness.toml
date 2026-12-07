@@ -8,6 +8,9 @@ provider = "ollama"            # HARNESS_PROVIDER
 model = "harness-coder"        # qwen2.5-coder:3b with 8192 tokens, see Modelfile; HARNESS_MODEL overrides
 # base_url = "http://localhost:1234/v1"   # HARNESS_BASE_URL
 temperature = 0.2
+# Free hosted tiers: space requests out, and pause the job when a limit needs a longer wait (see README).
+# requests_per_minute = 20
+# max_wait_s = 120
 
 [sandbox]
 # "docker": every command runs in a throwaway container without network (default).

@@ -9,10 +9,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from harness.model import Message, Model, ModelError
+from harness.model import Message, Model, ModelError, RateLimited
 from harness.tools import Toolbox
 
-Status = Literal["done", "max_steps", "timeout", "model_error", "reset"]
+Status = Literal["done", "max_steps", "timeout", "model_error", "rate_limited", "reset"]
 
 Emit = Callable[[str, dict[str, Any]], None]
 Gate = Callable[[str], str | None]
@@ -100,6 +100,8 @@ def run_agent(
             return stop("timeout", f"time limit of {limits.max_seconds:.0f}s reached", step - 1)
         try:
             reply = model.chat(messages, tools.specs)
+        except RateLimited as exc:
+            return stop("rate_limited", str(exc), step - 1)
         except ModelError as exc:
             return stop("model_error", str(exc), step - 1)
         emit(

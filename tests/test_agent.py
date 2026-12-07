@@ -3,7 +3,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from harness.agent import Limits, run_agent
-from harness.model import FakeModel, Reply, ToolCall, call, say
+from harness.model import FakeModel, RateLimited, Reply, ToolCall, call, say
 from harness.tools import Tool, Toolbox, ToolError
 
 
@@ -64,6 +64,14 @@ def test_stops_at_time_limit() -> None:
 def test_model_errors_end_the_run_cleanly() -> None:
     result, _ = run([])
     assert result.status == "model_error"
+
+
+def test_a_rate_limit_ends_the_run_as_paused() -> None:
+    def limited(_: Any) -> Reply:
+        raise RateLimited("daily cap")
+
+    result, _ = run([call("add", a=2, b=3), limited])
+    assert result.status == "rate_limited" and result.reason == "daily cap" and not result.ok
 
 
 def test_empty_reply_gets_a_nudge() -> None:

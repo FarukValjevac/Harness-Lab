@@ -85,6 +85,22 @@ def test_failed_feature_is_discarded_and_job_resumes(job: Job) -> None:
     assert run_job(job, CONFIG, model, runner=LocalRunner()).passed == ["one", "two"]
 
 
+def test_rate_limit_pauses_the_job_without_failing_the_feature(job: Job) -> None:
+    def limited(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / "half-done.py").write_text("oops")
+        return RunResult("rate_limited", reason="rate limit: daily cap")
+
+    summary = run_job(job, CONFIG, FakeModel([]), session=limited, runner=LocalRunner())
+    assert summary.paused == "rate limit: daily cap"
+    assert not summary.failed and summary.remaining == ["one", "two"]
+    assert job.features()[0].attempts == 0
+    assert not (job.root / "half-done.py").exists()
+    assert "one · paused (rate limit)" in job.progress_file.read_text()
+
+    model = FakeModel([say("one"), say("two")])
+    assert run_job(job, CONFIG, model, runner=LocalRunner()).passed == ["one", "two"]
+
+
 def test_agent_cannot_touch_job_state_or_git(job: Job) -> None:
     model = FakeModel(
         [

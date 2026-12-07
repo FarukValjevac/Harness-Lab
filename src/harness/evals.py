@@ -18,7 +18,7 @@ from harness.config import Config, HarnessConfig
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
 from harness.guides import TaskSpec
 from harness.job import Job
-from harness.model import Model
+from harness.model import Model, RateLimited
 from harness.session import run_job, run_session
 from harness.tools.shell import Runner, make_runner
 from harness.trace import Tracer, read_trace
@@ -67,7 +67,7 @@ def run_one(
         ws = fresh_copy(suite, run_dir / "workspace")
         job = Job(ws)
         job.start([task])
-        run_job(
+        summary = run_job(
             job,
             config.model_copy(update={"harness": eval_config.harness}),
             model,
@@ -75,6 +75,8 @@ def run_one(
             runner=runner,
             emit=tracer.emit,
         )
+        if summary.paused:
+            raise RateLimited(summary.paused)
         if task.kind == "code":
             grade = grade_code(suite, task, ws, runner)
         else:
@@ -84,6 +86,8 @@ def run_one(
                 if answer_file.exists()
                 else Grade(False, "no answer")
             )
+    except RateLimited:
+        raise  # the provider's limit, not the agent's failure: stop the eval instead of counting a failed run
     except Exception as exc:  # a crash is a failed run, not a skipped one
         grade = Grade(False, f"crash: {type(exc).__name__}: {exc}")
     steps = sum(1 for r in read_trace(tracer.path) if r["event"] == "model") if tracer.path.exists() else 0

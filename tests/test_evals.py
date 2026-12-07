@@ -1,11 +1,14 @@
+import json
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.evals import Outcome, load_configs, results_table, run_eval
 from harness.grading import apply_edits, load_suite
-from harness.model import FakeModel
+from harness.model import FakeModel, RateLimited
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
 
@@ -45,6 +48,29 @@ def test_eval_runs_grades_and_counts_crashes(tmp_path: Path) -> None:
     assert outcomes[1].detail == "crash: RuntimeError: model went away"
     assert (tmp_path / "results.json").exists()
     assert (tmp_path / "bare" / "slugify" / "trace.jsonl").exists()
+
+
+def test_eval_stops_on_a_rate_limit_and_keeps_finished_runs(tmp_path: Path) -> None:
+    def solve(spec: Any, ws: Workspace, *args: Any, **kwargs: Any) -> RunResult:
+        if spec.id == "roman":
+            return RunResult("rate_limited", reason="rate limit: daily cap")
+        return RunResult("done", answer="done")
+
+    config = Config(sandbox=SandboxConfig(kind="local"))
+    configs = load_configs(ROOT / "evals.toml", config.harness, only=["bare"])
+    with pytest.raises(RateLimited, match="daily cap"):
+        run_eval(
+            SUITE,
+            configs,
+            config,
+            model=FakeModel([]),
+            out=tmp_path,
+            tasks=["chunk", "roman", "slugify"],
+            runner=LocalRunner(),
+            session=solve,
+        )
+    saved = json.loads((tmp_path / "results.json").read_text())
+    assert [r["task"] for r in saved] == ["chunk"]
 
 
 def test_results_table() -> None:

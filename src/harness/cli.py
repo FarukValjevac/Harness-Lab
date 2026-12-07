@@ -13,7 +13,7 @@ from harness.grading import load_suite
 from harness.guides import SpecError, load_task
 from harness.job import Job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
-from harness.model import Model, ModelError, ToolSpec, create_model
+from harness.model import Model, ModelError, RateLimited, ToolSpec, create_model
 from harness.session import run_job
 from harness.trace import Tracer, fan_out, new_run_dir, write_html
 
@@ -83,6 +83,8 @@ def run(workspace: Path, tasks: list[Path], resume: bool, runs: Path = Path("run
     summary = run_job(job, config, create_model(config.model), emit=fan_out(console, tracer.emit))
     print(f"trace: {write_html(tracer.path)}")
     print(f"\npassed: {summary.passed or '-'}  failed: {summary.failed or '-'}  remaining: {summary.remaining or '-'}")
+    if summary.paused:
+        print(f"paused: {summary.paused}\nresume later: harness run {workspace} --resume")
     return 0 if not summary.failed and not summary.remaining else 1
 
 
@@ -156,6 +158,10 @@ def evaluate(args: argparse.Namespace) -> int:
         print(f"\nstopped after {len(finished)} runs")
         if not finished:
             return 130
+    except RateLimited as exc:
+        print(f"\npaused after {len(finished)} runs: {exc}")
+        if not finished:
+            return 1
     print(f"\nresults: {write_results(finished, config.model.model, args.results)}")
     return 0
 
