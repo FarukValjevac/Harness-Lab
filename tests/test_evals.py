@@ -11,6 +11,7 @@ from harness.grading import apply_edits, load_suite
 from harness.model import FakeModel, RateLimited
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
+from harness.trace import read_trace
 
 ROOT = Path(__file__).parent.parent
 SUITE = load_suite(ROOT / "practice")
@@ -47,7 +48,9 @@ def test_eval_runs_grades_and_counts_crashes(tmp_path: Path) -> None:
     assert [(o.task, o.passed) for o in outcomes] == [("chunk", False), ("roman", False), ("slugify", True)]
     assert outcomes[1].detail == "crash: RuntimeError: model went away"
     assert (tmp_path / "results.json").exists()
-    assert (tmp_path / "bare" / "slugify" / "trace.jsonl").exists()
+    trace = read_trace(tmp_path / "bare" / "slugify" / "trace.jsonl")
+    assert trace[0]["event"] == "run" and trace[0]["provider"] == "ollama" and trace[0]["model"] == "harness-coder"
+    assert all(o.tokens == 0 for o in outcomes)
 
 
 def test_eval_stops_on_a_rate_limit_and_keeps_finished_runs(tmp_path: Path) -> None:
@@ -75,12 +78,13 @@ def test_eval_stops_on_a_rate_limit_and_keeps_finished_runs(tmp_path: Path) -> N
 
 def test_results_table() -> None:
     outcomes = [
-        Outcome("bare", "a", "code", False, "", 10, 60),
-        Outcome("bare", "r", "research", False, "", 4, 60),
-        Outcome("full", "a", "code", True, "", 6, 120),
-        Outcome("full", "r", "research", True, "", 8, 120),
+        Outcome("bare", "a", "code", False, "", 10, 60, 1000),
+        Outcome("bare", "r", "research", False, "", 4, 60, 2000),
+        Outcome("full", "a", "code", True, "", 6, 120, 9000),
+        Outcome("full", "r", "research", True, "", 8, 120, 12000),
     ]
-    table = results_table(outcomes, "qwen2.5-coder:3b", date="2026-11-29")
-    assert "| bare | **0/2** (0%) | 0/1 | 0/1 | 7.0 | 1.0 min |" in table
-    assert "| full | **2/2** (100%) | 1/1 | 1/1 | 7.0 | 2.0 min |" in table
+    table = results_table(outcomes, "qwen2.5-coder:3b", date="2026-11-29", provider="ollama")
+    assert table.startswith("### Results · qwen2.5-coder:3b via ollama · 2026-11-29")
+    assert "| bare | **0/2** (0%) | 0/1 | 0/1 | 7.0 | 1.0 min | 1,500 |" in table
+    assert "| full | **2/2** (100%) | 1/1 | 1/1 | 7.0 | 2.0 min | 10,500 |" in table
     assert "| a | ✗ | ✓ |" in table

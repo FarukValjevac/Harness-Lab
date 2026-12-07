@@ -1,10 +1,11 @@
 from pathlib import Path
 
 from harness.agent import run_agent
+from harness.config import ModelConfig
 from harness.model import FakeModel, call, say
 from harness.tools import Toolbox
 from harness.tools.files import Workspace, file_tools
-from harness.trace import Tracer, read_trace, redact, render_html, secret_values, write_html
+from harness.trace import Tracer, read_trace, redact, render_html, run_meta, secret_values, write_html
 
 
 def test_trace_records_a_whole_run(tmp_path: Path) -> None:
@@ -36,3 +37,14 @@ def test_secrets_never_reach_the_trace(tmp_path: Path) -> None:
 def test_html_escapes_model_output() -> None:
     page = render_html([{"event": "model", "step": 1, "content": "<script>x</script>", "elapsed_s": 0}], "t")
     assert "<script>x" not in page and "&lt;script&gt;" in page
+
+
+def test_trace_starts_with_what_produced_the_run(tmp_path: Path) -> None:
+    meta = run_meta(ModelConfig(provider="github", model="some/model"))
+    tracer = Tracer(tmp_path, secrets=[], meta=meta)
+    record = read_trace(tracer.path)[0]
+    assert record["event"] == "run"
+    assert record["provider"] == "github" and record["model"] == "some/model"
+    assert record["base_url"] == "https://models.github.ai/inference" and record["harness"]
+    page = write_html(tracer.path).read_text()
+    assert "run · github · <b>some/model</b>" in page

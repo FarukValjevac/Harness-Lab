@@ -15,7 +15,7 @@ from harness.job import Job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.model import Model, ModelError, RateLimited, ToolSpec, create_model
 from harness.session import run_job
-from harness.trace import Tracer, fan_out, new_run_dir, write_html
+from harness.trace import Tracer, fan_out, new_run_dir, run_meta, write_html
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -79,7 +79,7 @@ def run(workspace: Path, tasks: list[Path], resume: bool, runs: Path = Path("run
             print(f"error: {exc}", file=sys.stderr)
             return 2
     config = load_config()
-    tracer = Tracer(new_run_dir(runs, workspace.resolve().name))
+    tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model))
     summary = run_job(job, config, create_model(config.model), emit=fan_out(console, tracer.emit))
     print(f"trace: {write_html(tracer.path)}")
     print(f"\npassed: {summary.passed or '-'}  failed: {summary.failed or '-'}  remaining: {summary.remaining or '-'}")
@@ -162,7 +162,7 @@ def evaluate(args: argparse.Namespace) -> int:
         print(f"\npaused after {len(finished)} runs: {exc}")
         if not finished:
             return 1
-    print(f"\nresults: {write_results(finished, config.model.model, args.results)}")
+    print(f"\nresults: {write_results(finished, config.model.model, args.results, config.model.provider)}")
     return 0
 
 

@@ -4,7 +4,7 @@ A small, readable agent harness that makes a free local model do real work, and 
 
 > **Agent = model + harness.** The model writes the code. The harness decides what the model sees, what it may do, how its work is checked, and what happens when it goes wrong. This repository is about the harness.
 
-Everything runs on your own machine with free tools: a 3B coding model in [Ollama](https://ollama.com), a Docker sandbox, plain Python. No API keys, no agent framework, about 2,600 lines you can read in an afternoon.
+Everything runs on your own machine with free tools: a 3B coding model in [Ollama](https://ollama.com), a Docker sandbox, plain Python. No API keys needed (free hosted APIs are optional, see [Models](#models)), no agent framework, about 2,800 lines you can read in an afternoon.
 
 ## Why
 
@@ -124,7 +124,7 @@ When the provider answers 429, the harness waits as long as its `Retry-After` he
 
 ## Results
 
-Results are written by `harness eval` to [`results/`](results). The latest run ([`results/2026-11-29-harness-coder.md`](results/2026-11-29-harness-coder.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
+Results are written by `harness eval` to [`results/`](results). Each table names the model and provider and shows the average tokens per run, and every trace starts with the provider, model and endpoint that produced it, so results from hosted models stay comparable when a model name later points elsewhere. The latest run ([`results/2026-11-29-harness-coder.md`](results/2026-11-29-harness-coder.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
 
 | Harness | Passed | Code | Research | Avg steps | Avg time |
 |---|---|---|---|---|---|
