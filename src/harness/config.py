@@ -8,12 +8,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-Provider = Literal["ollama", "github", "openai-compatible"]
+Provider = Literal["ollama", "github", "groq", "openrouter", "gemini", "openai-compatible"]
 
-# Free providers that speak the OpenAI chat-completions API.
+# Free providers that speak the OpenAI chat-completions API: (base URL, environment variable with the API key).
+# Ollama runs locally; the others are hosted free tiers that receive everything the agent sends.
 PRESETS: dict[str, tuple[str, str | None]] = {
     "ollama": ("http://localhost:11434/v1", None),
     "github": ("https://models.github.ai/inference", "GITHUB_TOKEN"),
+    "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+    "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
 }
 
 

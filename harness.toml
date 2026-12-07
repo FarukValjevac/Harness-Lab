@@ -1,8 +1,9 @@
 # harness-lab configuration. Every value can also be set with an environment variable.
 
 [model]
-# "ollama" (local, default), "github" (GitHub Models, free tier, needs GITHUB_TOKEN)
-# or "openai-compatible" (any other server; set base_url).
+# "ollama" (local, default), a free hosted API: "github" (GITHUB_TOKEN), "groq" (GROQ_API_KEY),
+# "openrouter" (OPENROUTER_API_KEY), "gemini" (GEMINI_API_KEY), or "openai-compatible" (any other server; set base_url).
+# Hosted providers receive the workspace code the agent reads; see Safety in the README.
 provider = "ollama"            # HARNESS_PROVIDER
 model = "harness-coder"        # qwen2.5-coder:3b with 8192 tokens, see Modelfile; HARNESS_MODEL overrides
 # base_url = "http://localhost:1234/v1"   # HARNESS_BASE_URL
