@@ -14,7 +14,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from harness import __version__
 from harness.agent import Emit
+from harness.config import ModelConfig
 
 SECRET_PATTERNS = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9-]{20,})")
 SECRET_ENV = re.compile(r"(TOKEN|KEY|SECRET|PASSWORD)", re.IGNORECASE)
@@ -37,12 +39,19 @@ def redact(value: Any, secrets: list[str]) -> Any:
     return value
 
 
+def run_meta(model: ModelConfig) -> dict[str, Any]:
+    """What produced a run. Hosted model names can point to a different model later, so record the endpoint too."""
+    return {"provider": model.provider, "model": model.model, "base_url": model.url(), "harness": __version__}
+
+
 class Tracer:
-    def __init__(self, run_dir: Path, secrets: list[str] | None = None) -> None:
+    def __init__(self, run_dir: Path, secrets: list[str] | None = None, meta: dict[str, Any] | None = None) -> None:
         run_dir.mkdir(parents=True, exist_ok=True)
         self.path = run_dir / "trace.jsonl"
         self._secrets = secret_values() if secrets is None else secrets
         self._started = time.monotonic()
+        if meta:
+            self.emit("run", meta)
 
     def emit(self, event: str, data: dict[str, Any]) -> None:
         record = {
@@ -94,6 +103,12 @@ def _pre(text: Any) -> str:
 def _row(record: dict[str, Any]) -> tuple[str, str, str]:
     """(css class, headline, details html)."""
     e = record["event"]
+    if e == "run":
+        return (
+            "info",
+            f"run · {html.escape(str(record['provider']))} · <b>{html.escape(str(record['model']))}</b>",
+            f"<span class='meta'> {html.escape(f'{record["base_url"]} · harness {record["harness"]}')}</span>",
+        )
     if e == "start":
         return (
             "info",

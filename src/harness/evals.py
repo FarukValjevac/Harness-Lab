@@ -21,7 +21,7 @@ from harness.job import Job
 from harness.model import Model, RateLimited
 from harness.session import run_job, run_session
 from harness.tools.shell import Runner, make_runner
-from harness.trace import Tracer, read_trace
+from harness.trace import Tracer, read_trace, run_meta
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,8 @@ class Outcome:
     detail: str
     steps: int
     seconds: float
+    tokens: int = 0
+    """Prompt and completion tokens of every model call in the run."""
 
 
 def load_configs(path: Path, base: HarnessConfig, only: list[str] | None = None) -> list[EvalConfig]:
@@ -62,7 +64,7 @@ def run_one(
     session: Callable[..., RunResult] = run_session,
 ) -> Outcome:
     started = time.monotonic()
-    tracer = Tracer(run_dir)
+    tracer = Tracer(run_dir, meta=run_meta(config.model))
     try:
         ws = fresh_copy(suite, run_dir / "workspace")
         job = Job(ws)
@@ -90,10 +92,10 @@ def run_one(
         raise  # the provider's limit, not the agent's failure: stop the eval instead of counting a failed run
     except Exception as exc:  # a crash is a failed run, not a skipped one
         grade = Grade(False, f"crash: {type(exc).__name__}: {exc}")
-    steps = sum(1 for r in read_trace(tracer.path) if r["event"] == "model") if tracer.path.exists() else 0
-    return Outcome(
-        eval_config.name, task.id, task.kind, grade.passed, grade.detail, steps, round(time.monotonic() - started, 1)
-    )
+    calls = [r for r in read_trace(tracer.path) if r["event"] == "model"] if tracer.path.exists() else []
+    tokens = sum(r.get("prompt_tokens", 0) + r.get("completion_tokens", 0) for r in calls)
+    seconds = round(time.monotonic() - started, 1)
+    return Outcome(eval_config.name, task.id, task.kind, grade.passed, grade.detail, len(calls), seconds, tokens)
 
 
 def run_eval(
@@ -126,15 +128,15 @@ def _rate(items: list[Outcome]) -> str:
     return f"{sum(o.passed for o in items)}/{len(items)}" if items else "–"
 
 
-def results_table(outcomes: list[Outcome], model_name: str, date: str | None = None) -> str:
+def results_table(outcomes: list[Outcome], model_name: str, date: str | None = None, provider: str = "") -> str:
     date = date or datetime.now().strftime("%Y-%m-%d")
     configs = list(dict.fromkeys(o.config for o in outcomes))
     tasks = list(dict.fromkeys(o.task for o in outcomes))
     lines = [
-        f"### Results · {model_name} · {date}",
+        f"### Results · {model_name}{f' via {provider}' if provider else ''} · {date}",
         "",
-        "| Harness | Passed | Code | Research | Avg steps | Avg time |",
-        "|---|---|---|---|---|---|",
+        "| Harness | Passed | Code | Research | Avg steps | Avg time | Avg tokens |",
+        "|---|---|---|---|---|---|---|",
     ]
     for name in configs:
         rows = [o for o in outcomes if o.config == name]
@@ -143,7 +145,8 @@ def results_table(outcomes: list[Outcome], model_name: str, date: str | None = N
         lines.append(
             f"| {name} | **{passed}/{len(rows)}** ({passed / len(rows):.0%}) "
             f"| {_rate([o for o in rows if o.kind == 'code'])} | {_rate([o for o in rows if o.kind == 'research'])} "
-            f"| {sum(o.steps for o in rows) / len(rows):.1f} | {minutes:.1f} min |"
+            f"| {sum(o.steps for o in rows) / len(rows):.1f} | {minutes:.1f} min "
+            f"| {sum(o.tokens for o in rows) / len(rows):,.0f} |"
         )
     lines += [
         "",
@@ -167,10 +170,10 @@ def eval_dir(base: Path, model_name: str) -> Path:
     return base / f"eval-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{safe}"
 
 
-def write_results(outcomes: list[Outcome], model_name: str, results_dir: Path) -> Path:
+def write_results(outcomes: list[Outcome], model_name: str, results_dir: Path, provider: str = "") -> Path:
     results_dir.mkdir(exist_ok=True)
     path = results_dir / f"{datetime.now().strftime('%Y-%m-%d')}-{model_name.replace('/', '-').replace(':', '-')}.md"
-    path.write_text(results_table(outcomes, model_name))
+    path.write_text(results_table(outcomes, model_name, provider=provider))
     return path
 
 
