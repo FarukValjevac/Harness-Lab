@@ -78,7 +78,7 @@ The first command in the sandbox builds a small Docker image with pytest, ruff a
 
 | Command | What it does |
 |---|---|
-| `harness ping` | Checks that the configured model answers. |
+| `harness ping` | Checks that the configured model answers and can call tools (the agent works only through tools). |
 | `harness run WORKSPACE --task T.toml [--task …]` | Starts a job and works through the tasks feature by feature. |
 | `harness run WORKSPACE --resume` | Continues an interrupted job. |
 | `harness eval [--only bare,full] [--tasks …] [--repeat N]` | Runs the task suite for the configurations in [`evals.toml`](evals.toml) and writes a results table to `results/`. |
