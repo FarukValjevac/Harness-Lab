@@ -60,6 +60,7 @@ ollama pull qwen2.5-coder:3b          # about 2 GB
 
 git clone https://github.com/FarukValjevac/Harness-Lab.git
 cd harness-lab
+ollama create harness-coder -f Modelfile   # adds the 8192-token context window, see Modelfile
 uv sync
 uv run harness ping                   # checks the model answers
 ```
