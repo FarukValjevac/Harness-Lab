@@ -196,8 +196,13 @@ uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest
 
 Tests use a scripted fake model and never call a real model or the network. The one Docker test is skipped when Docker is not running.
 
+## Contributing
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, practice tasks and eval results. Issues open to everyone are labelled [`contributions welcome`](https://github.com/FarukValjevac/Harness-Lab/labels/contributions%20welcome); small ones also carry [`good first issue`](https://github.com/FarukValjevac/Harness-Lab/labels/good%20first%20issue). Security problems go through private reporting: see [SECURITY.md](SECURITY.md).
+
 ## Background
 
+- To add the same parts around a coding agent in your own repository, use the [harness-engineering skill](https://github.com/FarukValjevac/agent-skills/tree/main/skills/harness-engineering): hooks for checks, a reviewer subagent, task specs, lessons and evals.
 - [Harness engineering: the work around the model](https://faruk-valjevac.at/blog/harness-engineering/), the blog post behind this project
 - Mitchell Hashimoto, [My AI Adoption Journey](https://mitchellh.com/writing/my-ai-adoption-journey), on engineering the harness
 - OpenAI, [Harness engineering: leveraging Codex in an agent-first world](https://openai.com/index/harness-engineering/)

@@ -1,0 +1,32 @@
+name: New practice task
+description: A coding or research task for the eval suite.
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options: [code, research]
+    validations:
+      required: true
+  - type: input
+    id: goal
+    attributes:
+      label: Goal
+      description: One sentence, as the agent would see it.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: What the agent is told must hold.
+    validations:
+      required: true
+  - type: textarea
+    id: grader
+    attributes:
+      label: What the hidden grader checks
+      description: For code, the hidden tests; for research, the facts the answer must contain and a public source.
+    validations:
+      required: true

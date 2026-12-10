@@ -1,0 +1,126 @@
+# Contributing
+
+Contributions are welcome. harness-lab asks one question: how much does each part of an agent harness help a small,
+free model do real work? Most contributions fall into a few groups: adding a practice task, running evals and adding
+results, improving a part of the harness, improving the docs, or fixing a bug.
+
+Setup should never be the hard part. Tests need no model, no network, no API key and no `.env` file.
+
+## Picking an issue
+
+Every issue open to contributors, first-time or returning, is labelled
+[`contributions welcome`](https://github.com/FarukValjevac/Harness-Lab/labels/contributions%20welcome). The small,
+easy ones also carry [`good first issue`](https://github.com/FarukValjevac/Harness-Lab/labels/good%20first%20issue),
+a good place to start. To take an issue, comment that you take it and start working; you do not need to wait for
+permission. An issue someone has taken in a comment is theirs, so pick one nobody has claimed. If you stop working on
+an issue, say so in a comment and it becomes free again. Take an issue only when you can finish it soon: open a pull
+request within 12 hours of your comment. Without one, the issue is unassigned and becomes free again. Issues that
+need a long eval run say so; for those, comment when you start and post the results when the run is done.
+
+Larger work is planned as a user story (label `User Story`, title `[US-NN] ...`) with sub-issues (label `Issue`,
+title `[US-NN-MM] ...`). Pick a sub-issue, not the story.
+
+## Development loop
+
+You need one thing: [uv](https://docs.astral.sh/uv/). It installs Python and every dependency, pinned in `uv.lock`,
+on first use.
+
+```sh
+git clone https://github.com/FarukValjevac/Harness-Lab.git
+cd Harness-Lab
+uv sync
+uv run ruff check              # lint, same as CI
+uv run ruff format --check     # format check (fix with uv run ruff format)
+uv run mypy                    # strict type check
+uv run pytest                  # all tests, a few seconds
+```
+
+CI runs the same commands on every pull request (without the Docker test). You do not have to run them yourself
+before pushing; if a check fails, its log says what to fix.
+
+### What you need only for real runs
+
+- **A model.** Tests use a scripted fake model. To run the agent or an eval, you need [Ollama](https://ollama.com)
+  with `qwen2.5-coder:3b` (see the README's Quickstart), or a free hosted API (see the README's Models section).
+- **Docker.** Commands the agent runs go into a throwaway container. The one Docker test is skipped when Docker is
+  not running.
+
+## Tests
+
+Every pull request should include a test and keep the suite green.
+
+- One `tests/test_<module>.py` per module in `src/harness/`.
+- Tests never call a real model or the network. Use `FakeModel` from `harness.model`, which replays a
+  scripted conversation (`tests/test_agent.py` shows how).
+- A test that needs Docker is marked `@pytest.mark.docker`.
+
+## Practice tasks
+
+The eval suite lives in `practice/`: a small project (`practice/workspace/`), task specs (`practice/tasks/`), hidden
+graders (`practice/graders/`) and reference solutions (`practice/solutions/`). Adding a task needs no harness code.
+
+- **A code task** is three files with the same id: `tasks/<id>.toml` (`id`, `goal`, `acceptance`),
+  `graders/<id>.py` (hidden pytest tests the agent never sees) and `solutions/<id>.toml` (`[[edit]]` entries that
+  solve it). Copy `roman` as the example.
+- **A research task** is `tasks/<id>.toml` with `kind = "research"` and `graders/<id>.toml` with the `facts` the
+  answer must contain. Copy `research-python`.
+- `tests/test_grading.py` checks every code task: its reference solution must pass its grader, and the untouched
+  workspace must fail it. For a research task, check by hand that the facts are on the cited public page. `uv run pytest tests/test_grading.py` is the quickest check.
+
+Rules for every task: the acceptance criteria say what the graders check, without giving the tests away; the task is
+small enough for a 3B model in 25 steps; a research task has facts that are stable and on a public page.
+
+## Eval results
+
+Results are files in `results/`, written by `harness eval`. A pull request that adds results:
+
+- adds the file `harness eval` wrote, unedited, and names the model, provider, machine and the exact command;
+- updates the README's Results section only when the new run changes what the README claims;
+- never includes traces with private data: `runs/` is ignored by git.
+
+A result from one run per task is a signal, not a finding. Say how many repeats you ran.
+
+## Pull requests
+
+- The pull request form asks what you change and why, and how you tested it.
+- Never expose a secret: no tokens, keys, passwords, `.env` contents, private repository names, local paths or
+  private contact data in code, tests, results, docs, commits, issues, pull requests or pasted logs. Test data uses
+  made-up values. If you find a secret, do not repeat it anywhere; report it privately as
+  [SECURITY.md](SECURITY.md) describes.
+- Keep each pull request to one change. Small pull requests get reviewed and merged faster.
+- Use prefixed commit messages: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`, `ci:`, `chore:`.
+- Keep the code minimal and readable: the project is meant to be read in an afternoon. If the same result works with
+  less code, prefer less code.
+- Every part of the harness stays switchable in `harness.toml`, so the evals can measure it.
+- Update the README when the change is visible to users; it describes only what works today.
+- Every pull request needs green CI and the maintainer's approval before it can be merged. A push after the
+  approval needs a new approval.
+- Pull requests are squash merged: your commits become one commit on `main`, titled with the pull request's title,
+  so give the pull request a prefixed title.
+
+## AI-assisted contributions
+
+AI-assisted pull requests are welcome. The bar is the same as for any other pull request: you are responsible for
+what you submit.
+
+If you work with a coding agent, point it to [AGENTS.md](AGENTS.md): the commands, layout and checks it must pass.
+
+- **Understand your diff.** If a reviewer asks why a line is there, you should be able to answer.
+- **Test it for real.** For a harness change, run the agent once on a practice task, not only the tests.
+- **Keep it scoped.** Remove unrelated reformatting and renames before you open the pull request.
+- **No invented results.** Every number in `results/` and the README comes from a run you did. A made-up result is
+  worse than none: the project exists to measure.
+
+You do not need to label a pull request as AI-assisted. Pull requests that are clearly unreviewed output (large
+unexplained diffs, results without a run, tests that do not run) will get change requests or be closed.
+
+## Reporting issues
+
+[Open an issue](https://github.com/FarukValjevac/Harness-Lab/issues/new/choose) and pick a form:
+
+- **Bug report**: the command, the model and provider, what happened and what you expected, and the trace if it helps
+  (check it for private data first).
+- **New practice task**: the goal, the acceptance criteria and what the hidden tests would check.
+
+Security problems, such as a way out of the sandbox or the workspace, go through private reporting, not a public
+issue: see [SECURITY.md](SECURITY.md).
