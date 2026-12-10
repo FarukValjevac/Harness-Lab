@@ -1,0 +1,32 @@
+name: Bug report
+description: The harness crashed, misbehaved, or reported something it should not.
+labels: [bug]
+body:
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      placeholder: uv run harness run /tmp/textkit --task practice/tasks/slugify.toml
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and provider
+      placeholder: harness-coder (qwen2.5-coder:3b), ollama
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The output or the part of the trace that shows it. Leave out tokens and private data.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
