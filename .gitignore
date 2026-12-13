@@ -8,3 +8,4 @@ dist/
 runs/
 .env
 .DS_Store
+CLAUDE.local.md

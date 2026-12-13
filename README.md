@@ -149,7 +149,7 @@ Releases are made by release-please from the commit prefixes; see [`CHANGELOG.md
 | [results/README.md](results/README.md) | Every eval result, with what it shows and what it doesn't |
 | [docs/V2_SPEC.md](docs/V2_SPEC.md), [docs/PLAN_V2.md](docs/PLAN_V2.md) | What v2 is and how it is built |
 | [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md), [docs/PROCESS.md](docs/PROCESS.md) | How the code is written and how work is done |
-| [AGENTS.md](AGENTS.md) | The map for coding agents (`CLAUDE.md` only points to it) |
+| [AGENTS.md](AGENTS.md) | The instructions for coding agents |
 | [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) | Contributing and reporting security problems |
 
 ## Contributing
