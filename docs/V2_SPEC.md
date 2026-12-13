@@ -96,10 +96,20 @@ All data is generated for harness-lab (V4).
 - **`easy` is v1's 12 tasks, frozen.** They stay as they are, so v2 can be compared with v1 and the refactor checked
   against v1's results. Nothing is tuned on them, the improver included. They are classic exercises a strong model
   may know from training, which is why they cannot measure strong models.
-- **`hard` is about 30 new tasks on a made-up domain.** A generated practice project of 2 to 3 thousand lines about
-  something that exists nowhere in public (for example an invented file format and its parser, or a scheduling
-  engine for a fictional transit network), with its own `AGENTS.md`, conventions and docs. A model cannot have seen
-  it, so it has to read the code.
+- **`hard` is about 30 new tasks on a made-up business: Lumen Collective,** an invented neighbourhood solar
+  cooperative. Members' rooftop panels and a shared battery feed a local pool; the code meters production and use
+  every 15 minutes, settles who gave and took how many kWh, applies the cooperative's own time-of-use tariff and
+  bills each member monthly. It is a generated Python project of 2 to 3 thousand lines with its own `AGENTS.md`, a
+  numbered rulebook in `docs/` that the agent reads by section, and architecture rules (for example: tariff logic
+  never imports billing output, and every money amount is an integer of cents). The rules are invented and
+  deliberately differ from real energy-community rules, so a model has to read them rather than recall them.
+- **What the project gives the tasks:**
+  - rules that must always hold, for property tests: each interval's settlement sums to exactly zero, nobody is
+    billed for energy the pool did not have, the battery stays between empty and its capacity;
+  - natural places for subtle bugs: days with 92 or 100 intervals at daylight-saving changes, rounding cents across
+    thousands of intervals, a member who joins or leaves mid-month;
+  - long jobs of dependent features, such as a feed-in bonus, then a battery reserve, then a hardship discount,
+    then a new member category.
 - **Each kind of hard task tests one harness part**, so the ablations show which part earned its place:
 
   | Kind of task | What makes it hard | Part it tests |

@@ -64,8 +64,9 @@ Success criteria (fake models):
 
 Build:
 - v1's 12 tasks move to `practice/easy/`, unchanged and frozen.
-- The hard practice project in `practice/hard/workspace/`: about 2 to 3 thousand lines on a made-up domain, with its
-  own `AGENTS.md`, conventions and docs. Generated, then reviewed by hand.
+- The hard practice project in `practice/hard/workspace/`: Lumen Collective, the invented solar cooperative from the
+  spec, about 2 to 3 thousand lines with its own `AGENTS.md`, numbered rulebook and architecture rules. Generated,
+  then reviewed by hand.
 - `harness/gen.py` and `harness gen-tasks --seed N --kind <kind> --generator <role>`: builds candidate tasks (spec,
   hidden grader, reference solution) for one kind of task from the spec's table, from templates and a generator model.
 - Graders with Hypothesis property tests where they fit.
