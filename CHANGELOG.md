@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.1.1...v1.2.0) (2026-12-13)
+
+
+### Features
+
+* name eval results by what they compare and never overwrite one ([#169](https://github.com/FarukValjevac/Harness-Lab/issues/169)) ([1176bb6](https://github.com/FarukValjevac/Harness-Lab/commit/1176bb69c0f23f86382839945335dab636a45b52)), closes [#168](https://github.com/FarukValjevac/Harness-Lab/issues/168)
+
+
+### Documentation
+
+* four TOML files in v2 instead of six ([#167](https://github.com/FarukValjevac/Harness-Lab/issues/167)) ([561a32a](https://github.com/FarukValjevac/Harness-Lab/commit/561a32aa0e949a8a4b359e4aafc23ef83e08aa30)), closes [#166](https://github.com/FarukValjevac/Harness-Lab/issues/166)
+
 ## [1.1.1](https://github.com/FarukValjevac/Harness-Lab/compare/v1.1.0...v1.1.1) (2026-12-13)
 
 
