@@ -1,6 +1,6 @@
 [project]
 name = "harness-lab"
-version = "1.1.1"
+version = "1.2.0"
 description = "A small, readable agent harness that makes free local models do real work."
 readme = "README.md"
 requires-python = ">=3.12"
