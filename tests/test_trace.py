@@ -5,7 +5,16 @@ from harness.config import ModelConfig
 from harness.model import FakeModel, call, say
 from harness.tools import Toolbox
 from harness.tools.files import Workspace, file_tools
-from harness.trace import Tracer, read_trace, redact, render_html, run_meta, secret_values, write_html
+from harness.trace import (
+    Tracer,
+    read_trace,
+    redact,
+    render_html,
+    run_meta,
+    secret_values,
+    summarize_trace,
+    write_html,
+)
 
 
 def test_trace_records_a_whole_run(tmp_path: Path) -> None:
@@ -48,3 +57,33 @@ def test_trace_starts_with_what_produced_the_run(tmp_path: Path) -> None:
     assert record["base_url"] == "https://models.github.ai/inference" and record["harness"]
     page = write_html(tracer.path).read_text()
     assert "run · github · <b>some/model</b>" in page
+
+
+def test_summarize_trace_matches_html_header() -> None:
+    records = [
+        {"event": "model", "step": 1, "prompt_tokens": 120, "completion_tokens": 30, "elapsed_s": 1.2},
+        {
+            "event": "tool",
+            "step": 1,
+            "name": "read_file",
+            "arguments": {},
+            "ok": True,
+            "output": "ok",
+            "elapsed_s": 2.0,
+        },
+        {
+            "event": "tool",
+            "step": 1,
+            "name": "edit_file",
+            "arguments": {},
+            "ok": False,
+            "output": "err",
+            "elapsed_s": 3.4,
+        },
+        {"event": "model", "step": 2, "prompt_tokens": 200, "completion_tokens": 50, "elapsed_s": 12.4},
+    ]
+    summary = summarize_trace(records)
+    assert summary.line() == "2 model calls · 2 tool calls (1 failed) · 400 tokens · 12s"
+    page = render_html(records, "t", summary=summary)
+    for part in summary.parts():
+        assert f"<span>{part}</span>" in page

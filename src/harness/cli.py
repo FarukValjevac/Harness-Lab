@@ -15,7 +15,7 @@ from harness.job import Job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.model import Model, ModelError, RateLimited, ToolSpec, create_model
 from harness.session import run_job
-from harness.trace import Tracer, fan_out, new_run_dir, run_meta, write_html
+from harness.trace import Tracer, fan_out, new_run_dir, read_trace, run_meta, summarize_trace, write_html
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -206,7 +206,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not path.is_file():
             print(f"error: no trace at {path}", file=sys.stderr)
             return 2
-        print(write_html(path))
+        records = read_trace(path)
+        summary = summarize_trace(records)
+        out = write_html(path, records=records, summary=summary)
+        print(summary.line())
+        print(out)
         return 0
     build_parser().print_help()
     return 0

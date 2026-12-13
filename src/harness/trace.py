@@ -10,6 +10,7 @@ import os
 import re
 import time
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -154,27 +155,58 @@ def _row(record: dict[str, Any]) -> tuple[str, str, str]:
     return "", html.escape(e), _pre(json.dumps(record, ensure_ascii=False, indent=1))
 
 
-def render_html(records: Iterable[dict[str, Any]], title: str) -> str:
+@dataclass(frozen=True)
+class TraceSummary:
+    model_calls: int
+    tool_calls: int
+    failed_tool_calls: int
+    tokens: int
+    duration_s: float
+
+    def parts(self) -> tuple[str, str, str, str]:
+        return (
+            f"{self.model_calls} model calls",
+            f"{self.tool_calls} tool calls ({self.failed_tool_calls} failed)",
+            f"{self.tokens} tokens",
+            f"{self.duration_s:.0f}s",
+        )
+
+    def line(self) -> str:
+        return " · ".join(self.parts())
+
+
+def summarize_trace(records: Iterable[dict[str, Any]]) -> TraceSummary:
+    items = list(records)
+    model_calls = sum(1 for r in items if r["event"] == "model")
+    tools = [r for r in items if r["event"] == "tool"]
+    failed = sum(not t["ok"] for t in tools)
+    tokens = sum(r.get("prompt_tokens", 0) + r.get("completion_tokens", 0) for r in items if r["event"] == "model")
+    duration_s = float(items[-1]["elapsed_s"]) if items else 0.0
+    return TraceSummary(model_calls, len(tools), failed, tokens, duration_s)
+
+
+def render_html(records: Iterable[dict[str, Any]], title: str, summary: TraceSummary | None = None) -> str:
     records = list(records)
-    steps = sum(1 for r in records if r["event"] == "model")
-    tools = [r for r in records if r["event"] == "tool"]
-    tokens = sum(r.get("prompt_tokens", 0) + r.get("completion_tokens", 0) for r in records if r["event"] == "model")
-    duration = records[-1]["elapsed_s"] if records else 0
+    stats = summarize_trace(records) if summary is None else summary
     rows = []
     for record in records:
         css, headline, details = _row(record)
         rows.append(
             f'<div class="ev {css}"><span class="t">{record.get("elapsed_s", 0):>7.1f}s</span>{headline}{details}</div>'
         )
+    stats_html = "".join(f"<span>{part}</span>" for part in stats.parts())
     return (
         f"<!doctype html><html lang='en'><meta charset='utf-8'><title>{html.escape(title)}</title><style>{CSS}</style>"
-        f"<h1>{html.escape(title)}</h1><p class='stats meta'><span>{steps} model calls</span>"
-        f"<span>{len(tools)} tool calls ({sum(not t['ok'] for t in tools)} failed)</span>"
-        f"<span>{tokens} tokens</span><span>{duration:.0f}s</span></p>{''.join(rows)}</html>"
+        f"<h1>{html.escape(title)}</h1><p class='stats meta'>{stats_html}</p>{''.join(rows)}</html>"
     )
 
 
-def write_html(trace: Path) -> Path:
+def write_html(
+    trace: Path,
+    records: Iterable[dict[str, Any]] | None = None,
+    summary: TraceSummary | None = None,
+) -> Path:
     out = trace.with_suffix(".html")
-    out.write_text(render_html(read_trace(trace), f"Trace · {trace.parent.name}"))
+    items = read_trace(trace) if records is None else list(records)
+    out.write_text(render_html(items, f"Trace · {trace.parent.name}", summary=summary))
     return out
