@@ -63,3 +63,42 @@ def test_fetch_errors_go_back_to_the_agent() -> None:
 def test_local_and_non_http_urls_are_refused(url: str) -> None:
     with pytest.raises(Exception, match=r"only http|local or private"):
         check_public_url(url)
+
+
+ADDRESSES = {"public.example": "93.184.216.34", "next.example": "93.184.216.35", "intranet.example": "10.0.0.5"}
+
+
+def redirecting(request: httpx.Request) -> httpx.Response:
+    hops = {
+        "/to-local": "http://127.0.0.1:8080/admin",
+        "/to-intranet": "http://intranet.example/",
+        "/to-public": "https://next.example/ada",
+        "/loop": "/loop",
+    }
+    if request.url.host in ("127.0.0.1", "intranet.example"):
+        raise AssertionError(f"fetched {request.url}")
+    if request.url.path in hops:
+        return httpx.Response(302, headers={"location": hops[request.url.path]})
+    return httpx.Response(200, text=ARTICLE)
+
+
+def fetch_with_checks(monkeypatch: pytest.MonkeyPatch, url: str) -> str:
+    def resolve(host: str, *_: Any) -> list[tuple[Any, ...]]:
+        return [(None, None, None, "", (ADDRESSES.get(host, host), 0))]
+
+    monkeypatch.setattr("socket.getaddrinfo", resolve)
+    client = httpx.Client(transport=httpx.MockTransport(redirecting))
+    return Toolbox(web_tools(PageCache(), client)).execute(ToolCall("c", "fetch_page", {"url": url})).text
+
+
+@pytest.mark.parametrize("path", ["/to-local", "/to-intranet"])
+def test_redirects_to_local_addresses_are_refused(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    assert "local or private address" in fetch_with_checks(monkeypatch, f"https://public.example{path}")
+
+
+def test_redirects_to_public_pages_are_followed(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "Ada wrote the first program." in fetch_with_checks(monkeypatch, "https://public.example/to-public")
+
+
+def test_redirect_chains_are_limited(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "more than 5 redirects" in fetch_with_checks(monkeypatch, "https://public.example/loop")
