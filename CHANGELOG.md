@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.2.0...v1.3.0) (2026-12-13)
+
+
+### Features
+
+* add trace event filters ([#171](https://github.com/FarukValjevac/Harness-Lab/issues/171)) ([263ea69](https://github.com/FarukValjevac/Harness-Lab/commit/263ea692d1c749b00e89c3bd68b9eb51e57f8699))
+
 ## [1.2.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.1.1...v1.2.0) (2026-12-13)
 
 
