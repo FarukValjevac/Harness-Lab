@@ -1,0 +1,45 @@
+# Changelog
+
+## [1.0.0](https://github.com/FarukValjevac/Harness-Lab/compare/v0.1.0...v1.0.0) (2026-12-13)
+
+
+### Features
+
+* agent loop with limits ([#29](https://github.com/FarukValjevac/Harness-Lab/issues/29)) ([aa0b297](https://github.com/FarukValjevac/Harness-Lab/commit/aa0b297e24b617facfdc2bf6d1f2b7c8207e314a))
+* checks the agent cannot ignore ([#33](https://github.com/FarukValjevac/Harness-Lab/issues/33)) ([d1510b0](https://github.com/FarukValjevac/Harness-Lab/commit/d1510b0afaf28390045e21c618494e9ef2608585))
+* citation checks for research answers ([#38](https://github.com/FarukValjevac/Harness-Lab/issues/38)) ([98b8933](https://github.com/FarukValjevac/Harness-Lab/commit/98b8933df330205d087acb435b9910c23b4e5245))
+* context reset with a handoff note ([#36](https://github.com/FarukValjevac/Harness-Lab/issues/36)) ([8f8f168](https://github.com/FarukValjevac/Harness-Lab/commit/8f8f168a786d4390603d93ecf30933e89fb411b0))
+* eval runner and results table ([#41](https://github.com/FarukValjevac/Harness-Lab/issues/41)) ([96cf847](https://github.com/FarukValjevac/Harness-Lab/commit/96cf847cae24d0836cd252df69a1e8a624eaf6f4))
+* feature list, progress file and commits ([#35](https://github.com/FarukValjevac/Harness-Lab/issues/35)) ([01e736c](https://github.com/FarukValjevac/Harness-Lab/commit/01e736cdd5a1885b97a4258d34ac9c2a2c7a781f))
+* guides with AGENTS.md map and task specs ([#32](https://github.com/FarukValjevac/Harness-Lab/issues/32)) ([c917b80](https://github.com/FarukValjevac/Harness-Lab/commit/c917b80325911faaab5634d314f7417fb322d94a))
+* handle free-tier rate limits and pause on daily caps ([#61](https://github.com/FarukValjevac/Harness-Lab/issues/61)) ([74dc1e3](https://github.com/FarukValjevac/Harness-Lab/commit/74dc1e334a0fbc797af2c9eec07734a0eaec2883))
+* harness ping checks that the model can call tools ([#60](https://github.com/FarukValjevac/Harness-Lab/issues/60)) ([b1e4647](https://github.com/FarukValjevac/Harness-Lab/commit/b1e46476ab4e056ace28bcee84af4b3da075c040))
+* learn from failures ([#42](https://github.com/FarukValjevac/Harness-Lab/issues/42)) ([dc14d25](https://github.com/FarukValjevac/Harness-Lab/commit/dc14d25683f71d6afc5bb0079c2ab2a083b421be))
+* practice project and task suite ([#40](https://github.com/FarukValjevac/Harness-Lab/issues/40)) ([4220762](https://github.com/FarukValjevac/Harness-Lab/commit/42207628e0c90e0e57343ab26cf3865b480fae1b))
+* presets for free hosted model APIs ([#59](https://github.com/FarukValjevac/Harness-Lab/issues/59)) ([6d22675](https://github.com/FarukValjevac/Harness-Lab/commit/6d22675b89704bb7f2f21918bff9b255adf54542))
+* record provider, model and tokens in traces and results ([#62](https://github.com/FarukValjevac/Harness-Lab/issues/62)) ([f8cd0bc](https://github.com/FarukValjevac/Harness-Lab/commit/f8cd0bc7ea916b04c69eaffce9ff29edb50e5042))
+* reviewer agent with a rubric ([#34](https://github.com/FarukValjevac/Harness-Lab/issues/34)) ([218826b](https://github.com/FarukValjevac/Harness-Lab/commit/218826b9c92fde5a4937bd3d8dfc422ed29fa60c))
+* sandboxed command tool ([#31](https://github.com/FarukValjevac/Harness-Lab/issues/31)) ([f34a281](https://github.com/FarukValjevac/Harness-Lab/commit/f34a281d78a78156e08b901ba49984bdba13846b))
+* talk to any OpenAI-compatible model ([#28](https://github.com/FarukValjevac/Harness-Lab/issues/28)) ([f5146ee](https://github.com/FarukValjevac/Harness-Lab/commit/f5146eebfb399232b60b6f8109aafda318b7de9d))
+* traces and a trace viewer ([#39](https://github.com/FarukValjevac/Harness-Lab/issues/39)) ([f161e37](https://github.com/FarukValjevac/Harness-Lab/commit/f161e3766ee04cb5f23932dad2209267203967f2))
+* web tools to fetch pages and search Wikipedia ([#37](https://github.com/FarukValjevac/Harness-Lab/issues/37)) ([da4d1cc](https://github.com/FarukValjevac/Harness-Lab/commit/da4d1cc62cc016ed6a869dab1c6d12848166f6e3))
+* workspace file and search tools ([#30](https://github.com/FarukValjevac/Harness-Lab/issues/30)) ([444249f](https://github.com/FarukValjevac/Harness-Lab/commit/444249f774ce5453c9a05fc0173ea0e169d3ab6c))
+
+
+### Bug Fixes
+
+* follow web redirects one hop at a time ([#151](https://github.com/FarukValjevac/Harness-Lab/issues/151)) ([36741dd](https://github.com/FarukValjevac/Harness-Lab/commit/36741dd771c536d34dcf0a21db0b698eb908fc5b)), closes [#150](https://github.com/FarukValjevac/Harness-Lab/issues/150)
+* start CI on the branch release-please reports ([#156](https://github.com/FarukValjevac/Harness-Lab/issues/156)) ([72f4a30](https://github.com/FarukValjevac/Harness-Lab/commit/72f4a30086e7fcbf08acf09804307e1faed847ef)), closes [#155](https://github.com/FarukValjevac/Harness-Lab/issues/155)
+* what the first eval run revealed ([#44](https://github.com/FarukValjevac/Harness-Lab/issues/44)) ([3c0af5e](https://github.com/FarukValjevac/Harness-Lab/commit/3c0af5ed09410b9fd4752e029fb9534e556faa26))
+
+
+### Documentation
+
+* add code standards and process ([#153](https://github.com/FarukValjevac/Harness-Lab/issues/153)) ([307c647](https://github.com/FarukValjevac/Harness-Lab/commit/307c647bdcf7bec61d7759a5e552f87b0c10113a)), closes [#152](https://github.com/FarukValjevac/Harness-Lab/issues/152)
+* add contributor documents ([#65](https://github.com/FarukValjevac/Harness-Lab/issues/65)) ([f39960d](https://github.com/FarukValjevac/Harness-Lab/commit/f39960d220656f6ae1e0c35f4bae5912fcc3f153))
+* add the single-part ablation results ([#53](https://github.com/FarukValjevac/Harness-Lab/issues/53)) ([a0e625e](https://github.com/FarukValjevac/Harness-Lab/commit/a0e625e1dd2ab7d02c32fbc12ccb2fedaf98514a))
+* add the v2 spec and plan ([#144](https://github.com/FarukValjevac/Harness-Lab/issues/144)) ([ed32ad8](https://github.com/FarukValjevac/Harness-Lab/commit/ed32ad82639b5ef4c688aa0c84f2a03dae6d401d)), closes [#143](https://github.com/FarukValjevac/Harness-Lab/issues/143)
+* create the harness-coder model in the Quickstart ([#63](https://github.com/FarukValjevac/Harness-Lab/issues/63)) ([741942a](https://github.com/FarukValjevac/Harness-Lab/commit/741942ab27823ba188cecec6b5c8f3f587647610))
+* explain why harness-lab exists ([#47](https://github.com/FarukValjevac/Harness-Lab/issues/47)) ([c0dbea1](https://github.com/FarukValjevac/Harness-Lab/commit/c0dbea12c95f86d6f81b8f0b6427c6da6e4be9bd))
+* point the README to faruk-valjevac.at ([#49](https://github.com/FarukValjevac/Harness-Lab/issues/49)) ([4b25bb3](https://github.com/FarukValjevac/Harness-Lab/commit/4b25bb3077bf24df4a86bcf230f715504acdef0a))
+* use the new repository name Harness-Lab ([#51](https://github.com/FarukValjevac/Harness-Lab/issues/51)) ([74f9564](https://github.com/FarukValjevac/Harness-Lab/commit/74f9564f69bc8539b842034711efaaeff3367fb4))
