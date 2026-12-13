@@ -5,6 +5,7 @@
       "release-type": "python",
       "package-name": "harness-lab",
       "release-as": "1.0.0",
+      "include-component-in-tag": false,
       "pull-request-title-pattern": "chore: release ${version}",
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
