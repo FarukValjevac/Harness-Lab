@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.0.0...v1.1.0) (2026-12-13)
+
+
+### Features
+
+* print a one-line summary from harness trace ([#160](https://github.com/FarukValjevac/Harness-Lab/issues/160)) ([b54c734](https://github.com/FarukValjevac/Harness-Lab/commit/b54c7346bac3e3ddee34217eef730f2b9c9d8255))
+
+
+### Bug Fixes
+
+* let release-please pass on runs without a release pull request ([#159](https://github.com/FarukValjevac/Harness-Lab/issues/159)) ([9673944](https://github.com/FarukValjevac/Harness-Lab/commit/96739444170c38a7d78e46b2ddc3f1207828303d)), closes [#158](https://github.com/FarukValjevac/Harness-Lab/issues/158)
+
 ## [1.0.0](https://github.com/FarukValjevac/Harness-Lab/compare/v0.1.0...v1.0.0) (2026-12-13)
 
 
