@@ -90,10 +90,32 @@ color:#1d2733;background:#f7f6f2}
 h1{font-size:1.4rem} .meta{color:#5b6878} .ev{border-left:3px solid #c9d2dc;padding:.4rem .8rem;
 margin:.5rem 0;background:#fff}
 .ev.ok{border-color:#2e9e5b} .ev.bad{border-color:#d0453a} .ev.info{border-color:#1f6fb2} .ev.warn{border-color:#d69b13}
+.filters{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}
+.filters button{border:1px solid #8b98a7;border-radius:4px;
+padding:.35rem .7rem;background:#fff;color:inherit;cursor:pointer}
+.filters button[aria-pressed="false"]{opacity:.6;text-decoration:line-through}
 .t{color:#5b6878;font:12px ui-monospace,monospace;margin-right:.6rem} pre{white-space:pre-wrap;margin:.4rem 0;
 font:12px/1.45 ui-monospace,monospace;background:#f1f3f5;padding:.5rem;border-radius:4px;max-height:24rem;overflow:auto}
 summary{cursor:pointer} .stats span{margin-right:1.2rem}
 @media (prefers-color-scheme:dark){body{background:#0d151e;color:#e6edf3}.ev{background:#152230}pre{background:#0d151e}}
+"""
+
+FILTERS = (
+    ("model", "Model calls"),
+    ("tool", "Tool calls"),
+    ("checks", "Checks"),
+    ("review", "Reviews"),
+    ("rest", "The rest"),
+)
+
+FILTER_SCRIPT = """document.querySelectorAll("[data-filter]").forEach(button => {
+  button.addEventListener("click", () => {
+    const kind = button.dataset.filter;
+    const visible = button.getAttribute("aria-pressed") !== "true";
+    button.setAttribute("aria-pressed", String(visible));
+    document.querySelectorAll(`.ev[data-kind="${kind}"]`).forEach(row => { row.hidden = !visible; });
+  });
+});
 """
 
 
@@ -191,13 +213,21 @@ def render_html(records: Iterable[dict[str, Any]], title: str, summary: TraceSum
     rows = []
     for record in records:
         css, headline, details = _row(record)
+        event = record["event"]
+        kind = event if event in ("model", "tool", "checks", "review") else "rest"
         rows.append(
-            f'<div class="ev {css}"><span class="t">{record.get("elapsed_s", 0):>7.1f}s</span>{headline}{details}</div>'
+            f'<div class="ev {css}" data-kind="{kind}"><span class="t">{record.get("elapsed_s", 0):>7.1f}s</span>'
+            f"{headline}{details}</div>"
         )
     stats_html = "".join(f"<span>{part}</span>" for part in stats.parts())
+    filters_html = "".join(
+        f'<button type="button" data-filter="{kind}" aria-pressed="true">{label}</button>' for kind, label in FILTERS
+    )
     return (
         f"<!doctype html><html lang='en'><meta charset='utf-8'><title>{html.escape(title)}</title><style>{CSS}</style>"
-        f"<h1>{html.escape(title)}</h1><p class='stats meta'>{stats_html}</p>{''.join(rows)}</html>"
+        f"<h1>{html.escape(title)}</h1><p class='stats meta'>{stats_html}</p>"
+        f"<div class='filters' role='group' aria-label='Filter trace events'>{filters_html}</div>"
+        f"{''.join(rows)}<script>{FILTER_SCRIPT}</script></html>"
     )
 
 
