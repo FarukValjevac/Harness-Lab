@@ -3,6 +3,18 @@
 harness-lab is a small Python agent harness (about 2,800 lines) that makes a free local 3B model do real coding and
 research work, and evals that measure what each part of the harness adds by switching parts off.
 
+v2 is in progress: LangChain and LangGraph, a model of the user's choice for each role, the parts as middleware,
+harder generated tasks and self-improvement. The layout below is v1's until the v2 issues land.
+
+## Docs
+
+Read these before you plan or change anything; open the others when the work touches them.
+
+- `docs/CODE_STANDARDS.md`: how the code is written. A change that breaks one is not ready, even when CI is green.
+- `docs/PROCESS.md`: how work is planned, built and reviewed.
+- `docs/V2_SPEC.md` and `docs/PLAN_V2.md`: what v2 is and its phases (user stories US-11 to US-18).
+- `CONTRIBUTING.md`: setup, tests, practice tasks, results and pull requests.
+
 ## Commands
 
 | Task | Command |
@@ -29,6 +41,14 @@ research work, and evals that measure what each part of the harness adds by swit
 - `results/`: eval results, written by `harness eval`. `runs/`: traces, ignored by git.
 - `tests/`: one `test_<module>.py` per module; `FakeModel` (`harness.model`) replays a scripted model.
 
+## Tech stack
+
+- Python 3.12, uv, ruff, mypy strict, pytest. Runtime today: `httpx`, `pydantic`.
+- v2 adds LangChain 1.x (`langchain`, `langchain-anthropic`, `langchain-openai`, `langchain-ollama`), LangGraph with
+  a SQLite checkpointer, optional Langfuse, and Hypothesis for graders. Nothing else without maintainer sign-off.
+- Models: Ollama locally by default; Anthropic, OpenRouter and any OpenAI-compatible server when configured.
+- Sandbox: Docker, without network.
+
 ## Conventions
 
 - Ruff (line length 120) and mypy strict; every function typed.
@@ -39,8 +59,9 @@ research work, and evals that measure what each part of the harness adds by swit
 - Commits and pull request titles: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`, `ci:`, `chore:`, imperative,
   under 72 characters. One issue, one branch (`<issue>-<slug>`), one pull request with `Closes #<issue>`.
 - Never expose a secret: no tokens, keys, `.env` contents or private data in code, results, commits or issues.
+- Practice data is generated for harness-lab or written for it; nothing is copied from other projects.
 
 ## Definition of done
 
-`uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest` passes, and the README matches the
-change. Details: `CONTRIBUTING.md`.
+`uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest` passes, the diff has been reviewed
+against `docs/CODE_STANDARDS.md`, and the README matches the change. Details: `docs/PROCESS.md` and `CONTRIBUTING.md`.
