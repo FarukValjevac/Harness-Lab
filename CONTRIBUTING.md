@@ -95,6 +95,9 @@ A result from one run per task is a signal, not a finding. Say how many repeats 
 - Update the README when the change is visible to users; it describes only what works today.
 - Every pull request needs green CI and the maintainer's approval before it can be merged. A push after the
   approval needs a new approval.
+- Releases: release-please keeps one release pull request (`chore: release x.y.z`) up to date with the merged
+  `feat:` and `fix:` commits, which is why pull request titles need their prefix. Merging it is the maintainer's
+  go and creates the tag and the GitHub release.
 - Dependabot's monthly pull requests are squash merged automatically once CI passes
   (`.github/workflows/dependabot-auto-merge.yml`).
 - Pull requests are squash merged: your commits become one commit on `main`, titled with the pull request's title,

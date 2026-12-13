@@ -1,0 +1,35 @@
+name: release-please
+
+# Keeps one release pull request ("chore: release x.y.z") up to date with the merged feat: and fix: commits: the
+# version in pyproject.toml, uv.lock and harness.__version__, and CHANGELOG.md. Merging it is the maintainer's go:
+# release-please then creates the tag and the GitHub release with the notes.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the release pull request branch, the tag and the release
+      pull-requests: write # open and update the release pull request
+      issues: write # its labels
+      actions: write # start CI on the release pull request
+    steps:
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        id: release
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+      # A pull request updated with the built-in token starts no workflows (a GitHub rule), but a workflow_dispatch
+      # does, and its checks count for the pull request's latest commit.
+      - name: Run CI on the release pull request
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.release.outputs.pr }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$(jq -r .headBranchName <<< "$PR")"

@@ -18,6 +18,7 @@ from harness.tools.base import Tool, ToolError
 
 USER_AGENT = "harness-lab/0.1 (https://github.com/FarukValjevac/Harness-Lab)"
 MAX_PAGE_BYTES = 2_000_000
+MAX_REDIRECTS = 5
 CHUNK_CHARS = 3_000
 """Small models have small context windows: pages are read in chunks."""
 WIKI_API = "https://en.wikipedia.org/w/api.php"
@@ -121,7 +122,7 @@ class SearchArgs(BaseModel):
 
 
 def web_tools(cache: PageCache, client: httpx.Client | None = None, check_url: bool = True) -> list[Tool]:
-    http = client or httpx.Client(timeout=20, follow_redirects=True, headers={"User-Agent": USER_AGENT})
+    http = client or httpx.Client(timeout=20, headers={"User-Agent": USER_AGENT})
 
     def load(url: str) -> Page:
         if (cached := cache.get(url)) is not None:
@@ -132,7 +133,7 @@ def web_tools(cache: PageCache, client: httpx.Client | None = None, check_url: b
             if title := wikipedia_title(url):
                 page = _wikipedia_page(http, url, title)
             else:
-                response = http.get(url)
+                response = _get(http, url, check_url)
                 response.raise_for_status()
                 if len(response.content) > MAX_PAGE_BYTES:
                     raise ToolError(f"{url} is too large to read")
@@ -183,6 +184,18 @@ def web_tools(cache: PageCache, client: httpx.Client | None = None, check_url: b
             fetch_page,
         ),
     ]
+
+
+def _get(http: httpx.Client, url: str, check_url: bool) -> httpx.Response:
+    """Follow redirects one hop at a time, so every address is checked before it is fetched."""
+    for _ in range(MAX_REDIRECTS + 1):
+        response = http.get(url, follow_redirects=False)
+        if not response.is_redirect:
+            return response
+        url = str(response.url.join(response.headers["location"]))
+        if check_url:
+            check_public_url(url)
+    raise ToolError(f"more than {MAX_REDIRECTS} redirects")
 
 
 def _wikipedia_page(http: httpx.Client, url: str, title: str) -> Page:
