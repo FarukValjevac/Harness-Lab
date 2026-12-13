@@ -14,7 +14,7 @@ Build:
   (`langchain-anthropic`, prompt caching on the system prompt), `openrouter` and `openai-compatible` (`ChatOpenAI`
   with a base URL), and `ollama` (`langchain-ollama`). Roles left out fall back to `worker`. Reads keys from the
   environment only.
-- `harness/cost.py`: tokens and dollars per call, from the provider's reported cost or from `models.toml`.
+- `harness/cost.py`: tokens and dollars per call, from the provider's reported cost or from the `[prices]` table in `harness.toml`.
 - The agent loop on `create_agent`; v1's tools as LangChain tools, unchanged in what they allow.
 - Tests move from `FakeModel` to LangChain's fake chat models, with a helper for scripted tool calls.
 - `harness ping` checks each configured role.
@@ -22,7 +22,7 @@ Build:
 Success criteria:
 - [ ] Every v1 test has a v2 equivalent, and `uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest` passes.
 - [ ] Tests: a role builds the right client for each provider; a missing role uses `worker`; a missing key names
-      the variable; cost is taken from `usage.cost` when present and from `models.toml` otherwise; local is $0.
+      the variable; cost is taken from `usage.cost` when present and from `[prices]` otherwise; local is $0.
 - [ ] `harness ping` passes on Ollama with `harness-coder`, and on Anthropic and OpenRouter when their keys are set (run by hand).
 - [ ] `harness eval --only bare,full` on `harness-coder` gives the same pass counts as `results/2026-11-29-harness-coder.md` (run by hand).
 
@@ -109,8 +109,8 @@ Build:
   keep or roll back, improve the recipe. Each proposal pauses at an interrupt.
 - `harness/improver.py`: the improver agent and its tools `read_results`, `propose_change`, `run_evaluation`,
   `propose_recipe`. Its tools reach `eval` details and `held-out` scores only.
-- `improve.toml` (objectives, noise, tolerances, spending limit, allowed models), `fence.toml` and the fence
-  check; `CODEOWNERS` for the fenced paths.
+- `improve.toml` (objectives, noise, tolerances, spending limit, allowed models, and the `[fence]` table) and the
+  fence check; `CODEOWNERS` for the fenced paths.
 - `harness improve` to start a round, `harness improve --approve`, `--reject "reason"`, `--stop`, `--status`.
 - The spending limit with its estimate before each evaluation.
 - `harness improve --history`: every version tried, its held-out scores and verdict, as a table and an SVG chart in `results/`.

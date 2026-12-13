@@ -46,8 +46,16 @@ model = "deepseek/deepseek-v4.1-flash"
 ```
 
 A role left out uses `models.worker`. Prices come from the provider where it reports them (OpenRouter's
-`usage.cost`), otherwise from `models.toml`, a table of dollars per million input and output tokens that the user
-keeps current. Local models cost $0. Anthropic models use prompt caching on the system prompt and the guides.
+`usage.cost`), otherwise from the `[prices]` table in `harness.toml`, in dollars per million input and output tokens,
+which the user keeps current:
+
+```toml
+[prices."claude-haiku-4-5"]   # example; check the provider's current prices
+input = 1.00
+output = 5.00
+```
+
+Local models cost $0. Anthropic models use prompt caching on the system prompt and the guides.
 
 ## Harness parts as middleware
 
@@ -210,7 +218,10 @@ minutes_per_task = 1.0
 [round]
 spending_limit_usd = 5.00     # or minutes_limit with local models
 workers = 3                   # tasks evaluated at once
-allowed_models = ["worker", "reviewer"]   # roles whose model the improver may change, from models.toml
+allowed_models = ["worker", "reviewer"]   # roles whose model the improver may change, to models priced in harness.toml
+
+[fence]                 # paths and settings the improver may never change
+paths = ["improve.toml", "practice/", "src/harness/judge.py", "src/harness/improve.py", "src/harness/improver.py"]
 ```
 
 The values above only show the shape; the user sets them. Noise can start from the `--repeat` runs that measure it.
@@ -218,7 +229,8 @@ A round records the settings as they stood when it started.
 
 ### The fence
 
-`fence.toml` lists every fenced path and setting, `improve.toml` among them. A check refuses any proposal whose diff touches them, and `CODEOWNERS` covers the
+The `[fence]` table in `improve.toml` lists every fenced path, `improve.toml` itself among them, so the fence
+protects its own list. A check refuses any proposal whose diff touches them, and `CODEOWNERS` covers the
 same paths for L3 pull requests. The improver's tools have no way to read held-out traces, graders or reference
 solutions, and a test checks the imports to keep it that way.
 
