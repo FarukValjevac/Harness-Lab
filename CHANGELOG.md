@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/FarukValjevac/Harness-Lab/compare/v1.1.0...v1.1.1) (2026-12-13)
+
+
+### Documentation
+
+* lead the README with the result, describe v2 and tidy the layout ([#163](https://github.com/FarukValjevac/Harness-Lab/issues/163)) ([26076e5](https://github.com/FarukValjevac/Harness-Lab/commit/26076e59362e1704d511fa52db5e21730b01dcde)), closes [#162](https://github.com/FarukValjevac/Harness-Lab/issues/162) [#164](https://github.com/FarukValjevac/Harness-Lab/issues/164)
+
 ## [1.1.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.0.0...v1.1.0) (2026-12-13)
 
 
