@@ -41,7 +41,7 @@ before pushing; if a check fails, its log says what to fix.
 ### What you need only for real runs
 
 - **A model.** Tests use a scripted fake model. To run the agent or an eval, you need [Ollama](https://ollama.com)
-  with `qwen2.5-coder:3b` (see the README's Quickstart), or a free hosted API (see the README's Models section).
+  with `qwen2.5-coder:3b` (see the README's Quickstart), or a free hosted API (see [docs/MODELS.md](docs/MODELS.md)).
 - **Docker.** Commands the agent runs go into a throwaway container. The one Docker test is skipped when Docker is
   not running.
 
@@ -75,7 +75,8 @@ small enough for a 3B model in 25 steps; a research task has facts that are stab
 Results are files in `results/`, written by `harness eval`. A pull request that adds results:
 
 - adds the file `harness eval` wrote, unedited, and names the model, provider, machine and the exact command;
-- updates the README's Results section only when the new run changes what the README claims;
+- updates [results/README.md](results/README.md), and the README's Results section only when the new run changes
+  what the README claims;
 - never includes traces with private data: `runs/` is ignored by git.
 
 A result from one run per task is a signal, not a finding. Say how many repeats you ran.

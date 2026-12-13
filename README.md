@@ -51,21 +51,10 @@ flowchart LR
     L -. every event .-> Tr[Trace] --> E[Evals · lessons]
 ```
 
-| Part | What it does | Code |
-|---|---|---|
-| **Agent loop** | Model ↔ tools until a final answer or a limit. Stops loops of the same failing call. | [`agent.py`](src/harness/agent.py) |
-| **Tools** | File and search tools locked to the workspace; commands only from an allowlist, in a Docker container without network; Wikipedia search and page fetching that refuses local addresses. | [`tools/`](src/harness/tools) |
-| **Guides** | A short `AGENTS.md` map in the prompt, longer docs only on request, validated task specs. | [`guides.py`](src/harness/guides.py) |
-| **Checks** | ruff, mypy, pytest and architecture rules run when the agent says it is done; failures go back as a short report. Fast checks also run after every edit. | [`checks.py`](src/harness/checks.py) |
-| **Citations** | Research answers must cite fetched sources, and quotes must really be on the page. | [`citations.py`](src/harness/citations.py) |
-| **Reviewer** | A second agent with a fixed rubric sees only the task and the diff and can send the work back. | [`reviewer.py`](src/harness/reviewer.py) |
-| **Memory** | A feature list only the harness can mark as passed, progress notes, one commit per feature, resumable jobs. | [`job.py`](src/harness/job.py) |
-| **Context reset** | Before the context window overflows, the agent writes a handoff note and a fresh session continues. | [`agent.py`](src/harness/agent.py), [`session.py`](src/harness/session.py) |
-| **Traces** | Every event as JSON lines, secrets removed, viewable as one HTML page. | [`trace.py`](src/harness/trace.py) |
-| **Evals** | A practice project with 8 coding and 4 research tasks, hidden graders, and a runner that compares harness configurations. | [`evals.py`](src/harness/evals.py), [`grading.py`](src/harness/grading.py), [`practice/`](practice) |
-| **Lessons** | Classifies failures across traces and proposes `AGENTS.md` rules for repeated ones; a human accepts them. | [`lessons.py`](src/harness/lessons.py) |
-
-Every part can be switched off in [`harness.toml`](harness.toml). That is how the evals measure what each one adds.
+The parts: an agent loop, tools locked to the workspace and a Docker sandbox, guides, checks the agent cannot skip,
+citation checks, a reviewer, job memory, context reset, traces, evals and lessons. Every part can be switched off in
+[`harness.toml`](harness.toml), which is how the evals measure what each one adds. What each part does and where its
+code is: [docs/HARNESS.md](docs/HARNESS.md).
 
 ## Quickstart
 
@@ -106,94 +95,29 @@ The first command in the sandbox builds a small Docker image with pytest, ruff a
 
 ## Models
 
-Any server that speaks the OpenAI chat-completions API works. Local Ollama is the default; free hosted APIs are optional and let you try bigger models without a bigger machine. Change [`harness.toml`](harness.toml) or set environment variables:
+Local Ollama is the default. Any server that speaks the OpenAI chat-completions API works, with presets for GitHub
+Models, Groq, OpenRouter and Gemini, whose free tiers need no card:
 
 ```sh
-HARNESS_MODEL=qwen2.5-coder:7b uv run harness ping                                    # a bigger local model
-HARNESS_PROVIDER=github HARNESS_MODEL=openai/gpt-4.1-mini GITHUB_TOKEN=$(gh auth token) uv run harness ping
 HARNESS_PROVIDER=groq HARNESS_MODEL=<model id> GROQ_API_KEY=... uv run harness ping
 ```
 
-| Provider | `provider` | API key variable | Free tier |
-|---|---|---|---|
-| [Ollama](https://ollama.com) (local) | `ollama` | none | Unlimited, on your machine |
-| [GitHub Models](https://github.com/marketplace/models) | `github` | `GITHUB_TOKEN` | Every GitHub account |
-| [Groq](https://console.groq.com) | `groq` | `GROQ_API_KEY` | No card needed |
-| [OpenRouter](https://openrouter.ai) | `openrouter` | `OPENROUTER_API_KEY` | Model ids ending in `:free` |
-| [Google Gemini](https://aistudio.google.com) | `gemini` | `GEMINI_API_KEY` | No card needed |
-| Anything else (LM Studio, vLLM, ...) | `openai-compatible` | `api_key_env` | Set `base_url` |
-
-Pick the model id from the provider's model list, and choose one that supports tool calling: the agent works only through tools. Free tiers come with per-minute and daily request limits that change often; the provider's console shows the current ones. Hosted models have far bigger context windows than a local 3B model, so raise `context_tokens` in `harness.toml` to match, or the harness hands off to a fresh session after a few thousand tokens.
-
-**Context window:** Ollama loads models with 4,096 tokens by default and silently drops the start of longer prompts, including the instructions. The harness hands off to a fresh session at 75% of `context_tokens`. To give the model more room, raise both:
-
-```sh
-launchctl setenv OLLAMA_CONTEXT_LENGTH 8192 && brew services restart ollama
-# and in harness.toml: context_tokens = 8192
-```
-
-**Rate limits:** free hosted tiers allow a few requests per minute and a daily cap, and an eval makes hundreds of requests. Two settings in `[model]` keep a run alive:
-
-```toml
-requests_per_minute = 20   # space requests out to stay under the per-minute limit (default: no spacing)
-max_wait_s = 120           # longest wait for a limit to reset (default: 120)
-```
-
-When the provider answers 429, the harness waits as long as its `Retry-After` header asks, or backs off from 5 seconds up to 80, retrying up to five times. If the provider asks to wait longer than `max_wait_s`, usually because the daily cap is used up, the job pauses instead of failing the feature: no attempt is counted, and `harness run WORKSPACE --resume` continues later. `harness eval` stops and writes the results of the runs it finished.
+Providers, context windows and rate limits: [docs/MODELS.md](docs/MODELS.md).
 
 ## Results
 
-Results are written by `harness eval` to [`results/`](results). Each table names the model and provider and shows the average tokens per run, and every trace starts with the provider, model and endpoint that produced it, so results from hosted models stay comparable when a model name later points elsewhere. The latest run ([`results/2026-11-29-harness-coder.md`](results/2026-11-29-harness-coder.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
+The latest run, qwen2.5-coder 3B with an 8,192-token context window, one run per task
+([results file](results/2026-11-29-harness-coder.md)):
 
 | Harness | Passed | Code | Research | Avg steps | Avg time |
 |---|---|---|---|---|---|
 | bare | **0/4** (0%) | 0/3 | 0/1 | 5.2 | 1.4 min |
 | full | **4/4** (100%) | 3/3 | 1/1 | 18.0 | 7.9 min |
 
-| Task | bare | full |
-|---|---|---|
-| fix-word-count | ✗ | ✓ |
-| research-python | ✗ | ✓ |
-| slugify | ✗ | ✓ |
-| title-small-words | ✗ | ✓ |
-
-**What it shows.** The same 3B model fails every task on its own and passes every task inside the harness. The bare model stops early: it averages about five steps and declares the work done before the change is made or tested. Without checks nothing stops it, so the first plain-text reply ends the run. With the full harness it can't finish until ruff, mypy, pytest and the reviewer agree (or, for research, the citation check passes). It takes more steps to get there, and the hidden graders confirm the work.
-
-### Ablations: one part switched off
-
-Each configuration is the full harness with one part removed ([`results/ablations/2026-11-30-harness-coder.md`](results/ablations/2026-11-30-harness-coder.md)). Same model, same 4 tasks, one run per task:
-
-| Harness | Passed | Code | Research | Avg steps | Avg time |
-|---|---|---|---|---|---|
-| no-guides | **0/4** (0%) | 0/3 | 0/1 | 24.5 | 6.5 min |
-| no-checks | **2/4** (50%) | 1/3 | 1/1 | 12.5 | 6.4 min |
-| no-reviewer | **1/4** (25%) | 1/3 | 0/1 | 8.8 | 4.1 min |
-| no-reset | **1/4** (25%) | 1/3 | 0/1 | 12.0 | 5.5 min |
-
-| Task | no-guides | no-checks | no-reviewer | no-reset |
-|---|---|---|---|---|
-| fix-word-count | ✗ | ✓ | ✓ | ✓ |
-| research-python | ✗ | ✓ | ✗ | ✗ |
-| slugify | ✗ | ✗ | ✗ | ✗ |
-| title-small-words | ✗ | ✗ | ✗ | ✗ |
-
-**What the ablations show.**
-
-- *Guides matter most.* Without `AGENTS.md` and the acceptance criteria, nothing passes. The model takes the most steps of any configuration (24.5 on average) and still fails fix-word-count, which every other configuration solves.
-- *The harder code tasks fail as soon as any part is off.* slugify (an error in the hidden tests) and title-small-words (one hidden test failing) did not pass in any ablation.
-- *The no-checks research pass is a weak one.* The model answered in a single step from memory, without fetching any page. The grader accepted it because the cited Wikipedia page holds the facts. With checks on, the citation check would have rejected a source the agent never read.
-- *Reviewer and context reset can't be ranked yet.* Both pass only fix-word-count, and with one run per task a difference of one task is within noise.
-
-**What it doesn't show yet.**
-
-- *How much each part adds, reliably.* Each ablation ran once on 4 tasks. Ranking the parts needs `--repeat` and more tasks.
-- *How it does on new tasks.* These 4 tasks are the ones the first eval run exposed problems on, and the harness was fixed against them ([#43](https://github.com/FarukValjevac/Harness-Lab/issues/43)). The other 8 tasks in the suite were not run.
-- *How stable it is.* Each task ran once, and the full harness averaged 7.9 minutes against an 8-minute limit per session, so some passes were close to timing out. Expect some variance with `--repeat`.
-- *A fair research comparison.* Without guides the model is never told the `Sources:` answer format that the grader requires, so bare research fails on format, whatever the model knows.
-- *Whether the harness matters more than the model.* Only one model was tested. That claim needs a bigger model running bare as a baseline.
-- *How often the reviewer approved.* After two rejections the reviewer lets the work through. The hidden graders still decide pass or fail, but the run doesn't record how often that happened.
-
-To reproduce: `uv run harness eval --only bare,full --tasks fix-word-count,research-python,slugify,title-small-words`, and for the ablations `--only no-guides,no-checks,no-reviewer,no-reset` with the same tasks.
+The bare model stops after about five steps and declares the work done before it is made or tested. With the full
+harness it can't finish until ruff, mypy, pytest and the reviewer agree, and the hidden graders confirm the work.
+The ablations (one part switched off at a time), what the runs show and what they don't show yet:
+[results/README.md](results/README.md).
 
 ## Safety
 
@@ -214,7 +138,19 @@ uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest
 
 Tests use a scripted fake model and never call a real model or the network. The one Docker test is skipped when Docker is not running.
 
-How the code is written and how work is planned and reviewed: [`docs/CODE_STANDARDS.md`](docs/CODE_STANDARDS.md) and [`docs/PROCESS.md`](docs/PROCESS.md). Releases are made by release-please from the commit prefixes; see [`CHANGELOG.md`](CHANGELOG.md).
+Releases are made by release-please from the commit prefixes; see [`CHANGELOG.md`](CHANGELOG.md).
+
+## Docs
+
+| Doc | What it covers |
+|---|---|
+| [docs/HARNESS.md](docs/HARNESS.md) | How the harness works, part by part |
+| [docs/MODELS.md](docs/MODELS.md) | Providers, context windows and rate limits |
+| [results/README.md](results/README.md) | Every eval result, with what it shows and what it doesn't |
+| [docs/V2_SPEC.md](docs/V2_SPEC.md), [docs/PLAN_V2.md](docs/PLAN_V2.md) | What v2 is and how it is built |
+| [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md), [docs/PROCESS.md](docs/PROCESS.md) | How the code is written and how work is done |
+| [AGENTS.md](AGENTS.md) | The map for coding agents (`CLAUDE.md` only points to it) |
+| [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) | Contributing and reporting security problems |
 
 ## Contributing
 
