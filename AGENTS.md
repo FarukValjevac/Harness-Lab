@@ -38,7 +38,11 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/config.py`, `model.py`, `cli.py`: settings from `harness.toml` and env, the model client, commands.
 - `practice/`: the eval suite: `workspace/` project, `tasks/`, hidden `graders/`, reference `solutions/`.
 - `harness.toml`: settings, every part switchable. `evals.toml`: the configurations an eval compares.
-- `results/`: eval results, written by `harness eval`. `runs/`: traces, ignored by git.
+- `results/`: eval results, written by `harness eval`, with `results/README.md` explaining them. `runs/`: traces,
+  ignored by git.
+- `docs/`: how the harness works (`HARNESS.md`), models (`MODELS.md`), v2 (`V2_SPEC.md`, `PLAN_V2.md`), code standards
+  and process.
+- `.github/`: CI, Dependabot, issue forms, and release-please's config and manifest.
 - `tests/`: one `test_<module>.py` per module; `FakeModel` (`harness.model`) replays a scripted model.
 
 ## Tech stack
