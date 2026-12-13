@@ -1,3 +1,4 @@
+import socket
 from typing import Any
 
 import httpx
@@ -5,6 +6,7 @@ import pytest
 
 from harness.model import ToolCall
 from harness.tools import Toolbox
+from harness.tools.base import ToolError
 from harness.tools.web import CHUNK_CHARS, PageCache, check_public_url, html_to_text, web_tools
 
 ARTICLE = """<html><head><title>Ada Lovelace</title><style>p{}</style></head>
@@ -58,11 +60,42 @@ def test_fetch_errors_go_back_to_the_agent() -> None:
 
 
 @pytest.mark.parametrize(
-    "url", ["file:///etc/passwd", "http://localhost:11434/api/tags", "http://127.0.0.1/", "http://10.0.0.1/"]
+    "url",
+    [
+        "file:///etc/passwd",
+        "http://localhost:11434/api/tags",
+        "http://127.0.0.1/",
+        "http://10.0.0.1/",
+        "http://[::1]/",
+        "http://[fe80::1]/",
+        "http://0.0.0.0/",
+        "http://169.254.169.254/",
+    ],
 )
 def test_local_and_non_http_urls_are_refused(url: str) -> None:
-    with pytest.raises(Exception, match=r"only http|local or private"):
+    with pytest.raises(ToolError, match=r"only http|local or private"):
         check_public_url(url)
+
+
+def test_hostname_resolving_to_private_address_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_getaddrinfo(host: str, port: object) -> list[tuple[Any, ...]]:
+        assert host == "internal.example"
+        assert port is None
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.10", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    with pytest.raises(ToolError, match="local or private"):
+        check_public_url("https://internal.example/secret")
+
+
+def test_public_address_is_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_getaddrinfo(host: str, port: object) -> list[tuple[Any, ...]]:
+        assert host == "example.org"
+        assert port is None
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    check_public_url("https://example.org/page")
 
 
 ADDRESSES = {"public.example": "93.184.216.34", "next.example": "93.184.216.35", "intranet.example": "10.0.0.5"}
