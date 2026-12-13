@@ -29,7 +29,7 @@ def test_trace_records_a_whole_run(tmp_path: Path) -> None:
     assert all("time" in r and "elapsed_s" in r for r in records)
 
     page = write_html(tracer.path).read_text()
-    assert page.startswith("<!doctype html>") and "<script" not in page
+    assert page.startswith("<!doctype html>") and "<script>document.querySelectorAll" in page
     assert "3 model calls" in page and "2 tool calls (1 failed)" in page and "stopped: <b>done</b>" in page
 
 
@@ -46,6 +46,31 @@ def test_secrets_never_reach_the_trace(tmp_path: Path) -> None:
 def test_html_escapes_model_output() -> None:
     page = render_html([{"event": "model", "step": 1, "content": "<script>x</script>", "elapsed_s": 0}], "t")
     assert "<script>x" not in page and "&lt;script&gt;" in page
+
+
+def test_html_filters_event_kinds_and_escapes_model_output() -> None:
+    page = render_html(
+        [
+            {"event": "model", "step": 1, "content": "<script>x</script>", "elapsed_s": 0},
+            {
+                "event": "tool",
+                "step": 1,
+                "name": "read_file",
+                "arguments": {},
+                "ok": True,
+                "output": "ok",
+                "elapsed_s": 1,
+            },
+        ],
+        "t",
+    )
+
+    assert 'data-filter="model"' in page and 'data-filter="tool"' in page
+    assert 'data-filter="checks"' in page and 'data-filter="review"' in page and 'data-filter="rest"' in page
+    assert "role='group' aria-label='Filter trace events'" in page
+    assert 'class="ev " data-kind="model"' in page and 'class="ev ok" data-kind="tool"' in page
+    assert "<script>x</script>" not in page and "&lt;script&gt;" in page
+    assert "<script>document.querySelectorAll" in page and "row.hidden = !visible" in page
 
 
 def test_trace_starts_with_what_produced_the_run(tmp_path: Path) -> None:
