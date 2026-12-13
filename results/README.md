@@ -1,6 +1,6 @@
 # Results
 
-Results are written by `harness eval` to this folder. Each table names the model and provider and shows the average tokens per run, and every trace starts with the provider, model and endpoint that produced it, so results from hosted models stay comparable when a model name later points elsewhere. The latest run ([`2026-11-29-harness-coder.md`](2026-11-29-harness-coder.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
+Results are written by `harness eval` to this folder. Each table names the model and provider and shows the average tokens per run, and every trace starts with the provider, model and endpoint that produced it, so results from hosted models stay comparable when a model name later points elsewhere. The latest run ([`2026-11-29-harness-coder-bare+full.md`](2026-11-29-harness-coder-bare+full.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
 
 | Harness | Passed | Code | Research | Avg steps | Avg time |
 |---|---|---|---|---|---|
@@ -18,7 +18,7 @@ Results are written by `harness eval` to this folder. Each table names the model
 
 ## Ablations: one part switched off
 
-Each configuration is the full harness with one part removed ([`ablations/2026-11-30-harness-coder.md`](ablations/2026-11-30-harness-coder.md)). Same model, same 4 tasks, one run per task:
+Each configuration is the full harness with one part removed ([`2026-11-30-harness-coder-no-guides+no-checks+no-reviewer+no-reset.md`](2026-11-30-harness-coder-no-guides+no-checks+no-reviewer+no-reset.md)). Same model, same 4 tasks, one run per task:
 
 | Harness | Passed | Code | Research | Avg steps | Avg time |
 |---|---|---|---|---|---|

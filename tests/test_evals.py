@@ -6,7 +6,7 @@ import pytest
 
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
-from harness.evals import Outcome, load_configs, results_table, run_eval
+from harness.evals import Outcome, load_configs, results_table, run_eval, write_results
 from harness.grading import apply_edits, load_suite
 from harness.model import FakeModel, RateLimited
 from harness.tools.files import Workspace
@@ -88,3 +88,12 @@ def test_results_table() -> None:
     assert "| bare | **0/2** (0%) | 0/1 | 0/1 | 7.0 | 1.0 min | 1,500 |" in table
     assert "| full | **2/2** (100%) | 1/1 | 1/1 | 7.0 | 2.0 min | 10,500 |" in table
     assert "| a | ✗ | ✓ |" in table
+
+
+def test_results_files_name_the_configurations_and_never_overwrite(tmp_path: Path) -> None:
+    outcomes = [Outcome(c, "slugify", "code", True, "", 3, 1.0) for c in ("bare", "full", "bare")]
+    first = write_results(outcomes, "qwen2.5-coder:3b", tmp_path)
+    second = write_results(outcomes, "qwen2.5-coder:3b", tmp_path)
+    assert first.name.endswith("-qwen2.5-coder-3b-bare+full.md")
+    assert second.name.endswith("-qwen2.5-coder-3b-bare+full-2.md")
+    assert first.read_text() == second.read_text()

@@ -107,7 +107,7 @@ Providers, context windows and rate limits: [docs/MODELS.md](docs/MODELS.md).
 ## Results
 
 The latest run, qwen2.5-coder 3B with an 8,192-token context window, one run per task
-([results file](results/2026-11-29-harness-coder.md)):
+([results file](results/2026-11-29-harness-coder-bare+full.md)):
 
 | Harness | Passed | Code | Research | Avg steps | Avg time |
 |---|---|---|---|---|---|

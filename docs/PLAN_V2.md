@@ -24,7 +24,7 @@ Success criteria:
 - [ ] Tests: a role builds the right client for each provider; a missing role uses `worker`; a missing key names
       the variable; cost is taken from `usage.cost` when present and from `models.toml` otherwise; local is $0.
 - [ ] `harness ping` passes on Ollama with `harness-coder`, and on Anthropic and OpenRouter when their keys are set (run by hand).
-- [ ] `harness eval --only bare,full` on `harness-coder` gives the same pass counts as `results/2026-11-29-harness-coder.md` (run by hand).
+- [ ] `harness eval --only bare,full` on `harness-coder` gives the same pass counts as `results/2026-11-29-harness-coder-bare+full.md` (run by hand).
 
 ## Phase 2: Harness parts as middleware
 
