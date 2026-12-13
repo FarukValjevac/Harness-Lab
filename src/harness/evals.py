@@ -170,9 +170,20 @@ def eval_dir(base: Path, model_name: str) -> Path:
     return base / f"eval-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{safe}"
 
 
+def results_path(outcomes: list[Outcome], model_name: str, results_dir: Path) -> Path:
+    """Date, model and the configurations compared, never an existing file: two evals never overwrite each other."""
+    model = model_name.replace("/", "-").replace(":", "-")
+    configs = "+".join(dict.fromkeys(o.config for o in outcomes))
+    stem = f"{datetime.now().strftime('%Y-%m-%d')}-{model}-{configs}"
+    path, n = results_dir / f"{stem}.md", 2
+    while path.exists():
+        path, n = results_dir / f"{stem}-{n}.md", n + 1
+    return path
+
+
 def write_results(outcomes: list[Outcome], model_name: str, results_dir: Path, provider: str = "") -> Path:
     results_dir.mkdir(exist_ok=True)
-    path = results_dir / f"{datetime.now().strftime('%Y-%m-%d')}-{model_name.replace('/', '-').replace(':', '-')}.md"
+    path = results_path(outcomes, model_name, results_dir)
     path.write_text(results_table(outcomes, model_name, provider=provider))
     return path
 
