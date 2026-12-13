@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch: # release-please starts CI on its release pull request
 
 jobs:
   check:
