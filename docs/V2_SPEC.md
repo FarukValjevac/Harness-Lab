@@ -172,17 +172,49 @@ The improver can never change, at any level:
 
 - the graders, the task sets and the splits;
 - the judge, its model and its rubric;
-- the objectives, noise, tolerances and the keep-or-rollback rule;
-- the spending limit and the allowed models;
+- the keep-or-rollback rule;
+- `improve.toml`: the objectives, noise, tolerances, spending limit and allowed models;
 - the fence itself and the improver's own tools.
 
-These are listed in `fence.toml`. A check refuses any proposal whose diff touches them, and `CODEOWNERS` covers the
+### The improvement settings
+
+The settings the improver works to live in `improve.toml`, which only the user edits:
+
+```toml
+[objectives]            # floors a kept version must meet on held-out
+pass_rate = 0.60
+judge_score = 2.0       # 0 to 3
+
+[noise]                 # a measure must improve by more than this to count
+pass_rate = 0.05
+judge_score = 0.2
+dollars_per_task = 0.002
+minutes_per_task = 0.5
+
+[tolerance]             # no measure may get worse by more than this
+pass_rate = 0.02
+judge_score = 0.1
+dollars_per_task = 0.005
+minutes_per_task = 1.0
+
+[round]
+spending_limit_usd = 5.00     # or minutes_limit with local models
+workers = 3                   # tasks evaluated at once
+allowed_models = ["worker", "reviewer"]   # roles whose model the improver may change, from models.toml
+```
+
+The values above only show the shape; the user sets them. Noise can start from the `--repeat` runs that measure it.
+A round records the settings as they stood when it started.
+
+### The fence
+
+`fence.toml` lists every fenced path and setting, `improve.toml` among them. A check refuses any proposal whose diff touches them, and `CODEOWNERS` covers the
 same paths for L3 pull requests. The improver's tools have no way to read held-out traces, graders or reference
 solutions, and a test checks the imports to keep it that way.
 
 ### Spending limit
 
-Each round has a limit in dollars, set by the user, that covers the improver's calls, every evaluation in the
+Each round has a limit in dollars, set in `improve.toml`, that covers the improver's calls, every evaluation in the
 round (the baseline too) and the judge. Before each evaluation the round estimates its cost: tasks times the highest
 cost per task seen for that model, scaled by price for a model with no runs yet. An evaluation that would not fit is
 refused. A version the round cannot afford to evaluate is rolled back. With local models the limit is in minutes.

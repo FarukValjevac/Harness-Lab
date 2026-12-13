@@ -108,7 +108,8 @@ Build:
   keep or roll back, improve the recipe. Each proposal pauses at an interrupt.
 - `harness/improver.py`: the improver agent and its tools `read_results`, `propose_change`, `run_evaluation`,
   `propose_recipe`. Its tools reach `eval` details and `held-out` scores only.
-- `fence.toml` and the fence check; `CODEOWNERS` for the fenced paths.
+- `improve.toml` (objectives, noise, tolerances, spending limit, allowed models), `fence.toml` and the fence
+  check; `CODEOWNERS` for the fenced paths.
 - `harness improve` to start a round, `harness improve --approve`, `--reject "reason"`, `--stop`, `--status`.
 - The spending limit with its estimate before each evaluation.
 - `harness improve --history`: every version tried, its held-out scores and verdict, as a table and an SVG chart in `results/`.
