@@ -83,7 +83,7 @@ The first command in the sandbox builds a small Docker image with pytest, ruff a
 | `harness run WORKSPACE --task T.toml [--task …]` | Starts a job and works through the tasks feature by feature. |
 | `harness run WORKSPACE --resume` | Continues an interrupted job. |
 | `harness eval [--only bare,full] [--tasks …] [--repeat N]` | Runs the task suite for the configurations in [`evals.toml`](evals.toml) and writes a results table to `results/`. |
-| `harness trace RUN_DIR` | Turns a trace into one HTML page. |
+| `harness trace RUN_DIR` | Prints a one-line summary of a trace and turns it into one HTML page. |
 | `harness lessons [RUNS_DIR] [--workspace W]` | Writes `failures.md` and proposes rules for repeated failures. |
 
 ## Models
