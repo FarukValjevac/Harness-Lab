@@ -1,16 +1,24 @@
 # harness-lab configuration. Every value can also be set with an environment variable.
 
-[model]
-# "ollama" (local, default), a free hosted API: "github" (GITHUB_TOKEN), "groq" (GROQ_API_KEY),
-# "openrouter" (OPENROUTER_API_KEY), "gemini" (GEMINI_API_KEY), or "openai-compatible" (any other server; set base_url).
+# One model per role. A role without its own table uses [models.worker].
+# provider: "ollama" (local, default), "anthropic" (ANTHROPIC_API_KEY), "openrouter" (OPENROUTER_API_KEY),
+# or "openai-compatible" (any other server: set base_url, and api_key_env if it needs a key).
 # Hosted providers receive the workspace code the agent reads; see Safety in the README.
+[models.worker]                # writes the code and the research answers
 provider = "ollama"            # HARNESS_PROVIDER
 model = "harness-coder"        # qwen2.5-coder:3b with 8192 tokens, see Modelfile; HARNESS_MODEL overrides
 # base_url = "http://localhost:1234/v1"   # HARNESS_BASE_URL
 temperature = 0.2
-# Free hosted tiers: space requests out, and pause the job when a limit needs a longer wait (see README).
+# Free hosted tiers: space requests out, and pause the job when a limit needs a longer wait (see docs/MODELS.md).
 # requests_per_minute = 20
 # max_wait_s = 120
+
+# [models.reviewer]            # reviews a diff or an answer against the rubric
+# provider = "anthropic"
+# model = "<model id>"
+# [models.judge]               # grades research answers against a reference
+# [models.screener]            # reads untrusted input before the worker does
+# [models.improver]            # proposes new versions and recipes
 
 [sandbox]
 # "docker": every command runs in a throwaway container without network (default).

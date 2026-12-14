@@ -66,7 +66,7 @@ def client(handler: Any, **config: Any) -> OpenAICompatibleModel:
 
 
 def test_sends_tools_and_auth_header(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GITHUB_TOKEN", "secret")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "secret")
     seen: dict[str, Any] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -75,12 +75,12 @@ def test_sends_tools_and_auth_header(monkeypatch: pytest.MonkeyPatch) -> None:
         seen["body"] = json.loads(request.content)
         return httpx.Response(200, json=completion({"content": "hi"}))
 
-    reply = client(handler, provider="github", model="openai/gpt-4.1-mini").chat(
+    reply = client(handler, provider="openrouter", model="vendor/model").chat(
         [{"role": "user", "content": "x"}], [READ]
     )
     assert reply.content == "hi"
     assert seen["auth"] == "Bearer secret"
-    assert seen["url"] == "https://models.github.ai/inference/chat/completions"
+    assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
     assert seen["body"]["tools"][0]["function"]["name"] == "read_file"
     assert seen["body"]["max_tokens"] == 1500
 
