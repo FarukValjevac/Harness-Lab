@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.4.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.3.0...v1.4.0) (2026-12-14)
+
+
+### Features
+
+* a chat model for each role, for four providers ([#176](https://github.com/FarukValjevac/Harness-Lab/issues/176)) ([e3cc464](https://github.com/FarukValjevac/Harness-Lab/commit/e3cc46490eee965bae1e93c8e8125f5e1071286e))
+
+
+### Documentation
+
+* name the v1.3.0 release as v1 instead of a v1.0 tag ([#174](https://github.com/FarukValjevac/Harness-Lab/issues/174)) ([6d30982](https://github.com/FarukValjevac/Harness-Lab/commit/6d30982a1866348586e33fc8049f3265cccb8308))
+
 ## [1.3.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.2.0...v1.3.0) (2026-12-13)
 
 
