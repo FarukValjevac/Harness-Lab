@@ -64,7 +64,7 @@ def run_one(
     session: Callable[..., RunResult] = run_session,
 ) -> Outcome:
     started = time.monotonic()
-    tracer = Tracer(run_dir, meta=run_meta(config.model))
+    tracer = Tracer(run_dir, meta=run_meta(config.model()))
     try:
         ws = fresh_copy(suite, run_dir / "workspace")
         job = Job(ws)

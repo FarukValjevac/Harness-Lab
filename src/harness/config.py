@@ -4,20 +4,19 @@ import os
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-Provider = Literal["ollama", "github", "groq", "openrouter", "gemini", "openai-compatible"]
+Provider = Literal["anthropic", "openrouter", "ollama", "openai-compatible"]
+Role = Literal["worker", "reviewer", "improver", "judge", "screener"]
 
-# Free providers that speak the OpenAI chat-completions API: (base URL, environment variable with the API key).
-# Ollama runs locally; the others are hosted free tiers that receive everything the agent sends.
+# Endpoints and the environment variable with the API key, per provider. Ollama runs locally and needs no key;
+# hosted providers receive everything the agent sends. `openai-compatible` needs `base_url`.
 PRESETS: dict[str, tuple[str, str | None]] = {
-    "ollama": ("http://localhost:11434/v1", None),
-    "github": ("https://models.github.ai/inference", "GITHUB_TOKEN"),
-    "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+    "anthropic": ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
-    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
+    "ollama": ("http://localhost:11434/v1", None),
 }
 
 
@@ -44,10 +43,14 @@ class ModelConfig(Strict):
             return self.base_url.rstrip("/")
         if self.provider in PRESETS:
             return PRESETS[self.provider][0]
-        raise ValueError("provider 'openai-compatible' needs model.base_url")
+        raise ValueError("provider 'openai-compatible' needs base_url")
+
+    def key_env(self) -> str | None:
+        """The environment variable that holds this model's API key, if it needs one."""
+        return self.api_key_env or PRESETS.get(self.provider, ("", None))[1]
 
     def api_key(self, env: Mapping[str, str] = os.environ) -> str | None:
-        name = self.api_key_env or PRESETS.get(self.provider, ("", None))[1]
+        name = self.key_env()
         return env.get(name) if name else None
 
 
@@ -109,9 +112,13 @@ class HarnessConfig(Strict):
 
 
 class Config(Strict):
-    model: ModelConfig = ModelConfig()
+    models: dict[Role, ModelConfig] = {"worker": ModelConfig()}
+    """One model per role. A role left out uses the worker's model."""
     sandbox: SandboxConfig = SandboxConfig()
     harness: HarnessConfig = HarnessConfig()
+
+    def model(self, role: Role = "worker") -> ModelConfig:
+        return self.models.get(role) or self.models.get("worker") or ModelConfig()
 
 
 ENV_OVERRIDES = {
@@ -122,9 +129,9 @@ ENV_OVERRIDES = {
 
 
 def load_config(path: Path | None = None, env: Mapping[str, str] = os.environ) -> Config:
-    """Read `harness.toml` (if present), then apply `HARNESS_*` environment overrides."""
+    """Read `harness.toml` (if present), then apply the `HARNESS_*` environment overrides to the worker."""
     path = path or Path("harness.toml")
-    data: dict[str, object] = tomllib.loads(path.read_text()) if path.exists() else {}
-    model = dict(data.get("model", {}) or {})  # type: ignore[call-overload]
-    model.update({field: env[var] for var, field in ENV_OVERRIDES.items() if env.get(var)})
-    return Config.model_validate({**data, "model": model})
+    data: dict[str, Any] = tomllib.loads(path.read_text()) if path.exists() else {}
+    models: dict[str, Any] = dict(data.get("models") or {})
+    worker = {**models.get("worker", {}), **{field: env[var] for var, field in ENV_OVERRIDES.items() if env.get(var)}}
+    return Config.model_validate({**data, "models": {**models, "worker": worker}})

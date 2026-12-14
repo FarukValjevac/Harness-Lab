@@ -10,7 +10,7 @@ A small, readable agent harness that makes a free local model do real work, and 
 
 > **Agent = model + harness.** The model writes the code. The harness decides what the model sees, what it may do, how its work is checked, and what happens when it goes wrong. This repository is about the harness.
 
-Everything runs on your own machine with free tools: a 3B coding model in [Ollama](https://ollama.com), a Docker sandbox, plain Python. No API keys needed (free hosted APIs are optional, see [Models](#models)), no agent framework, about 2,800 lines you can read in an afternoon.
+Everything runs on your own machine with free tools: a 3B coding model in [Ollama](https://ollama.com), a Docker sandbox, plain Python. No API keys needed (free hosted APIs are optional, see [Models](#models)), no agent framework, about 3,000 lines you can read in an afternoon.
 
 ## Why
 
@@ -95,14 +95,15 @@ The first command in the sandbox builds a small Docker image with pytest, ruff a
 
 ## Models
 
-Local Ollama is the default. Any server that speaks the OpenAI chat-completions API works, with presets for GitHub
-Models, Groq, OpenRouter and Gemini, whose free tiers need no card:
+Local Ollama is the default. Each role (the worker, the reviewer, and later the judge, screener and improver) can
+use its own model from Ollama, Anthropic, OpenRouter or any OpenAI-compatible server, set in `[models.<role>]`
+tables in `harness.toml`:
 
 ```sh
-HARNESS_PROVIDER=groq HARNESS_MODEL=<model id> GROQ_API_KEY=... uv run harness ping
+HARNESS_PROVIDER=openrouter HARNESS_MODEL=<model id> OPENROUTER_API_KEY=... uv run harness ping
 ```
 
-Providers, context windows and rate limits: [docs/MODELS.md](docs/MODELS.md).
+Providers, roles, context windows and rate limits: [docs/MODELS.md](docs/MODELS.md).
 
 ## Results
 

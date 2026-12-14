@@ -74,14 +74,14 @@ def test_html_filters_event_kinds_and_escapes_model_output() -> None:
 
 
 def test_trace_starts_with_what_produced_the_run(tmp_path: Path) -> None:
-    meta = run_meta(ModelConfig(provider="github", model="some/model"))
+    meta = run_meta(ModelConfig(provider="openrouter", model="some/model"))
     tracer = Tracer(tmp_path, secrets=[], meta=meta)
     record = read_trace(tracer.path)[0]
     assert record["event"] == "run"
-    assert record["provider"] == "github" and record["model"] == "some/model"
-    assert record["base_url"] == "https://models.github.ai/inference" and record["harness"]
+    assert record["provider"] == "openrouter" and record["model"] == "some/model"
+    assert record["base_url"] == "https://openrouter.ai/api/v1" and record["harness"]
     page = write_html(tracer.path).read_text()
-    assert "run · github · <b>some/model</b>" in page
+    assert "run · openrouter · <b>some/model</b>" in page
 
 
 def test_summarize_trace_matches_html_header() -> None:

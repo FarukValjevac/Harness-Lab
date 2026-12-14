@@ -79,8 +79,8 @@ def run(workspace: Path, tasks: list[Path], resume: bool, runs: Path = Path("run
             print(f"error: {exc}", file=sys.stderr)
             return 2
     config = load_config()
-    tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model))
-    summary = run_job(job, config, create_model(config.model), emit=fan_out(console, tracer.emit))
+    tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model()))
+    summary = run_job(job, config, create_model(config.model()), emit=fan_out(console, tracer.emit))
     print(f"trace: {write_html(tracer.path)}")
     print(f"\npassed: {summary.passed or '-'}  failed: {summary.failed or '-'}  remaining: {summary.remaining or '-'}")
     if summary.paused:
@@ -113,8 +113,8 @@ def tool_check(model: Model) -> str | None:
 
 def ping() -> int:
     config = load_config()
-    print(f"{config.model.provider} · {config.model.model} · {config.model.url()}")
-    model = create_model(config.model)
+    print(f"{config.model().provider} · {config.model().model} · {config.model().url()}")
+    model = create_model(config.model())
     try:
         reply = model.chat([{"role": "user", "content": "Reply with the word OK."}])
         print(f"model says: {reply.content.strip()[:200]}")
@@ -137,7 +137,7 @@ def evaluate(args: argparse.Namespace) -> int:
     config = load_config()
     suite = load_suite(args.suite)
     configs = load_configs(args.configs, config.harness, split(args.only))
-    out = eval_dir(args.runs, config.model.model)
+    out = eval_dir(args.runs, config.model().model)
     print(f"{len(configs)} configs × {len(suite.tasks(split(args.tasks)))} tasks × {args.repeat} · traces in {out}")
 
     def progress(o: Outcome) -> None:
@@ -152,7 +152,7 @@ def evaluate(args: argparse.Namespace) -> int:
 
     try:
         run_eval(
-            suite, configs, config, create_model(config.model), out, split(args.tasks), args.repeat, progress=record
+            suite, configs, config, create_model(config.model()), out, split(args.tasks), args.repeat, progress=record
         )
     except KeyboardInterrupt:
         print(f"\nstopped after {len(finished)} runs")
@@ -162,7 +162,7 @@ def evaluate(args: argparse.Namespace) -> int:
         print(f"\npaused after {len(finished)} runs: {exc}")
         if not finished:
             return 1
-    print(f"\nresults: {write_results(finished, config.model.model, args.results, config.model.provider)}")
+    print(f"\nresults: {write_results(finished, config.model().model, args.results, config.model().provider)}")
     return 0
 
 
