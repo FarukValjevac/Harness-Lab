@@ -20,7 +20,7 @@ a loop that makes them better under a fence it cannot cross.**
 
 | # | Decision |
 |---|---|
-| V1 | v2 is built on LangChain 1.x (`create_agent` and middleware) and LangGraph (checkpointer, interrupts, dispatcher). v1 stays available as the tag `v1.0`. |
+| V1 | v2 is built on LangChain 1.x (`create_agent` and middleware) and LangGraph (checkpointer, interrupts, dispatcher). v1 stays available as the release `v1.3.0`, the last framework-free version. |
 | V2 | The user chooses the model for each role in `harness.toml`. Providers: `anthropic`, `openrouter`, `ollama` and `openai-compatible`. No model or budget is assumed; local Ollama stays the zero-cost option. |
 | V3 | A person approves every proposal the improver makes, at every level. Nothing it proposes takes effect before that. |
 | V4 | All task and eval data is generated for this project, by a generator committed to the repo. Nothing is taken from other courses or projects. |

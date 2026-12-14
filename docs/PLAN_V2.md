@@ -3,7 +3,7 @@
 Builds what `docs/V2_SPEC.md` describes. Each phase is a user story (`[US-NN]`) with sub-issues, one branch and one
 pull request per sub-issue, as `CONTRIBUTING.md` asks. Each phase leaves `main` green and the README true.
 
-Before phase 1: tag the current `main` as `v1.0` and note in the README that v1 is the framework-free version.
+Before phase 1: v1, the framework-free version, is the release `v1.3.0`, tagged by release-please; the README links to it.
 
 ## Phase 1: LangChain foundation
 
@@ -153,7 +153,7 @@ Success criteria:
 
 ## Open points for your review
 
-- **Tag `v1.0` before phase 1.** Tags are yours to make; I will remind you when phase 1 is ready to start.
+- **v1 is the release `v1.3.0`.** release-please tags every release, so no separate `v1.0` tag is needed.
 - **One package or two.** The plan keeps `harness.parts` inside harness-lab. Publishing it to PyPI as its own
   package can wait until the parts are stable.
 - **The hard practice project** is generated, then reviewed by hand before any task is built on it. That review is

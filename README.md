@@ -32,7 +32,7 @@ v1 showed that a harness makes a weak model do real work. v2 asks the next two q
 - **Tasks no model has seen.** About 30 hard tasks on Lumen Collective, an invented solar cooperative with its own rulebook, next to v1's tasks kept as they are. Results with cost, time and noise, from a 3B model up to Opus.
 - **Self-improvement behind a fence.** An improver proposes better configurations, better recipes for improving, and changes to the harness's own code. A person approves every proposal, a fixed rule keeps or rolls it back on held-out scores, and the improver can never change how it is judged.
 
-Read the [spec](docs/V2_SPEC.md) and the [plan](docs/PLAN_V2.md), or pick up an issue from the [user stories](https://github.com/FarukValjevac/Harness-Lab/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22User%20Story%22). v1 stays available as the [`v1.0.0` release](https://github.com/FarukValjevac/Harness-Lab/releases/tag/v1.0.0).
+Read the [spec](docs/V2_SPEC.md) and the [plan](docs/PLAN_V2.md), or pick up an issue from the [user stories](https://github.com/FarukValjevac/Harness-Lab/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22User%20Story%22). v1 stays available as the [`v1.3.0` release](https://github.com/FarukValjevac/Harness-Lab/releases/tag/v1.3.0), the last framework-free version.
 
 ## How it works
 
