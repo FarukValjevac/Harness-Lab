@@ -139,6 +139,8 @@ uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest
 
 Tests use a scripted fake model and never call a real model or the network. The one Docker test is skipped when Docker is not running.
 
+[`examples/drop_in.py`](examples/drop_in.py) shows the harness parts as plain LangChain middleware in a `create_agent` of your own: no other harness-lab code needed.
+
 Releases are made by release-please from the commit prefixes; see [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Docs
