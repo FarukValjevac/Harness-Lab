@@ -1,15 +1,21 @@
 """Tests for `examples/drop_in.py`: the example runs on a fake model, no network, no real model."""
 
+import asyncio
 import sys
 from pathlib import Path
 from typing import Any
 
+from langchain.agents import create_agent
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import InMemorySaver
+
+from harness.parts import Budget, LoopBreaker, ToolErrors
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "examples"))
 
-from drop_in import build_agent
+from drop_in import build_agent, count_words
 
 
 class ScriptedChatModel(GenericFakeChatModel):
@@ -58,8 +64,6 @@ def test_drop_in_agent_tool_errors_reach_the_model() -> None:
 
 
 def test_drop_in_agent_tool_errors_reach_the_model_async() -> None:
-    import asyncio
-
     async def run() -> dict[str, Any]:
         bad_call = AIMessage(content="", tool_calls=[{"name": "count_words", "args": {}, "id": "call-1"}])
         model = ScriptedChatModel(
@@ -74,12 +78,6 @@ def test_drop_in_agent_tool_errors_reach_the_model_async() -> None:
 
 
 def test_loop_breaker_does_not_replay_old_failures_on_a_reused_thread() -> None:
-    from langchain.agents import create_agent
-    from langgraph.checkpoint.memory import InMemorySaver
-
-    from drop_in import count_words
-    from harness.parts import Budget, LoopBreaker, ToolErrors
-
     def bad(call_id: str) -> AIMessage:
         return AIMessage(content="", tool_calls=[{"name": "count_words", "args": {}, "id": call_id}])
 
@@ -90,7 +88,7 @@ def test_loop_breaker_does_not_replay_old_failures_on_a_reused_thread() -> None:
         middleware=[LoopBreaker(), Budget(max_calls=10), ToolErrors()],  # type: ignore[list-item]
         checkpointer=InMemorySaver(),
     )
-    config = {"configurable": {"thread_id": "thread-1"}}
+    config: RunnableConfig = {"configurable": {"thread_id": "thread-1"}}
 
     # Run 1: two identical failing calls in a row, so the loop breaker fires once, then the run ends.
     model.messages = iter([bad("c-1"), bad("c-2"), AIMessage(content="first run done")])
@@ -104,3 +102,16 @@ def test_loop_breaker_does_not_replay_old_failures_on_a_reused_thread() -> None:
     new_messages = [m for m in second["messages"] if m not in first["messages"]]
     assert not any("same failing call" in str(m.content) for m in new_messages)
     assert str(second["messages"][-1].content) == "second run done"
+
+
+def test_loop_breaker_rescans_when_messages_were_removed() -> None:
+    failing = [
+        AIMessage(content="", tool_calls=[{"name": "count_words", "args": {}, "id": "c-1"}]),
+        ToolMessage(content="error", tool_call_id="c-1", status="error"),
+        AIMessage(content="", tool_calls=[{"name": "count_words", "args": {}, "id": "c-2"}]),
+        ToolMessage(content="error", tool_call_id="c-2", status="error"),
+    ]
+    # loop_scanned is past the end, as after another middleware cut the history short.
+    state: Any = {"messages": failing, "loop_scanned": 40, "loop_repeats": 0, "loop_last_failure": ""}
+    update = LoopBreaker().before_model(state, None)  # type: ignore[arg-type]
+    assert update is not None and "same failing call" in str(update["messages"][0].content)
