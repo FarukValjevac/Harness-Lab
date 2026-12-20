@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.4.0...v1.5.0) (2026-12-20)
+
+
+### Features
+
+* add harness.parts and a drop-in LangChain example ([#177](https://github.com/FarukValjevac/Harness-Lab/issues/177)) ([d87269c](https://github.com/FarukValjevac/Harness-Lab/commit/d87269ca67d94a5c473e35e807e9371589d2369e))
+
 ## [1.4.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.3.0...v1.4.0) (2026-12-14)
 
 
