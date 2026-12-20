@@ -6,11 +6,10 @@ dropping it. See `examples/drop_in.py` for the smallest possible use.
 """
 
 from collections.abc import Callable
-from typing import Annotated, Any, NotRequired
+from typing import Any, NotRequired
 
 from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langgraph.channels.untracked_value import UntrackedValue
 from langgraph.errors import GraphBubbleUp
 from langgraph.runtime import Runtime
 
@@ -34,11 +33,11 @@ def _signatures(messages: list[Any]) -> dict[str, str]:
 
 
 class LoopBreakerState(AgentState[Any]):
-    """Agent state with the loop breaker's counters, kept for one run only."""
+    """Agent state with the loop breaker's counters, checkpointed so they survive interrupts."""
 
-    loop_repeats: NotRequired[Annotated[int, UntrackedValue]]
-    loop_last_failure: NotRequired[Annotated[str, UntrackedValue]]
-    loop_scanned: NotRequired[Annotated[int, UntrackedValue]]
+    loop_repeats: NotRequired[int]
+    loop_last_failure: NotRequired[str]
+    loop_scanned: NotRequired[int]
 
 
 class LoopBreaker(AgentMiddleware[LoopBreakerState, Any, Any]):
@@ -55,11 +54,12 @@ class LoopBreaker(AgentMiddleware[LoopBreakerState, Any, Any]):
         self.repeat_limit = repeat_limit
 
     def before_agent(self, state: LoopBreakerState, runtime: Runtime[Any]) -> dict[str, Any] | None:
-        return {"loop_repeats": 0, "loop_last_failure": "", "loop_scanned": 0}
+        return {"loop_repeats": 0, "loop_last_failure": "", "loop_scanned": len(state.get("messages", []))}
 
     def before_model(self, state: LoopBreakerState, runtime: Runtime[Any]) -> dict[str, Any] | None:
         messages = list(state.get("messages", []))
         scanned = state.get("loop_scanned", 0)
+        scanned = 0 if scanned > len(messages) else scanned
         signatures = _signatures(messages)
         repeats = state.get("loop_repeats", 0)
         last_failure = state.get("loop_last_failure", "")
@@ -80,7 +80,7 @@ class LoopBreaker(AgentMiddleware[LoopBreakerState, Any, Any]):
 class BudgetState(AgentState[Any]):
     """Agent state with the number of model calls made in this run."""
 
-    budget_calls: NotRequired[Annotated[int, UntrackedValue]]
+    budget_calls: NotRequired[int]
 
 
 class Budget(AgentMiddleware[BudgetState, Any, Any]):
@@ -114,9 +114,20 @@ class ToolErrors(AgentMiddleware[AgentState[Any], Any, Any]):
         except GraphBubbleUp:
             raise
         except Exception as exc:
-            return ToolMessage(
-                content=f"{request.tool_call['name']} failed with {type(exc).__name__}: {exc}",
-                tool_call_id=request.tool_call["id"],
-                name=request.tool_call["name"],
-                status="error",
-            )
+            return self._error_message(request, exc)
+
+    async def awrap_tool_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
+        try:
+            return await handler(request)
+        except GraphBubbleUp:
+            raise
+        except Exception as exc:
+            return self._error_message(request, exc)
+
+    def _error_message(self, request: Any, exc: Exception) -> ToolMessage:
+        return ToolMessage(
+            content=f"{request.tool_call['name']} failed with {type(exc).__name__}: {exc}",
+            tool_call_id=request.tool_call["id"],
+            name=request.tool_call["name"],
+            status="error",
+        )

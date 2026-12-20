@@ -55,3 +55,52 @@ def test_drop_in_agent_tool_errors_reach_the_model() -> None:
     tool_results = [m for m in result["messages"] if isinstance(m, ToolMessage)]
     assert tool_results and tool_results[0].status == "error"
     assert result["messages"][-1].content == "The call failed; I need the text argument."
+
+
+def test_drop_in_agent_tool_errors_reach_the_model_async() -> None:
+    import asyncio
+
+    async def run() -> dict[str, Any]:
+        bad_call = AIMessage(content="", tool_calls=[{"name": "count_words", "args": {}, "id": "call-1"}])
+        model = ScriptedChatModel(
+            messages=iter([bad_call, AIMessage(content="The call failed; I need the text argument.")])
+        )
+        return await build_agent(model).ainvoke({"messages": [{"role": "user", "content": "count without arguments"}]})
+
+    result = asyncio.run(run())
+    tool_results = [m for m in result["messages"] if isinstance(m, ToolMessage)]
+    assert tool_results and tool_results[0].status == "error"
+    assert result["messages"][-1].content == "The call failed; I need the text argument."
+
+
+def test_loop_breaker_does_not_replay_old_failures_on_a_reused_thread() -> None:
+    from langchain.agents import create_agent
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from drop_in import count_words
+    from harness.parts import Budget, LoopBreaker, ToolErrors
+
+    def bad(call_id: str) -> AIMessage:
+        return AIMessage(content="", tool_calls=[{"name": "count_words", "args": {}, "id": call_id}])
+
+    model = ScriptedChatModel(messages=iter([]))
+    agent = create_agent(
+        model,
+        tools=[count_words],
+        middleware=[LoopBreaker(), Budget(max_calls=10), ToolErrors()],  # type: ignore[list-item]
+        checkpointer=InMemorySaver(),
+    )
+    config = {"configurable": {"thread_id": "thread-1"}}
+
+    # Run 1: two identical failing calls in a row, so the loop breaker fires once, then the run ends.
+    model.messages = iter([bad("c-1"), bad("c-2"), AIMessage(content="first run done")])
+    first = agent.invoke({"messages": [{"role": "user", "content": "go"}]}, config=config)
+    assert any("same failing call" in str(m.content) for m in first["messages"])
+
+    # Run 2 on the same thread: one single failing call. If the loop breaker replayed the old
+    # messages, this one failure would look like a repeat and fire STUCK again before any new failure.
+    model.messages = iter([bad("c-3"), AIMessage(content="second run done")])
+    second = agent.invoke({"messages": [{"role": "user", "content": "go again"}]}, config=config)
+    new_messages = [m for m in second["messages"] if m not in first["messages"]]
+    assert not any("same failing call" in str(m.content) for m in new_messages)
+    assert str(second["messages"][-1].content) == "second run done"
