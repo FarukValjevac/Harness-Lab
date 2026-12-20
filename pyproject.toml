@@ -8,6 +8,7 @@ license = "MIT"
 authors = [{ name = "Faruk Valjevac" }]
 dependencies = [
     "httpx>=0.28",
+    "langchain>=1.7",
     "langchain-anthropic>=1.9.1",
     "langchain-core>=1.9.4",
     "langchain-ollama>=1.2.0",
@@ -38,6 +39,7 @@ ignore = ["RUF001"]  # typographic characters (✓, ×, –) in output are inten
 
 [tool.mypy]
 strict = true
+mypy_path = "examples"
 python_version = "3.12"
 files = ["src", "tests"]
 
