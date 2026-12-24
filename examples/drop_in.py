@@ -36,9 +36,11 @@ def build_agent(model: BaseChatModel) -> CompiledStateGraph[Any, Any, Any, Any]:
 
 
 def main() -> None:
-    from langchain_ollama import ChatOllama
+    from langchain_openai import ChatOpenAI
+    from pydantic import SecretStr
 
-    agent = build_agent(ChatOllama(model="qwen2.5-coder:3b"))
+    ollama = ChatOpenAI(model="qwen2.5-coder:3b", base_url="http://localhost:11434/v1", api_key=SecretStr("unused"))
+    agent = build_agent(ollama)
     result = agent.invoke({"messages": [{"role": "user", "content": "How many words are in the quick brown fox?"}]})
     print(result["messages"][-1].content)
 

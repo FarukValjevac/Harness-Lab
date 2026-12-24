@@ -13,7 +13,7 @@ from harness.config import Config, ModelConfig, Role
 CACHE_SYSTEM_PROMPT = {"cache_control": {"type": "ephemeral"}}
 """Anthropic caches the prompt up to its last block, so the system prompt and guides are read from cache."""
 NO_KEY = "not-needed"
-"""OpenAI-compatible servers without authentication (LM Studio, vLLM ...) still need some key for the client."""
+"""OpenAI-compatible servers without authentication (Ollama, LM Studio ...) still need some key for the client."""
 
 
 class MissingKeyError(RuntimeError):
@@ -29,7 +29,7 @@ def chat_model(config: ModelConfig, env: Mapping[str, str] = os.environ) -> Base
     key, key_env = config.api_key(env), config.key_env()
     if key_env and not key:
         raise MissingKeyError(f"{config.provider} model '{config.model}' needs an API key: set {key_env}")
-    from harness.clients import PatientAnthropic, PatientOllama, PatientOpenAI  # slow: loads the providers' SDKs
+    from harness.clients import PatientAnthropic, PatientOpenAI  # slow: loads the providers' SDKs
 
     rpm = config.requests_per_minute
     limiter = InMemoryRateLimiter(requests_per_second=rpm / 60, max_bucket_size=1) if rpm else None
@@ -50,21 +50,6 @@ def chat_model(config: ModelConfig, env: Mapping[str, str] = os.environ) -> Base
             rate_limiter=limiter,
             model_kwargs=CACHE_SYSTEM_PROMPT,
             stop=None,
-        )
-    if config.provider == "ollama":
-        return PatientOllama(
-            name=config.model,
-            endpoint=config.url(),
-            max_wait_s=config.max_wait_s,
-            model=config.model,
-            base_url=config.url().removesuffix("/v1"),  # Ollama's own API, next to its OpenAI-compatible one
-            temperature=config.temperature,
-            num_predict=config.max_tokens,
-            client_kwargs={
-                "timeout": config.timeout_s,
-                "headers": {"Authorization": f"Bearer {key}"} if key else {},
-            },
-            rate_limiter=limiter,
         )
     return PatientOpenAI(
         name=config.model,
