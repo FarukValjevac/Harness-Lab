@@ -63,10 +63,24 @@ On a Mac with [Homebrew](https://brew.sh) and [Docker Desktop](https://www.docke
 ```sh
 brew install uv ollama
 brew services start ollama
+```
+
+On Linux with systemd, tested on Ubuntu 24.04:
+
+```sh
+curl -LsSf https://astral.sh/uv/install.sh | sh
+curl -fsSL https://ollama.com/install.sh | sh   # also starts Ollama as a service
+curl -fsSL https://get.docker.com | sh          # Docker Engine, unless you have it
+sudo usermod -aG docker "$USER"                 # then log out and in again
+```
+
+Then, on both:
+
+```sh
 ollama pull qwen2.5-coder:3b          # about 2 GB
 
 git clone https://github.com/FarukValjevac/Harness-Lab.git
-cd harness-lab
+cd Harness-Lab
 ollama create harness-coder -f Modelfile   # adds the 8192-token context window, see Modelfile
 uv sync
 uv run harness ping                   # checks the model answers and can call tools
