@@ -37,9 +37,12 @@ def test_secrets_never_reach_the_trace(tmp_path: Path) -> None:
     secrets = secret_values({"GITHUB_TOKEN": "s3cr3t-value", "HOME": "/Users/x", "API_KEY": "short"})
     assert secrets == ["s3cr3t-value"]
     tracer = Tracer(tmp_path, secrets=secrets)
-    tracer.emit("tool", {"output": "token s3cr3t-value and ghp_" + "a" * 30, "nested": ["sk-" + "b" * 24]})
+    tracer.emit(
+        "tool",
+        {"output": "token s3cr3t-value and ghp_" + "a" * 30, "nested": ["sk-" + "b" * 24, "sk-proj-c_" + "c" * 18]},
+    )
     text = tracer.path.read_text()
-    assert "s3cr3t" not in text and "ghp_" not in text and "sk-b" not in text
+    assert "s3cr3t" not in text and "ghp_" not in text and "sk-" not in text
     assert redact({"a": [1, "x"]}, []) == {"a": [1, "x"]}
 
 

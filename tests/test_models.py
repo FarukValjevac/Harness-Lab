@@ -149,9 +149,9 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
 
 @pytest.fixture
 def ask(monkeypatch: pytest.MonkeyPatch, clock: Clock) -> Callable[..., AIMessage]:
-    def ask(handler: Handler, **config: Any) -> AIMessage:
+    def ask(handler: Handler, env: dict[str, str] = KEYS, **config: Any) -> AIMessage:
         monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", lambda _, request: handler(request))
-        return chat_model(ModelConfig(**{**OPENAI, **config}), KEYS).invoke("x")
+        return chat_model(ModelConfig(**{**OPENAI, **config}), env).invoke("x")
 
     return ask
 
@@ -253,6 +253,17 @@ def test_unreachable_server_raises_model_error(ask: Ask, clock: Clock) -> None:
     with pytest.raises(ModelError, match="cannot reach http://box/v1"):
         ask(handler)
     assert clock.sleeps == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("status", [401, 429, 503])
+def test_a_key_quoted_in_an_error_is_redacted_before_the_cut(ask: Ask, status: int) -> None:
+    key = "gsk-0123456789"
+    error = {"error": {"message": "x" * 250 + key}}  # the cut would leave a part of the key
+
+    with pytest.raises(ModelError) as raised:
+        openrouter = {"provider": "openrouter", "base_url": None, "max_wait_s": 1000}
+        ask(lambda _: httpx2.Response(status, json=error), env={"OPENROUTER_API_KEY": key}, **openrouter)
+    assert "gsk" not in str(raised.value) and "xxx[redac" in str(raised.value)
 
 
 def test_requests_are_spaced_to_the_per_minute_limit(monkeypatch: pytest.MonkeyPatch, clock: Clock) -> None:
