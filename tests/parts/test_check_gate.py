@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from langchain.agents import create_agent
@@ -9,6 +10,7 @@ from langchain_core.messages import HumanMessage
 from scripted import ScriptedModel, call, say
 
 from harness.parts import Check, CheckGate, CheckResult, ToolErrors
+from harness.tools.files import Workspace, file_tools
 
 
 class Scripted:
@@ -72,6 +74,14 @@ def test_fast_checks_run_after_each_edit() -> None:
 def test_a_failed_edit_is_not_checked() -> None:
     _, model = run([Scripted("imports", "", fast=True)], call("write_file", path="closed"), say("done"))
     assert model.calls[1][-1]["content"] == "write_file failed with OSError: cannot write"
+
+
+def test_an_edit_that_the_tool_refuses_is_not_checked(tmp_path: Path) -> None:
+    model = ScriptedModel([call("edit_file", path="a.py", old="x", new="y"), say("done")])
+    gate = CheckGate([Scripted("imports", "", fast=True)])
+    create_agent(model, file_tools(Workspace(tmp_path)), middleware=[gate]).invoke({"messages": [HumanMessage("go")]})
+    refusal = model.calls[1][-1]["content"]
+    assert refusal.startswith("error: ") and "checks after edit" not in refusal
 
 
 def test_checks_after_an_edit_can_be_switched_off() -> None:

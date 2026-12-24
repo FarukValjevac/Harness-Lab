@@ -91,7 +91,10 @@ def review(model: BaseChatModel, kind: Kind, task: str, work: str) -> Review:
     return replace(parse_review(reply.text), reply=reply)
 
 
-NO_CHANGES = "You have not changed any file yet, so the task cannot be done. Make the change with the file tools."
+NOTHING_TO_REVIEW: dict[Kind, str] = {
+    "code": "You have not changed any file yet, so the task cannot be done. Make the change with the file tools.",
+    "research": "Your answer is empty. Answer the question.",
+}
 
 
 class ReviewState(GateState):
@@ -134,7 +137,7 @@ class Reviewer(AnswerGate[ReviewState]):
     def judge(self, answer: str, state: ReviewState) -> dict[str, Any] | None:
         submitted = self.work(answer)
         if not submitted.strip():  # nothing changed: never accept, and no model call needed
-            return {"last_feedback": NO_CHANGES}
+            return {"last_feedback": NOTHING_TO_REVIEW[self.kind]}
         rejections = state.get("review_rejections", 0)
         if rejections >= self.rounds:
             dispatch_custom_event("review_passthrough", {"rounds": self.rounds})

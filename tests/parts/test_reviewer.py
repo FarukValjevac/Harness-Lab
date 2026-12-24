@@ -87,6 +87,12 @@ def test_a_rate_limited_reviewer_ends_the_run() -> None:
         reviewed(ScriptedModel([say("done")]), limited)
 
 
+def test_an_empty_answer_is_never_accepted() -> None:
+    worker = ScriptedModel([say(" "), say("Ada wrote it.")])
+    reviewed(worker, Reviewer(ScriptedModel([APPROVE]), "Who wrote it?", kind="research"))
+    assert worker.calls[1][-1]["content"] == "Your answer is empty. Answer the question."
+
+
 def test_work_without_changes_is_never_accepted() -> None:
     worker = ScriptedModel([say("done"), say("done!")])
     strict = Reviewer(ScriptedModel([]), "task", work=lambda answer: "+x" if answer == "done!" else "", rounds=0)

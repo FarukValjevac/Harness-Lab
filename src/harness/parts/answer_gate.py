@@ -1,5 +1,6 @@
 """What the parts that judge a final answer share: `CheckGate`, `CitationGuard` and `Reviewer`."""
 
+import asyncio
 from abc import abstractmethod
 from collections.abc import Sequence
 from typing import Any, NotRequired
@@ -64,3 +65,7 @@ class AnswerGate[State: GateState](AgentMiddleware[State, Any, Any]):
             "last_feedback": feedback,
             "rejected_answer": answer.strip(),
         }
+
+    @hook_config(can_jump_to=["model"])
+    async def aafter_model(self, state: State, runtime: Runtime[Any]) -> dict[str, Any] | None:
+        return await asyncio.to_thread(self.after_model, state, runtime)  # checks and reviews can take minutes

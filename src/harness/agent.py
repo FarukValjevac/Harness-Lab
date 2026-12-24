@@ -35,6 +35,7 @@ from harness.models import RateLimited
 from harness.parts import Guides, LoopBreaker
 from harness.parts.answer_gate import steps
 from harness.parts.loop_breaker import LoopBreakerState
+from harness.parts.tools import ToolError
 from harness.repair import ToolRepair
 
 Status = Literal["done", "max_steps", "timeout", "model_error", "rate_limited", "reset"]
@@ -281,7 +282,9 @@ def call_tool(request: ToolCallRequest) -> Any:
 
 
 def tool_failure(exc: Exception, request: ToolCallRequest) -> str:
-    """A bug in a tool must not end the run."""
+    """A bug in a tool must not end the run. A `ToolError` can come from a check that runs after the tool."""
+    if isinstance(exc, ToolError):
+        return f"error: {exc}"
     return f"error: {request.tool_call['name']} failed unexpectedly: {type(exc).__name__}: {exc}"
 
 

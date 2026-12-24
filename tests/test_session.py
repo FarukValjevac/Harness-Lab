@@ -7,10 +7,11 @@ from scripted import ScriptedModel, call, say
 
 from harness.config import Config, HarnessConfig
 from harness.job import Job
+from harness.parts.tools import ToolError
 from harness.session import run_job, run_session
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
-from harness.tools.shell import LocalRunner
+from harness.tools.shell import LocalRunner, Outcome
 
 ADA = "https://en.wikipedia.org/wiki/Ada_Lovelace"
 CODE = TaskSpec(id="one", goal="Create the file one.py", acceptance=["the file exists"])
@@ -100,6 +101,35 @@ def test_guides_reach_the_model_the_trace_and_the_handoff_note(tmp_path: Path) -
     )
     first, handoff = (sent[0]["content"] for sent in model.calls)
     assert first == handoff == traced[0] and first.endswith("# Workspace guide (AGENTS.md)\n- src/: code")
+
+
+def test_the_agent_can_read_the_docs_but_not_the_harness_files(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "style.md").write_text("Use tabs.")
+    (tmp_path / ".harness").mkdir()
+    (tmp_path / ".harness" / "progress.md").write_text("private notes")
+    (tmp_path / "AGENTS.md").symlink_to(tmp_path / ".harness" / "progress.md")
+    (tmp_path / "docs" / "notes.md").symlink_to(tmp_path / ".harness" / "progress.md")
+    model = ScriptedModel([call("read_doc", name="style"), call("read_doc", name="notes"), say("done")])
+    config = Config(harness=HarnessConfig(checks=[], reviewer=False))
+    run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner())
+    system = model.calls[0][0]["content"]
+    assert "private notes" not in system and system.endswith("read_doc: style.")
+    assert [m["content"] for m in model.calls[2] if m["role"] == "tool"] == [
+        "Use tabs.",
+        "error: no document 'notes'. Available: style",
+    ]
+
+
+def test_a_check_that_cannot_run_after_an_edit_is_an_error_to_read(tmp_path: Path) -> None:
+    class Broken(LocalRunner):
+        def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+            raise ToolError("could not build the sandbox image")
+
+    model = ScriptedModel([call("write_file", path="one.py", content="x = 1\n")])
+    config = Config(harness=HarnessConfig(checks=["ruff"], reviewer=False))
+    run_session(CODE, Workspace(tmp_path), config, model, runner=Broken())
+    assert model.calls[1][-1]["content"] == "error: could not build the sandbox image"
 
 
 def test_guides_can_be_switched_off(tmp_path: Path) -> None:

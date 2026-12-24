@@ -24,7 +24,6 @@ QUOTE = re.compile('["\u201c]([^"\u201d]+)["\u201d]')
 MIN_QUOTE_WORDS = 4
 
 CURLY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
-CITATIONS_FAILED = "Your answer is not ready: the citation check failed."
 NOTHING_FETCHED = (
     "Your answer is not ready: you have not read any source yet, so nothing can be cited.\n"
     "1. Call search_wikipedia with the topic.\n"

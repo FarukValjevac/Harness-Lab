@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,13 @@ def test_a_guide_can_be_any_text_and_then_brings_no_tool() -> None:
     assert run(guides).calls[0][0]["content"] == "You code.\n\nEnd with sources."
     assert run(guides, system=None).calls[0][0]["content"] == "End with sources."
     assert not guides.tools
+
+
+def test_guides_reach_an_agent_that_runs_async() -> None:
+    model = ScriptedModel([say("done")])
+    agent = create_agent(model, system_prompt="You code.", middleware=[Guides(text="End with sources.")])
+    asyncio.run(agent.ainvoke({"messages": [HumanMessage("go")]}))
+    assert model.calls[0][0]["content"] == "You code.\n\nEnd with sources."
 
 
 def test_a_system_prompt_in_blocks_keeps_them() -> None:

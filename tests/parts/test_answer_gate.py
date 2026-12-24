@@ -1,3 +1,5 @@
+import asyncio
+import time
 from typing import Any
 
 from langchain.agents import create_agent
@@ -44,3 +46,22 @@ def test_a_rejected_answer_that_comes_again_is_called_out() -> None:
     assert "same answer again" not in model.calls[1][-1]["content"]
     assert model.calls[2][-1]["content"].startswith("say expensive\n\nYou gave the same answer again")
     assert "same answer again" in result["last_feedback"]
+
+
+class Slow(AnswerGate[GateState]):
+    def judge(self, answer: str, state: GateState) -> dict[str, Any] | None:
+        time.sleep(0.5)
+        return None
+
+
+def test_a_slow_gate_does_not_hold_up_an_async_program() -> None:
+    async def longest_pause() -> float:
+        agent = create_agent(ScriptedModel([say("done")]), middleware=[Slow()])
+        running = asyncio.ensure_future(agent.ainvoke({"messages": [HumanMessage("go")]}))
+        longest, last = 0.0, time.monotonic()
+        while not running.done():
+            await asyncio.sleep(0.01)
+            longest, last = max(longest, time.monotonic() - last), time.monotonic()
+        return longest
+
+    assert asyncio.run(longest_pause()) < 0.4
