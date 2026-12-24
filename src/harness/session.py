@@ -75,8 +75,13 @@ def run_session(
     def on_review(review: Any) -> None:
         emit("review", {"verdict": review.verdict, "reasons": review.reasons})
 
+    def on_passthrough() -> None:
+        emit("review_passthrough", {"rounds": h.review_rounds})
+
     review_gate = (
-        reviewer_gate(model, spec.kind, task_prompt(spec), work, h.review_rounds, on_review) if h.reviewer else None
+        reviewer_gate(model, spec.kind, task_prompt(spec), work, h.review_rounds, on_review, on_passthrough)
+        if h.reviewer
+        else None
     )
     task = task_prompt(spec) + (f"\n\n{extra_context}" if extra_context else "")
     return run_agent(

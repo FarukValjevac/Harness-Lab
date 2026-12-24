@@ -28,7 +28,7 @@ flowchart LR
 | **Guides** | A short `AGENTS.md` map in the prompt, longer docs only on request, validated task specs. Guides that lead outside the workspace count as absent. | [`guides.py`](../src/harness/guides.py) |
 | **Checks** | ruff, mypy, pytest and architecture rules run when the agent says it is done; failures go back as a short report. Fast checks also run after every edit. | [`checks.py`](../src/harness/checks.py) |
 | **Citations** | Research answers must cite fetched sources, and quotes must really be on the page. | [`citations.py`](../src/harness/citations.py) |
-| **Reviewer** | A second agent with a fixed rubric sees only the task and the diff and can send the work back. | [`reviewer.py`](../src/harness/reviewer.py) |
+| **Reviewer** | A second agent with a fixed rubric sees only the task and the diff and can send the work back. When its rounds are used up the work passes without approval, and the trace records it. | [`reviewer.py`](../src/harness/reviewer.py) |
 | **Memory** | A feature list only the harness can mark as passed, progress notes, one commit per feature, resumable jobs. | [`job.py`](../src/harness/job.py) |
 | **Context reset** | Before the context window overflows, the agent writes a handoff note and a fresh session continues. | [`agent.py`](../src/harness/agent.py), [`session.py`](../src/harness/session.py) |
 | **Traces** | Every event as JSON lines, secrets removed, viewable as one HTML page. `harness run` keeps them, and its settings, outside the workspace. | [`trace.py`](../src/harness/trace.py) |

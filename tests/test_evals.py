@@ -6,9 +6,9 @@ import pytest
 
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
-from harness.evals import Outcome, load_configs, results_table, run_eval, write_results
+from harness.evals import EvalConfig, Outcome, load_configs, results_table, run_eval, write_results
 from harness.grading import apply_edits, load_suite
-from harness.model import FakeModel, RateLimited
+from harness.model import FakeModel, RateLimited, call, say
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
 from harness.trace import read_trace
@@ -76,17 +76,36 @@ def test_eval_stops_on_a_rate_limit_and_keeps_finished_runs(tmp_path: Path) -> N
     assert [r["task"] for r in saved] == ["chunk"]
 
 
+def test_eval_counts_work_the_reviewer_let_through(tmp_path: Path) -> None:
+    write, reject = call("write_file", path="new.py", content="x = 1\n"), say('{"verdict": "reject"}')
+    approved = [write, say("done"), say('{"verdict": "approve"}')]
+    let_through = [write, say("one"), reject, say("two"), reject, say("three")]
+    outcomes = run_eval(
+        SUITE,
+        [EvalConfig("reviewed", HarnessConfig(checks=[], check_after_edit=False))],
+        Config(sandbox=SandboxConfig(kind="local")),
+        model=FakeModel([*approved, *let_through]),
+        out=tmp_path,
+        tasks=["chunk", "slugify"],
+        runner=LocalRunner(),
+    )
+    assert [(o.task, o.passthroughs) for o in outcomes] == [("chunk", 0), ("slugify", 1)]
+    events = [r["event"] for r in read_trace(tmp_path / "reviewed" / "slugify" / "trace.jsonl")]
+    assert events.count("review") == 2 and events[-2:] == ["review_passthrough", "stop"]
+
+
 def test_results_table() -> None:
     outcomes = [
         Outcome("bare", "a", "code", False, "", 10, 60, 1000),
         Outcome("bare", "r", "research", False, "", 4, 60, 2000),
-        Outcome("full", "a", "code", True, "", 6, 120, 9000),
-        Outcome("full", "r", "research", True, "", 8, 120, 12000),
+        Outcome("full", "a", "code", True, "", 6, 120, 9000, 1),
+        Outcome("full", "r", "research", True, "", 8, 120, 12000, 2),
     ]
     table = results_table(outcomes, "qwen2.5-coder:3b", date="2026-11-29", provider="ollama")
     assert table.startswith("### Results · qwen2.5-coder:3b via ollama · 2026-11-29")
-    assert "| bare | **0/2** (0%) | 0/1 | 0/1 | 7.0 | 1.0 min | 1,500 |" in table
-    assert "| full | **2/2** (100%) | 1/1 | 1/1 | 7.0 | 2.0 min | 10,500 |" in table
+    assert "| Avg tokens | Pass-throughs |" in table
+    assert "| bare | **0/2** (0%) | 0/1 | 0/1 | 7.0 | 1.0 min | 1,500 | 0 |" in table
+    assert "| full | **2/2** (100%) | 1/1 | 1/1 | 7.0 | 2.0 min | 10,500 | 3 |" in table
     assert "| a | ✗ | ✓ |" in table
 
 

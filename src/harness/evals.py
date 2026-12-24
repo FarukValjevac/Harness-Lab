@@ -41,6 +41,8 @@ class Outcome:
     seconds: float
     tokens: int = 0
     """Prompt and completion tokens of every model call in the run."""
+    passthroughs: int = 0
+    """Times the reviewer let work through without approval, because its rounds were used up."""
 
 
 def load_configs(path: Path, base: HarnessConfig, only: list[str] | None = None) -> list[EvalConfig]:
@@ -92,10 +94,14 @@ def run_one(
         raise  # the provider's limit, not the agent's failure: stop the eval instead of counting a failed run
     except Exception as exc:  # a crash is a failed run, not a skipped one
         grade = Grade(False, f"crash: {type(exc).__name__}: {exc}")
-    calls = [r for r in read_trace(tracer.path) if r["event"] == "model"] if tracer.path.exists() else []
+    records = read_trace(tracer.path) if tracer.path.exists() else []
+    calls = [r for r in records if r["event"] == "model"]
     tokens = sum(r.get("prompt_tokens", 0) + r.get("completion_tokens", 0) for r in calls)
+    passthroughs = sum(r["event"] == "review_passthrough" for r in records)
     seconds = round(time.monotonic() - started, 1)
-    return Outcome(eval_config.name, task.id, task.kind, grade.passed, grade.detail, len(calls), seconds, tokens)
+    return Outcome(
+        eval_config.name, task.id, task.kind, grade.passed, grade.detail, len(calls), seconds, tokens, passthroughs
+    )
 
 
 def run_eval(
@@ -135,8 +141,8 @@ def results_table(outcomes: list[Outcome], model_name: str, date: str | None = N
     lines = [
         f"### Results · {model_name}{f' via {provider}' if provider else ''} · {date}",
         "",
-        "| Harness | Passed | Code | Research | Avg steps | Avg time | Avg tokens |",
-        "|---|---|---|---|---|---|---|",
+        "| Harness | Passed | Code | Research | Avg steps | Avg time | Avg tokens | Pass-throughs |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for name in configs:
         rows = [o for o in outcomes if o.config == name]
@@ -146,7 +152,7 @@ def results_table(outcomes: list[Outcome], model_name: str, date: str | None = N
             f"| {name} | **{passed}/{len(rows)}** ({passed / len(rows):.0%}) "
             f"| {_rate([o for o in rows if o.kind == 'code'])} | {_rate([o for o in rows if o.kind == 'research'])} "
             f"| {sum(o.steps for o in rows) / len(rows):.1f} | {minutes:.1f} min "
-            f"| {sum(o.tokens for o in rows) / len(rows):,.0f} |"
+            f"| {sum(o.tokens for o in rows) / len(rows):,.0f} | {sum(o.passthroughs for o in rows)} |"
         )
     lines += [
         "",

@@ -26,12 +26,16 @@ def test_reviewer_sees_task_and_work_but_has_no_tools() -> None:
 def test_rejection_sends_work_back_until_rounds_are_used_up() -> None:
     model = FakeModel([say('{"verdict": "reject", "reasons": ["missing test"]}')] * 2)
     seen: list[Review] = []
-    gate = reviewer_gate(model, "code", "task", lambda _: "diff", rounds=2, on_review=seen.append)
+    passed_through: list[bool] = []
+    gate = reviewer_gate(
+        model, "code", "task", lambda _: "diff", 2, seen.append, on_passthrough=lambda: passed_through.append(True)
+    )
     first = gate("done")
     assert first is not None and "- missing test" in first
     assert gate("done") is not None
-    assert gate("done") is None  # rounds used up: accepted, the trace shows the rejections
-    assert len(seen) == 2
+    assert not passed_through
+    assert gate("done") is None  # rounds used up: accepted, and recorded as let through
+    assert len(seen) == 2 and len(passed_through) == 1
 
 
 def test_unreachable_reviewer_counts_as_rejection() -> None:
