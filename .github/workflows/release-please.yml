@@ -1,8 +1,9 @@
 name: release-please
 
 # Keeps one release pull request ("chore: release x.y.z") up to date with the merged feat: and fix: commits: the
-# version in pyproject.toml, uv.lock and harness.__version__, and CHANGELOG.md. The maintainer's approval is the go:
-# auto-merge.yml merges it and starts this workflow, which creates the tag and the GitHub release with the notes.
+# version in pyproject.toml, uv.lock and harness.__version__, and CHANGELOG.md. Merging it is the go: this
+# workflow then creates the tag and the GitHub release with the notes. The maintainer's agents merge it once it is
+# reviewed and green, or auto-merge.yml does after the maintainer's approval and starts this workflow.
 on:
   push:
     branches: [main]

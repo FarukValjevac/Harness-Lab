@@ -46,6 +46,7 @@ When a phase is done, review its whole diff the same way before starting the nex
 - Tests never call a model. Real runs happen only when an issue asks for one, with the models and limits the
   maintainer chooses.
 - Results come only from real runs and are added unedited.
-- Never push to `main`, and never merge: the maintainer merges.
+- Never push to `main`. The maintainer's agents squash-merge a pull request, the release one included, once it has been
+  reviewed and every check on its newest commit is green. Never merge on a red or running check.
 - Never weaken the fence, the sandbox, the workspace limits or the web address checks without the maintainer's
   sign-off. A security problem goes through `SECURITY.md`, not a public issue.
