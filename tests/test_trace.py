@@ -1,8 +1,9 @@
 from pathlib import Path
 
+from scripted import ScriptedModel, call, say
+
 from harness.agent import run_agent
 from harness.config import ModelConfig
-from harness.model import FakeModel, call, say
 from harness.tools.files import Workspace, file_tools
 from harness.trace import (
     Tracer,
@@ -19,7 +20,7 @@ from harness.trace import (
 def test_trace_records_a_whole_run(tmp_path: Path) -> None:
     tracer = Tracer(tmp_path / "run", secrets=[])
     ws = Workspace(tmp_path)
-    model = FakeModel([call("list_files"), call("read_file", path="missing.py"), say("done")])
+    model = ScriptedModel([call("list_files"), call("read_file", path="missing.py"), say("done")])
     run_agent("look around", model=model, tools=file_tools(ws), system="sys", emit=tracer.emit)
     records = read_trace(tracer.path)
     assert [r["event"] for r in records] == ["start", "model", "tool", "model", "tool", "model", "stop"]

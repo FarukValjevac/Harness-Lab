@@ -6,9 +6,9 @@ import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.messages.tool import invalid_tool_call, tool_call
 from pydantic import BaseModel
+from scripted import ScriptedModel, call, say
 
 from harness.agent import Limits, run_agent
-from harness.model import FakeModel, call, say
 from harness.models import RateLimited
 from harness.tools import ToolError, make_tool
 
@@ -28,7 +28,7 @@ TOOLS = [make_tool("add", "Add two numbers", AddArgs, add)]
 
 
 def run(script: list[Any], **kwargs: Any) -> Any:
-    model = FakeModel(script)
+    model = ScriptedModel(script)
     return run_agent("add 2 and 3", model=model, tools=TOOLS, system="You add.", **kwargs), model
 
 
@@ -73,10 +73,7 @@ def test_model_errors_end_the_run_cleanly() -> None:
 
 
 def test_a_rate_limit_ends_the_run_as_paused() -> None:
-    def limited(_: Any) -> AIMessage:
-        raise RateLimited("daily cap")
-
-    result, _ = run([call("add", a=2, b=3), limited])
+    result, _ = run([call("add", a=2, b=3), RateLimited("daily cap")])
     assert result.status == "rate_limited" and result.reason == "daily cap" and not result.ok
 
 
@@ -137,7 +134,7 @@ def test_calls_in_one_reply_run_one_after_the_other() -> None:
 
     both = AIMessage("", tool_calls=[tool_call(name="note", args={"text": t}, id=t) for t in ("first", "second")])
     events: list[tuple[str, Any]] = []
-    model = FakeModel([both, say("done")])
+    model = ScriptedModel([both, say("done")])
     run_agent(
         "t",
         model=model,
@@ -162,7 +159,7 @@ def test_ctrl_c_stops_the_tool_and_the_calls_after_it() -> None:
     calls = [tool_call(name="add", args={"a": a, "b": 0}, id=str(a)) for a in (1, 2)]
     tools = [make_tool("add", "Add", AddArgs, interrupted)]
     with pytest.raises(KeyboardInterrupt):
-        run_agent("t", model=FakeModel([AIMessage("", tool_calls=calls)]), tools=tools, system="s")
+        run_agent("t", model=ScriptedModel([AIMessage("", tool_calls=calls)]), tools=tools, system="s")
     assert log == ["1 starts"]
 
 
@@ -177,7 +174,7 @@ def test_a_bug_in_a_tool_does_not_end_the_run() -> None:
     def broken(a: int, b: int) -> str:
         raise ZeroDivisionError("oops")
 
-    model = FakeModel([call("add", a=1, b=1), say("gave up")])
+    model = ScriptedModel([call("add", a=1, b=1), say("gave up")])
     tools = [make_tool("add", "Add", AddArgs, broken)]
     assert run_agent("t", model=model, tools=tools, system="s").ok
     assert model.calls[1][-1]["content"] == "error: add failed unexpectedly: ZeroDivisionError: oops"

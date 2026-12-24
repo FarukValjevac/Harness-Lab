@@ -50,8 +50,8 @@ before pushing; if a check fails, its log says what to fix.
 Every pull request should include a test and keep the suite green.
 
 - One `tests/test_<module>.py` per module in `src/harness/`.
-- Tests never call a real model or the network. Use `FakeModel` from `harness.model`, which replays a
-  scripted conversation (`tests/test_agent.py` shows how).
+- Tests never call a real model or the network. Use `ScriptedModel` from `tests/scripted.py`, which replays
+  a scripted conversation (`tests/test_agent.py` shows how).
 - A test that needs Docker is marked `@pytest.mark.docker`.
 
 ## Practice tasks

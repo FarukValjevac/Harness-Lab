@@ -45,7 +45,7 @@ Read these before you plan or change anything; open the others when the work tou
 - `docs/`: how the harness works (`HARNESS.md`), models (`MODELS.md`), v2 (`V2_SPEC.md`, `PLAN_V2.md`), code standards
   and process.
 - `.github/`: CI, Dependabot, issue forms, and release-please's config and manifest.
-- `tests/`: one `test_<module>.py` per module; `FakeModel` (`harness.model`) replays a scripted model.
+- `tests/`: one `test_<module>.py` per module; `ScriptedModel` (`tests/scripted.py`) replays a script.
 
 ## Tech stack
 

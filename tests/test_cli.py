@@ -9,13 +9,13 @@ from typing import Any
 import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.messages.tool import invalid_tool_call
+from scripted import ScriptedModel, call, say
 
 from harness import __version__
 from harness.cli import main
 from harness.config import Config
 from harness.guides import load_task
 from harness.job import Job, JobSummary
-from harness.model import FakeModel, call, say
 from harness.models import RateLimited
 
 ROOT = Path(__file__).parent.parent
@@ -33,12 +33,12 @@ def test_version(capsys: pytest.CaptureFixture[str]) -> None:
     assert __version__ in capsys.readouterr().out
 
 
-def use_model(monkeypatch: pytest.MonkeyPatch, model: Callable[[], FakeModel]) -> None:
+def use_model(monkeypatch: pytest.MonkeyPatch, model: Callable[[], ScriptedModel]) -> None:
     monkeypatch.setattr("harness.models.chat_model", lambda *_: model())
 
 
-def ping_with(monkeypatch: pytest.MonkeyPatch, *replies: AIMessage) -> FakeModel:
-    model = FakeModel(list(replies))
+def ping_with(monkeypatch: pytest.MonkeyPatch, *replies: AIMessage) -> ScriptedModel:
+    model = ScriptedModel(list(replies))
     use_model(monkeypatch, lambda: model)
     monkeypatch.setattr("harness.cli.load_config", Config)
     return model
@@ -100,11 +100,11 @@ def test_the_reviewers_table_names_its_model(
     class Started(Exception):
         pass
 
-    def start(*_: Any, reviewer: FakeModel, **__: Any) -> None:
+    def start(*_: Any, reviewer: ScriptedModel, **__: Any) -> None:
         raise Started(reviewer.name)
 
     (ws.parent / "harness.toml").write_text(REVIEWER)
-    monkeypatch.setattr("harness.models.chat_model", lambda config, _: FakeModel([], name=config.model))
+    monkeypatch.setattr("harness.models.chat_model", lambda config, _: ScriptedModel([], name=config.model))
     monkeypatch.setattr(f"harness.cli.{runs}", start)
     with pytest.raises(Started, match="claude-x"):
         main(command)
@@ -313,7 +313,7 @@ def test_settings_in_the_folder_of_a_job_are_refused(
 def test_nothing_is_written_to_the_folder_of_a_job(
     ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str], folder: str
 ) -> None:
-    use_model(monkeypatch, lambda: FakeModel([]))
+    use_model(monkeypatch, lambda: ScriptedModel([]))
     monkeypatch.setattr("harness.cli.run_eval", lambda *args, **kwargs: None)
     kept, elsewhere = ws.parent / "notes.md", ws.parent / "elsewhere"
     kept.write_text("notes")
@@ -341,7 +341,7 @@ def test_settings_are_read_again_once_the_job_state_is_removed(ws: Path, monkeyp
     Job(ws).start([load_task(ws.parent / "task.toml")])
     monkeypatch.chdir(ws)
     replies = [say("OK"), call("add", a=2, b=3)]
-    use_model(monkeypatch, lambda: FakeModel(list(replies)))
+    use_model(monkeypatch, lambda: ScriptedModel(list(replies)))
     assert main(["ping"]) == 0  # no harness.toml: nothing is read from here
     (ws / "harness.toml").touch()
     assert main(["ping"]) == 2
@@ -355,7 +355,7 @@ def test_settings_are_read_again_once_the_job_state_is_removed(ws: Path, monkeyp
 def test_a_workspace_inside_the_folder_of_a_job_has_to_be_a_real_folder(
     ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str]
 ) -> None:
-    use_model(monkeypatch, lambda: FakeModel([]))
+    use_model(monkeypatch, lambda: ScriptedModel([]))
     monkeypatch.setattr("harness.cli.run_job", lambda *args, **kwargs: JobSummary())
     monkeypatch.chdir(ws.parent)
     Job(ws).start([load_task(ws.parent / "task.toml")])

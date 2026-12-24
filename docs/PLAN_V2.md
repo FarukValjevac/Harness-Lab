@@ -16,7 +16,7 @@ Build:
   environment only.
 - `harness/cost.py`: tokens and dollars per call, from the provider's reported cost or from the `[prices]` table in `harness.toml`.
 - The agent loop on `create_agent`; v1's tools as LangChain tools, unchanged in what they allow.
-- Tests move from `FakeModel` to LangChain's fake chat models, with a helper for scripted tool calls.
+- Tests run on LangChain's fake chat models, with a helper for scripted tool calls.
 - `harness ping` checks each configured role.
 
 Success criteria:

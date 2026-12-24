@@ -3,12 +3,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from scripted import ScriptedModel, call, say
 
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.evals import EvalConfig, Outcome, load_configs, results_table, run_eval, write_results
 from harness.grading import apply_edits, load_suite
-from harness.model import FakeModel, call, say
 from harness.models import RateLimited
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
@@ -40,7 +40,7 @@ def test_eval_runs_grades_and_counts_crashes(tmp_path: Path) -> None:
         SUITE,
         configs,
         config,
-        model=FakeModel([]),
+        model=ScriptedModel([]),
         out=tmp_path,
         tasks=["slugify", "chunk", "roman"],
         runner=LocalRunner(),
@@ -67,7 +67,7 @@ def test_eval_stops_on_a_rate_limit_and_keeps_finished_runs(tmp_path: Path) -> N
             SUITE,
             configs,
             config,
-            model=FakeModel([]),
+            model=ScriptedModel([]),
             out=tmp_path,
             tasks=["chunk", "roman", "slugify"],
             runner=LocalRunner(),
@@ -85,7 +85,7 @@ def test_eval_counts_work_the_reviewer_let_through(tmp_path: Path) -> None:
         SUITE,
         [EvalConfig("reviewed", HarnessConfig(checks=[], check_after_edit=False))],
         Config(sandbox=SandboxConfig(kind="local")),
-        model=FakeModel([*approved, *let_through]),
+        model=ScriptedModel([*approved, *let_through]),
         out=tmp_path,
         tasks=["chunk", "slugify"],
         runner=LocalRunner(),

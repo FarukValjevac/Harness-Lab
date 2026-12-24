@@ -2,8 +2,8 @@ import subprocess
 from pathlib import Path
 
 from conftest import NestedRepo
+from scripted import ScriptedModel, say
 
-from harness.model import FakeModel, say
 from harness.reviewer import Review, all_gates, parse_review, review, reviewer_gate, workspace_diff
 from harness.tools.files import Workspace
 
@@ -16,7 +16,7 @@ def test_parse_review() -> None:
 
 
 def test_reviewer_sees_task_and_work_but_has_no_tools() -> None:
-    model = FakeModel([say('{"verdict": "approve"}')])
+    model = ScriptedModel([say('{"verdict": "approve"}')])
     assert review(model, "code", "Add slugify", "+def slugify(): ...").approved
     system, user = model.calls[0]
     assert "covered by tests" in system["content"]
@@ -24,7 +24,7 @@ def test_reviewer_sees_task_and_work_but_has_no_tools() -> None:
 
 
 def test_rejection_sends_work_back_until_rounds_are_used_up() -> None:
-    model = FakeModel([say('{"verdict": "reject", "reasons": ["missing test"]}')] * 2)
+    model = ScriptedModel([say('{"verdict": "reject", "reasons": ["missing test"]}')] * 2)
     seen: list[Review] = []
     passed_through: list[bool] = []
     gate = reviewer_gate(
@@ -39,7 +39,7 @@ def test_rejection_sends_work_back_until_rounds_are_used_up() -> None:
 
 
 def test_unreachable_reviewer_counts_as_rejection() -> None:
-    assert not review(FakeModel([]), "research", "q", "answer").approved
+    assert not review(ScriptedModel([]), "research", "q", "answer").approved
 
 
 def test_all_gates_stops_at_first_objection() -> None:
@@ -84,6 +84,6 @@ def test_workspace_diff_stays_out_of_nested_repositories(nested: NestedRepo) -> 
 
 
 def test_code_without_changes_is_never_accepted() -> None:
-    gate = reviewer_gate(FakeModel([]), "code", "task", lambda _: "", rounds=0)
+    gate = reviewer_gate(ScriptedModel([]), "code", "task", lambda _: "", rounds=0)
     feedback = gate("done")
     assert feedback is not None and "not changed any file" in feedback

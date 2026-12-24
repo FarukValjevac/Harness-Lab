@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 from conftest import call_tool
+from scripted import ScriptedModel, call, say
 
 from harness.agent import run_agent
 from harness.checks import (
@@ -13,7 +14,6 @@ from harness.checks import (
     load_import_rules,
     standard_checks,
 )
-from harness.model import FakeModel, call, say
 from harness.tools.files import Workspace, file_tools
 from harness.tools.shell import LocalRunner, Outcome
 
@@ -67,7 +67,7 @@ def test_command_check_keeps_the_pytest_summary(ws: Workspace) -> None:
 def test_agent_cannot_finish_while_checks_fail(ws: Workspace) -> None:
     runner = Scripted(Outcome(1, "1 failed"), Outcome(0, "1 passed"))
     checks = [CommandCheck("pytest", ["pytest"], ws, runner)]
-    model = FakeModel([say("done"), call("list_files"), say("done now")])
+    model = ScriptedModel([say("done"), call("list_files"), say("done now")])
     result = run_agent("t", model=model, tools=file_tools(ws), system="s", gate=checks_gate(checks))
     assert result.ok and result.answer == "done now"
     feedback = model.calls[1][-1]["content"]
