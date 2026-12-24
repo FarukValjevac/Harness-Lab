@@ -21,7 +21,7 @@ from harness.models import MissingKeyError, RateLimited, role_model, worker_and_
 from harness.repair import argument_error, repaired
 from harness.session import run_job
 from harness.tools.base import ToolError
-from harness.trace import Tracer, fan_out, new_run_dir, read_trace, run_meta, summarize_trace, write_html
+from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -214,8 +214,8 @@ def ping() -> int:
             print(f"{line}: ✓")
             continue
         failed = True
-        if key := (table.api_key() or "").strip():  # a provider may quote the key it refused
-            problem = problem.replace(key, "[key]")
+        key = (table.api_key() or "").strip()  # a provider may quote the key it refused
+        problem = redact(problem, [key] if key else [])
         print(f"{line}: ✗ {' '.join(problem.split())}", file=sys.stderr)
     if no_tool_call:
         print("The agent works only through tools: pick a model that supports tool calling.", file=sys.stderr)

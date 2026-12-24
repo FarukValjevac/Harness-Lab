@@ -131,11 +131,32 @@ def test_ping_checks_the_other_roles_when_a_model_cannot_be_built(
     assert reviewer.startswith("reviewer · anthropic · claude-x: ✗") and "set ANTHROPIC_API_KEY" in reviewer
 
 
-def test_ping_never_prints_a_key(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setenv("OPENROUTER_API_KEY", "made-up-key")
-    ping_roles(monkeypatch, worker=ModelError("HTTP 401: made-up-key is not valid"))
+CUT_KEY = "sk-" + "a1" * 20
+"""A provider's long error is cut, and may end in the middle of the key."""
+
+
+@pytest.mark.parametrize(
+    ("key", "error", "shown"),
+    [
+        ("made-up-key\n", "HTTP 401: made-up-key is not valid", "HTTP 401: [redacted] is not valid"),
+        (f"{CUT_KEY}-end", f"HTTP 401: no access for {CUT_KEY}", "HTTP 401: no access for [redacted]"),
+    ],
+)
+def test_ping_never_prints_a_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], key: str, error: str, shown: str
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", key)
+    ping_roles(monkeypatch, worker=ModelError(error))
     assert main(["ping"]) == 1
-    assert capsys.readouterr().err == "worker · openrouter · worker-model: ✗ HTTP 401: [key] is not valid\n"
+    assert capsys.readouterr().err == f"worker · openrouter · worker-model: ✗ {shown}\n"
+
+
+def test_ping_names_an_error_without_a_text(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ping_roles(monkeypatch, worker=ModelError())
+    assert main(["ping"]) == 1
+    assert capsys.readouterr().err.endswith("✗ ModelError\n")
 
 
 @pytest.mark.parametrize("command", [["ping"], EVAL, ["run", "ws", "--task", "task.toml"]], ids=lambda c: c[0])
