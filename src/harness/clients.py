@@ -4,7 +4,7 @@
 import email.utils
 import json
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from langchain_anthropic import ChatAnthropic
@@ -15,6 +15,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.messages.tool import invalid_tool_call
 from langchain_core.outputs import ChatResult
 from langchain_openai import ChatOpenAI
+from pydantic import BaseModel
 
 from harness.models import RateLimited
 
@@ -102,6 +103,9 @@ class PatientOpenAI(Patient, ChatOpenAI):
     """Every other provider. Ollama too: its own client drops defaults and limits from the tools it describes,
     and a small model then calls them wrong."""
 
+    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> Any:
+        return super().bind_tools([described(tool) for tool in tools], **kwargs)
+
     def _create_chat_result(self, response: Any, generation_info: dict[str, Any] | None = None) -> ChatResult:
         """Arguments that are no JSON object end the run or get lost; as an invalid call the agent reads the error."""
         invalid = []
@@ -119,6 +123,15 @@ class PatientOpenAI(Patient, ChatOpenAI):
             assert isinstance(message, AIMessage)
             message.invalid_tool_calls += invalid
         return result
+
+
+def described(tool: Any) -> Any:
+    """A tool with the whole JSON schema of its arguments, as version 1 sent it. LangChain drops the fields' titles."""
+    args = getattr(tool, "tool_call_schema", None)
+    if not (isinstance(args, type) and issubclass(args, BaseModel)):
+        return tool
+    parameters = {key: value for key, value in args.model_json_schema().items() if key not in ("title", "description")}
+    return {"name": tool.name, "description": tool.description, "parameters": parameters}
 
 
 def _is_no_object(arguments: str | None) -> bool:

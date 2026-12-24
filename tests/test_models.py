@@ -1,6 +1,7 @@
 import json
 from collections.abc import Callable
 from itertools import pairwise
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -23,7 +24,7 @@ from harness.models import (
     worker_and_reviewer,
 )
 from harness.repair import argument_error, repaired
-from harness.tools.files import ReadArgs, WriteArgs
+from harness.tools.files import Workspace, WriteArgs, file_tools
 
 KEYS = {"ANTHROPIC_API_KEY": "a-key", "OPENROUTER_API_KEY": "o-key", "LOCAL_KEY": "l-key"}
 
@@ -189,8 +190,8 @@ def test_unexpected_response_raises_model_error(ask: Ask, body: Any) -> None:
         ask(lambda _: httpx2.Response(200, json=body))
 
 
-def test_the_model_sees_a_tools_whole_schema(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Small models call tools wrong when the defaults and limits are missing."""
+def test_the_model_sees_a_tools_whole_schema(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Small models call tools wrong when defaults, limits or titles are missing."""
     sent: list[dict[str, Any]] = []
 
     def handler(_: Any, request: httpx2.Request) -> httpx2.Response:
@@ -198,9 +199,15 @@ def test_the_model_sees_a_tools_whole_schema(monkeypatch: pytest.MonkeyPatch) ->
         return completion({"content": "ok"})
 
     monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", handler)
-    chat_model(ModelConfig(), {}).bind_tools([ReadArgs]).invoke("x")
-    schema = sent[0]["function"]["parameters"]["properties"]["max_lines"]
-    assert schema["default"] == 400 and schema["maximum"] == 2000 and schema["minimum"] == 1
+    chat_model(ModelConfig(), {}).bind_tools(file_tools(Workspace(tmp_path))).invoke("x")
+    assert sent[0]["function"]["parameters"]["properties"]["max_lines"] == {
+        "default": 400,
+        "description": "How many lines to read",
+        "maximum": 2000,
+        "minimum": 1,
+        "title": "Max Lines",
+        "type": "integer",
+    }
 
 
 def test_sends_tools_and_auth_header(monkeypatch: pytest.MonkeyPatch) -> None:
