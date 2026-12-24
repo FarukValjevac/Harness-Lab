@@ -1,7 +1,6 @@
 """Assemble one agent session from the configured harness parts, and run a job feature by feature."""
 
 from collections.abc import Callable
-from typing import Any
 
 import httpx
 from langchain_core.language_models import BaseChatModel
@@ -11,9 +10,10 @@ from harness.agent import Emit, Gate, Limits, RunResult, run_agent
 from harness.checks import CHECKS_FAILED, CheckResult, check_after_edit, checks_gate, standard_checks
 from harness.citations import citation_gate
 from harness.config import Config
+from harness.cost import call_record
 from harness.guides import TaskSpec, doc_tool, system_prompt, task_prompt
 from harness.job import KEEP_OUT_OF_NESTED, Job, JobSummary, commit, discard_changes, git, recent_commits
-from harness.reviewer import all_gates, reviewer_gate, workspace_diff
+from harness.reviewer import Review, all_gates, reviewer_gate, workspace_diff
 from harness.tools.files import Workspace, file_tools
 from harness.tools.shell import Runner, command_tool, make_runner
 from harness.tools.web import PageCache, web_tools
@@ -73,14 +73,17 @@ def run_session(
     if h.guides and spec.kind == "code":
         tools.append(doc_tool(ws))
 
-    def on_review(review: Any) -> None:
-        emit("review", {"verdict": review.verdict, "reasons": review.reasons})
+    review_model = reviewer or model
+
+    def on_review(review: Review) -> None:
+        call = call_record(review_model, review.reply, config.prices) if review.reply else None
+        emit("review", {"verdict": review.verdict, "reasons": review.reasons, "call": call})
 
     def on_passthrough() -> None:
         emit("review_passthrough", {"rounds": h.review_rounds})
 
     review_gate = (
-        reviewer_gate(reviewer or model, spec.kind, task_prompt(spec), work, h.review_rounds, on_review, on_passthrough)
+        reviewer_gate(review_model, spec.kind, task_prompt(spec), work, h.review_rounds, on_review, on_passthrough)
         if h.reviewer
         else None
     )
@@ -97,6 +100,7 @@ def run_session(
         ),
         gate=all_gates(check_gate, review_gate),  # cheap, deterministic checks first
         emit=emit,
+        prices=config.prices,
     )
 
 

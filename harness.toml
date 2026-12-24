@@ -20,6 +20,11 @@ temperature = 0.2
 # [models.screener]            # reads untrusted input before the worker does
 # [models.improver]            # proposes new versions and recipes
 
+# Dollars per million tokens, for providers that do not report what a call cost (see docs/MODELS.md).
+# [prices."<model id>"]        # the same id as in the model's table
+# input = <dollars>            # fill in the provider's current prices
+# output = <dollars>
+
 [sandbox]
 # "docker": every command runs in a throwaway container without network (default).
 # "local": runs directly on this machine without isolation. Only for trusted models.

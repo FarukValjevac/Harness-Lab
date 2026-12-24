@@ -206,15 +206,17 @@ def test_trace_events_keep_their_fields() -> None:
         gate=lambda _: "wrong",
         emit=lambda name, data: events.append((name, data)),
     )
-    empty = {"content": "", "tool_calls": 1, "prompt_tokens": 0, "completion_tokens": 0}
-    answer = {"content": "5", "tool_calls": 0, "prompt_tokens": 90, "completion_tokens": 4}
+    no_usage = {"model": "fake", "prompt_tokens": None, "completion_tokens": None, "cost": None}
+    used = {"model": "fake", "prompt_tokens": 90, "completion_tokens": 4, "cost": None}
+    empty = {"content": "", "tool_calls": 1, "prompt_tokens": 0, "completion_tokens": 0, "call": no_usage}
+    answer = {"content": "5", "tool_calls": 0, "prompt_tokens": 90, "completion_tokens": 4, "call": used}
     assert events == [
         ("start", {"system": "You add.", "task": "add 2 and 3", "model": "fake"}),
         ("model", {"step": 1, **empty}),
         ("tool", {"step": 1, "name": "add", "arguments": {"a": 2, "b": 3}, "ok": True, "output": "5"}),
         ("model", {"step": 2, **answer}),
         ("gate", {"step": 2, "feedback": "wrong"}),
-        ("reset", {"step": 2, "prompt_tokens": 90, "note": "note"}),
+        ("reset", {"step": 2, "prompt_tokens": 90, "note": "note", "call": no_usage}),
         ("stop", {"status": "reset", "reason": "context reached 90 tokens", "steps": 2}),
     ]
 

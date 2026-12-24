@@ -5,7 +5,7 @@ Everything that makes the agent *reliable* plugs in here: through a middleware, 
 """
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Literal, NotRequired
@@ -27,6 +27,8 @@ from langchain_core.tools import BaseTool
 from langgraph.config import get_config
 from langgraph.runtime import Runtime
 
+from harness.config import Price
+from harness.cost import call_record
 from harness.models import RateLimited
 from harness.parts import LoopBreaker, LoopBreakerState
 from harness.repair import ToolRepair
@@ -114,9 +116,10 @@ def trimmed(message: AnyMessage) -> AnyMessage:
 class Trace(AgentMiddleware[Any, Any, Any]):
     """Reports every model reply and tool result."""
 
-    def __init__(self, emit: Emit) -> None:
+    def __init__(self, emit: Emit, prices: Mapping[str, Price]) -> None:
         super().__init__()
         self.emit = emit
+        self.prices = prices
 
     def wrap_model_call(
         self, request: ModelRequest[Any], handler: Callable[[ModelRequest[Any]], ModelResponse[Any]]
@@ -132,6 +135,7 @@ class Trace(AgentMiddleware[Any, Any, Any]):
                 "tool_calls": len(reply.tool_calls),
                 "prompt_tokens": prompt_tokens(reply),
                 "completion_tokens": reply.usage_metadata["output_tokens"] if reply.usage_metadata else 0,
+                "call": call_record(request.model, reply, self.prices),
             },
         )
         return response
@@ -170,12 +174,15 @@ class ContextReset(AgentMiddleware[RunState, Any, Any]):
 
     state_schema = RunState
 
-    def __init__(self, model: BaseChatModel, system: str, reset_at_tokens: int, emit: Emit) -> None:
+    def __init__(
+        self, model: BaseChatModel, system: str, reset_at_tokens: int, emit: Emit, prices: Mapping[str, Price]
+    ) -> None:
         super().__init__()
         self.model = model
         self.system = system
         self.reset_at_tokens = reset_at_tokens
         self.emit = emit
+        self.prices = prices
 
     @hook_config(can_jump_to=["end"])
     def before_model(self, state: RunState, runtime: Runtime[Any]) -> Hook:
@@ -184,11 +191,13 @@ class ContextReset(AgentMiddleware[RunState, Any, Any]):
         if tokens < self.reset_at_tokens:
             return None
         history = [SystemMessage(self.system), *map(trimmed, messages), HumanMessage(HANDOFF)]
+        call = None
         try:
-            note = self.model.invoke(history).text.strip()
+            reply = self.model.invoke(history)
+            note, call = reply.text.strip(), call_record(self.model, reply, self.prices)
         except ModelError as exc:
             note = f"(no handoff note: {exc})"
-        self.emit("reset", {"step": steps(messages), "prompt_tokens": tokens, "note": note})
+        self.emit("reset", {"step": steps(messages), "prompt_tokens": tokens, "note": note, "call": call})
         return ending("reset", f"context reached {tokens} tokens", note)
 
 
@@ -305,12 +314,13 @@ def run_agent(
     limits: Limits = Limits(),
     gate: Gate | None = None,
     emit: Emit = _ignore,
+    prices: Mapping[str, Price] = {},
     clock: Callable[[], float] = time.monotonic,
 ) -> RunResult:
     # `before_model` runs in this order; around a model or tool call, the first one is the outermost
-    middleware: list[AgentMiddleware[Any, Any, Any]] = [Trace(emit), TracedLoopBreaker(emit)]
+    middleware: list[AgentMiddleware[Any, Any, Any]] = [Trace(emit, prices), TracedLoopBreaker(emit)]
     if limits.reset_at_tokens:
-        middleware.append(ContextReset(model, system, limits.reset_at_tokens, emit))
+        middleware.append(ContextReset(model, system, limits.reset_at_tokens, emit, prices))
     middleware += [
         RunLimits(limits, clock),
         FinishGate(gate, emit),

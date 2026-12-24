@@ -1,0 +1,202 @@
+"""Costs are read from real provider payloads: the clients are real, only the transport under them is replaced."""
+
+from pathlib import Path
+from typing import Any
+
+import httpx
+import httpx2
+import pytest
+from langchain_core.messages import AIMessage
+from pydantic import ValidationError
+from scripted import ScriptedModel, call, say
+
+from harness.agent import Limits, run_agent
+from harness.config import Config, HarnessConfig, ModelConfig, Price, load_config
+from harness.cost import call_record
+from harness.guides import TaskSpec
+from harness.models import chat_model
+from harness.session import run_session
+from harness.tools.files import Workspace, file_tools
+from harness.tools.shell import LocalRunner
+from harness.trace import Tracer, read_trace, render_html, summarize_trace
+
+KEYS = {"ANTHROPIC_API_KEY": "a-key", "OPENROUTER_API_KEY": "o-key"}
+PRICES = {"m": Price(input=2, output=10), "judge": Price(input=1, output=1)}
+OPENAI = {"provider": "openai-compatible", "base_url": "http://box/v1"}
+OPENROUTER = {"provider": "openrouter"}
+TOKENS = {"prompt_tokens": 1000, "completion_tokens": 100, "total_tokens": 1100}
+
+
+def record(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], prices: Any = PRICES, **config: Any) -> Any:
+    """What is recorded for one call, when the provider sends `answer`."""
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda *_: httpx.Response(200, json=answer))
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", lambda *_: httpx2.Response(200, json=answer))
+    model = chat_model(ModelConfig.model_validate({"model": "m", **config}), KEYS)
+    return call_record(model, model.invoke("x"), prices)
+
+
+def completion(usage: dict[str, Any] | None) -> dict[str, Any]:
+    message = {"role": "assistant", "content": "ok"}
+    return {"id": "1", "model": "m-2026", "choices": [{"index": 0, "message": message}], "usage": usage}
+
+
+def test_the_reported_cost_comes_before_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    usage = {**TOKENS, "cost": 0.00123, "cost_details": {"upstream_inference_cost": None}}
+    assert record(monkeypatch, completion(usage), **OPENROUTER) == {
+        "model": "m",
+        "prompt_tokens": 1000,
+        "completion_tokens": 100,
+        "cost": 0.00123,
+    }
+
+
+def test_a_reported_zero_is_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert record(monkeypatch, completion({**TOKENS, "cost": 0}), **OPENROUTER)["cost"] == 0
+
+
+@pytest.mark.parametrize("usage", [TOKENS, {**TOKENS, "cost": None}])
+def test_without_a_reported_cost_the_table_counts(monkeypatch: pytest.MonkeyPatch, usage: dict[str, Any]) -> None:
+    assert record(monkeypatch, completion(usage), **OPENAI)["cost"] == pytest.approx(0.003)
+
+
+def test_a_model_missing_from_the_table_has_an_unknown_cost(monkeypatch: pytest.MonkeyPatch) -> None:
+    unknown = record(monkeypatch, completion(TOKENS), prices={}, **OPENAI)
+    assert unknown["cost"] is None and unknown["prompt_tokens"] == 1000
+
+
+def test_a_reply_without_token_counts_has_an_unknown_cost(monkeypatch: pytest.MonkeyPatch) -> None:
+    expected = {"model": "m", "prompt_tokens": None, "completion_tokens": None, "cost": None}
+    assert record(monkeypatch, completion(None), **OPENAI) == expected
+
+
+def test_ollama_is_free_also_with_a_price(monkeypatch: pytest.MonkeyPatch) -> None:
+    done = {"done": True, "done_reason": "stop", "prompt_eval_count": 7, "eval_count": 3}
+    answer = {"model": "m", "message": {"role": "assistant", "content": "ok"}, **done}
+    expected = {"model": "m", "prompt_tokens": 7, "completion_tokens": 3, "cost": 0}
+    assert record(monkeypatch, answer, provider="ollama") == expected
+
+
+def test_anthropic_counts_cached_input_at_the_full_price(monkeypatch: pytest.MonkeyPatch) -> None:
+    usage = {
+        "input_tokens": 100,
+        "cache_read_input_tokens": 700,
+        "cache_creation_input_tokens": 200,
+        "output_tokens": 100,
+    }
+    content = [{"type": "text", "text": "ok"}]
+    head = {"id": "1", "type": "message", "role": "assistant", "model": "m-2026", "stop_reason": "end_turn"}
+    recorded = record(monkeypatch, {**head, "content": content, "usage": usage}, provider="anthropic")
+    assert recorded["prompt_tokens"] == 1000 and recorded["cost"] == pytest.approx(0.003)
+
+
+def test_prices_are_read_from_the_config_file(tmp_path: Path) -> None:
+    path = tmp_path / "harness.toml"
+    path.write_text('[prices."vendor/model-1.5"]\ninput = 1.5\noutput = 0\n')
+    assert load_config(path, {}).prices == {"vendor/model-1.5": Price(input=1.5, output=0)}
+
+
+@pytest.mark.parametrize(
+    "table", ["input = -1\noutput = 1", "input = 1", "input = 1\noutput = inf", "input = 1\noutput = 1\ncached = 1"]
+)
+def test_wrong_prices_are_rejected(tmp_path: Path, table: str) -> None:
+    path = tmp_path / "harness.toml"
+    path.write_text(f'[prices."m"]\n{table}\n')
+    with pytest.raises(ValidationError, match="prices"):
+        load_config(path, {})
+
+
+def used(reply: AIMessage, prompt: int, completion: int) -> AIMessage:
+    usage = {"input_tokens": prompt, "output_tokens": completion, "total_tokens": prompt + completion}
+    return reply.model_copy(update={"usage_metadata": usage})
+
+
+def review_session(tmp_path: Path, reviewer: ScriptedModel | None, script: list[AIMessage]) -> Any:
+    tracer = Tracer(tmp_path / "run", secrets=[])
+    config = Config(prices=PRICES, harness=HarnessConfig(checks=[], guides=False))
+    task = TaskSpec(id="t", goal="answer the question", kind="research", acceptance=["an answer"])
+    worker = ScriptedModel(script, name="m")
+    result = run_session(
+        task, Workspace(tmp_path), config, worker, reviewer=reviewer, runner=LocalRunner(), emit=tracer.emit
+    )
+    return result, read_trace(tracer.path)
+
+
+def calls(records: list[dict[str, Any]]) -> list[tuple[str, str, float | None]]:
+    return [(r["event"], r["call"]["model"], r["call"]["cost"]) for r in records if r.get("call")]
+
+
+APPROVE = say('{"verdict": "approve"}')
+
+
+def test_the_reviewers_call_is_recorded_under_its_own_model(tmp_path: Path) -> None:
+    reviewer = ScriptedModel([used(APPROVE, 500_000, 0)], name="judge")
+    result, records = review_session(tmp_path, reviewer, [used(say("done"), 1_000_000, 100_000)])
+    assert calls(records) == [("model", "m", 3.0), ("review", "judge", 0.5)]
+    assert result.steps == 1  # a review is not a step of the worker
+    summary = summarize_trace(records)
+    assert summary.line().startswith("2 model calls · 0 tool calls (0 failed) · 1600000 tokens · $3.5000 · ")
+
+
+def test_a_reviewer_on_the_workers_model_is_recorded_once_too(tmp_path: Path) -> None:
+    _, records = review_session(tmp_path, None, [used(say("done"), 1_000_000, 0), used(APPROVE, 500_000, 0)])
+    assert calls(records) == [("model", "m", 2.0), ("review", "m", 1.0)]
+
+
+def test_an_unreachable_reviewer_has_no_call_to_record(tmp_path: Path) -> None:
+    reviewer = ScriptedModel([], name="judge")
+    _, records = review_session(tmp_path, reviewer, [used(say("done"), 1, 0)] * 3)
+    reviews = [r for r in records if r["event"] == "review"]
+    assert len(reviews) == 2 and all(r["call"] is None for r in reviews)
+
+
+def test_the_call_for_a_handoff_note_is_recorded(tmp_path: Path) -> None:
+    tracer = Tracer(tmp_path / "run", secrets=[])
+    script = [used(call("list_files"), 1_000_000, 0), used(say("note"), 1_000_000, 100_000)]
+    run_agent(
+        "look around",
+        model=ScriptedModel(script, name="m"),
+        tools=file_tools(Workspace(tmp_path)),
+        system="sys",
+        limits=Limits(reset_at_tokens=80),
+        emit=tracer.emit,
+        prices=PRICES,
+    )
+    assert calls(read_trace(tracer.path)) == [("model", "m", 2.0), ("reset", "m", 3.0)]
+
+
+def model_event(cost: float | None, tokens: int | None = 10) -> dict[str, Any]:
+    made = {"model": "m", "prompt_tokens": tokens, "completion_tokens": tokens, "cost": cost}
+    return {"event": "model", "step": 1, "content": "", "elapsed_s": 1.0, "call": made}
+
+
+@pytest.mark.parametrize(
+    ("costs", "shown"),
+    [
+        ([0.25, 0.5], "$0.7500"),
+        ([0.0], "$0.0000"),
+        ([0.00001], "under $0.0001"),
+        ([0.25, None], "$0.2500 + 1 calls of unknown cost"),
+        ([None, None], "unknown cost"),
+    ],
+)
+def test_the_total_says_when_costs_are_unknown(costs: list[float | None], shown: str) -> None:
+    records = [model_event(cost) for cost in costs]
+    assert shown in summarize_trace(records).parts()
+    assert f"<span>{shown}</span>" in render_html(records, "t")
+
+
+def test_the_html_names_model_tokens_and_cost_of_each_call() -> None:
+    review = {**model_event(None, None), "event": "review", "verdict": "approve", "reasons": []}
+    page = render_html([model_event(0.25), review], "t")
+    assert "step 1 · model · m · 10+10 tokens · $0.2500" in page
+    assert "review: approve · m · unknown tokens · unknown cost" in page
+
+
+def test_a_trace_from_before_costs_still_renders() -> None:
+    old = [
+        {"event": "model", "step": 1, "content": "", "prompt_tokens": 7, "completion_tokens": 3, "elapsed_s": 1.0},
+        {"event": "review", "verdict": "approve", "reasons": [], "elapsed_s": 2.0},
+        {"event": "reset", "step": 1, "prompt_tokens": 7, "note": "n", "elapsed_s": 3.0},
+    ]
+    assert summarize_trace(old).line() == "1 model calls · 0 tool calls (0 failed) · 10 tokens · unknown cost · 3s"
+    assert "step 1 · model · 7+3 tokens<" in render_html(old, "t")
