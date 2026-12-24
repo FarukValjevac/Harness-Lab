@@ -27,7 +27,7 @@ jobs:
           config-file: .github/release-please-config.json
           manifest-file: .github/release-please-manifest.json
       # A pull request updated with the built-in token starts no workflows (a GitHub rule), but a workflow_dispatch
-      # does, and its checks count for the pull request's latest commit.
+      # does. Its checks do not count for the pull request, so ci.yml reports the result as a commit status.
       - name: Run CI on the release pull request
         if: steps.release.outputs.prs_created == 'true'
         env:
