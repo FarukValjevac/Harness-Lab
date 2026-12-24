@@ -11,19 +11,25 @@ from harness.config import Price
 
 def call_record(model: BaseChatModel, reply: AIMessage, prices: Mapping[str, Price]) -> dict[str, Any]:
     """One model call for the trace. What is not known is None."""
-    usage = reply.usage_metadata
-    # no prompt is empty: an input of 0 is how LangChain passes on counts that the provider left out
-    counts = (usage["input_tokens"], usage["output_tokens"]) if usage and usage["input_tokens"] else None
-    prompt, completion = counts or (None, None)
+    prompt, completion = counts = token_counts(reply)
     cost = 0.0 if getattr(model, "free", False) else dollars(reply, counts, prices.get(model.name or ""))
     return {"model": model.name, "prompt_tokens": prompt, "completion_tokens": completion, "cost": cost}
 
 
-def dollars(reply: AIMessage, counts: tuple[int, int] | None, price: Price | None) -> float | None:
+def token_counts(reply: AIMessage) -> tuple[int | None, int | None]:
+    """Prompt and completion tokens. LangChain turns a count that the provider left out into 0."""
+    usage, sent = reply.usage_metadata, reply.response_metadata.get("token_usage")
+    if not usage or not usage["input_tokens"] or (sent and sent.get("completion_tokens") is None):
+        return None, None
+    return usage["input_tokens"], usage["output_tokens"]
+
+
+def dollars(reply: AIMessage, counts: tuple[int | None, int | None], price: Price | None) -> float | None:
     """The provider's own number if it reports one, else from the price table; None if neither is known."""
     reported = (reply.response_metadata.get("token_usage") or {}).get("cost")  # OpenRouter's `usage.cost`
     if isinstance(reported, int | float):  # another provider may send something else under this name
         return float(reported)
-    if price is None or counts is None:
+    prompt, completion = counts
+    if price is None or prompt is None or completion is None:
         return None
-    return (counts[0] * price.input + counts[1] * price.output) / 1_000_000
+    return (prompt * price.input + completion * price.output) / 1_000_000

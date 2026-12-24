@@ -68,6 +68,7 @@ NO_COUNTS: list[dict[str, Any] | None] = [
     None,
     {},
     {"total_tokens": 1100},
+    {"prompt_tokens": 1000},
     {"prompt_tokens": None, "completion_tokens": None},
     {"prompt_tokens": 0, "completion_tokens": 0},
 ]
