@@ -1,9 +1,11 @@
+import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from harness.grading import apply_edits, fresh_copy, grade_code, grade_research, load_suite
-from harness.tools.shell import LocalRunner
+from harness.grading import HIDDEN_TEST, apply_edits, fresh_copy, grade_code, grade_research, load_suite
+from harness.tools.shell import LocalRunner, Outcome
 from harness.tools.web import Page, PageCache
 
 SUITE = load_suite(Path(__file__).parent.parent / "practice")
@@ -46,3 +48,54 @@ def test_research_grading() -> None:
     assert grade_research(SUITE, task, good, cache).passed
     assert grade_research(SUITE, task, good.replace("1991", "the nineties"), cache).detail == "missing facts: 1991"
     assert not grade_research(SUITE, task, "Python is from 1991 by van Rossum.", cache).passed
+
+
+class Passing:
+    """A runner that reports success, after an optional change to the workspace."""
+
+    def __init__(self, change: Callable[[], object] = lambda: None) -> None:
+        self.change = change
+
+    def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+        assert (cwd / HIDDEN_TEST).read_text() == SUITE.grader(CODE_TASKS[0].id, ".py").read_text()
+        self.change()
+        return Outcome(0, "1 passed")
+
+
+@pytest.fixture
+def linked(tmp_path: Path) -> tuple[Path, Path]:
+    """A workspace, and a folder outside it that has a file with the hidden test's name."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / Path(HIDDEN_TEST).name).write_text("kept")
+    return fresh_copy(SUITE, tmp_path / "ws"), outside / Path(HIDDEN_TEST).name
+
+
+def test_hidden_test_replaces_a_link_at_its_path(linked: tuple[Path, Path]) -> None:
+    ws, outside = linked
+    (ws / HIDDEN_TEST).symlink_to(outside)
+    assert grade_code(SUITE, CODE_TASKS[0], ws, Passing()).passed
+    assert outside.read_text() == "kept" and not (ws / HIDDEN_TEST).is_symlink()
+
+
+@pytest.mark.parametrize("during", [False, True], ids=["before the run", "during the run"])
+def test_a_linked_tests_folder_is_a_failed_grade(linked: tuple[Path, Path], during: bool) -> None:
+    ws, outside = linked
+
+    def link_tests() -> None:
+        (ws / "tests").rename(ws / "moved")
+        (ws / "tests").symlink_to(outside.parent)
+
+    if not during:
+        link_tests()
+    grade = grade_code(SUITE, CODE_TASKS[0], ws, Passing(link_tests) if during else Passing())
+    assert not grade.passed and "tests is a link" in grade.detail
+    assert outside.read_text() == "kept"
+
+
+def test_a_workspace_without_room_for_the_hidden_test_is_a_failed_grade(tmp_path: Path) -> None:
+    ws = fresh_copy(SUITE, tmp_path / "ws")
+    (ws / HIDDEN_TEST).mkdir()
+    assert "hidden test could not run" in grade_code(SUITE, CODE_TASKS[0], ws, Passing()).detail
+    shutil.rmtree(ws / "tests")
+    assert "hidden test could not run" in grade_code(SUITE, CODE_TASKS[0], ws, Passing()).detail

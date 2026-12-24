@@ -1,6 +1,8 @@
 """File and search tools. Every path is resolved inside the workspace; nothing outside is reachable."""
 
+import os
 import re
+import stat
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -26,21 +28,46 @@ class Workspace:
     def resolve(self, path: str) -> Path:
         if Path(path).is_absolute():
             raise ToolError(f"use a path relative to the workspace, not '{path}'")
-        target = (self.root / path).resolve()  # follows symlinks, so links pointing outside are caught too
+        # follows symlinks, so links pointing outside are caught too
+        target = Path(os.path.realpath(self.root / path))
         if target != self.root and not target.is_relative_to(self.root):
             raise ToolError(f"'{path}' is outside the workspace")
         if target != self.root and target.relative_to(self.root).parts[0].casefold() in PROTECTED:
             raise ToolError(f"'{path}' is managed by the harness and cannot be accessed")
+        # only a completely resolved path counts; with a loop of links there is none
+        if os.path.islink(target) or os.path.realpath(target) != str(target):
+            raise ToolError(f"'{path}' is a loop of links")
+        try:
+            mode = target.stat().st_mode
+        except FileNotFoundError:
+            return target
+        except OSError as exc:
+            raise ToolError(f"'{path}' cannot be used: {exc.strerror}") from None
+        if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+            raise ToolError(f"'{path}' is not a regular file or folder")
         return target
 
     def relative(self, path: Path) -> str:
         return path.relative_to(self.root).as_posix()
 
+    def contains(self, path: Path) -> bool:
+        """Whether a path in the workspace still leads to a place the agent may use once links are followed.
+
+        Ask this first: `is_file` and `is_dir` raise when a link leads into a folder the user may not enter.
+        """
+        try:
+            self.resolve(self.relative(path))
+        except ToolError:
+            return False
+        return True
+
     def files(self, under: Path) -> list[Path]:
         if under.is_file():
             return [under]
         return sorted(
-            p for p in under.rglob("*") if p.is_file() and not SKIP_DIRS.intersection(p.relative_to(self.root).parts)
+            p
+            for p in under.rglob("*")
+            if not SKIP_DIRS.intersection(p.relative_to(self.root).parts) and self.contains(p) and p.is_file()
         )
 
 

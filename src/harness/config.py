@@ -19,6 +19,8 @@ PRESETS: dict[str, tuple[str, str | None]] = {
     "ollama": ("http://localhost:11434/v1", None),
 }
 
+CONFIG_FILE = Path("harness.toml")
+
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -130,7 +132,7 @@ ENV_OVERRIDES = {
 
 def load_config(path: Path | None = None, env: Mapping[str, str] = os.environ) -> Config:
     """Read `harness.toml` (if present), then apply the `HARNESS_*` environment overrides to the worker."""
-    path = path or Path("harness.toml")
+    path = path or CONFIG_FILE
     data: dict[str, Any] = tomllib.loads(path.read_text()) if path.exists() else {}
     models: dict[str, Any] = dict(data.get("models") or {})
     worker = {**models.get("worker", {}), **{field: env[var] for var, field in ENV_OVERRIDES.items() if env.get(var)}}

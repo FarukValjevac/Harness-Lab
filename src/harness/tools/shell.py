@@ -1,6 +1,7 @@
 """Run commands for the agent: only allowlisted programs, inside a container without network."""
 
 import itertools
+import os
 import shlex
 import subprocess
 import uuid
@@ -70,7 +71,7 @@ def read_only_mounts(root: Path) -> list[str]:
         if not folder.exists():
             folder.mkdir()  # a mount needs it; Docker would create it as root
         for spelling in spellings(name):
-            if (root / spelling).exists() and (root / spelling).samefile(folder):
+            if os.path.exists(root / spelling) and (root / spelling).samefile(folder):
                 options += ["-v", f"{folder}:/workspace/{spelling}:ro"]
     return options
 
@@ -115,6 +116,8 @@ class DockerRunner:
             str(self.config.cpus),
             "--pids-limit",
             "256",
+            "--cap-drop",
+            "MKNOD",
             "-v",
             f"{root}:/workspace",
             *read_only_mounts(root),

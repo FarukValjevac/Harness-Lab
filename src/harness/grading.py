@@ -66,13 +66,25 @@ def apply_edits(workspace: Path, edits_file: Path) -> None:
         path.write_text(text)
 
 
-def grade_code(suite: Suite, task: TaskSpec, workspace: Path, runner: Runner) -> Grade:
+def clear_hidden_test(workspace: Path) -> Path:
+    """Remove whatever is at the hidden test's path, without following a link. Returns the path."""
     hidden = workspace / HIDDEN_TEST
-    shutil.copy(suite.grader(task.id, ".py"), hidden)
+    if hidden.parent.is_symlink():
+        raise OSError(f"{hidden.parent.name} is a link")
+    hidden.unlink(missing_ok=True)
+    return hidden
+
+
+def grade_code(suite: Suite, task: TaskSpec, workspace: Path, runner: Runner) -> Grade:
+    test = suite.grader(task.id, ".py").read_bytes()
     try:
-        outcome = runner.run(["pytest", "-q", "--no-header", "-p", "no:cacheprovider"], workspace, 300)
-    finally:
-        hidden.unlink(missing_ok=True)
+        clear_hidden_test(workspace).write_bytes(test)
+        try:
+            outcome = runner.run(["pytest", "-q", "--no-header", "-p", "no:cacheprovider"], workspace, 300)
+        finally:
+            clear_hidden_test(workspace)
+    except OSError as exc:
+        return Grade(False, f"the hidden test could not run: {exc}")
     if outcome.timed_out:
         return Grade(False, "tests timed out")
     summary = outcome.output.strip().splitlines()[-1:] or ["no output"]

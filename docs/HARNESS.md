@@ -25,13 +25,13 @@ flowchart LR
 |---|---|---|
 | **Agent loop** | Model ↔ tools until a final answer or a limit. Stops loops of the same failing call. | [`agent.py`](../src/harness/agent.py) |
 | **Tools** | File and search tools locked to the workspace; commands only from an allowlist, in a Docker container without network; Wikipedia search and page fetching that refuses local addresses. | [`tools/`](../src/harness/tools) |
-| **Guides** | A short `AGENTS.md` map in the prompt, longer docs only on request, validated task specs. | [`guides.py`](../src/harness/guides.py) |
+| **Guides** | A short `AGENTS.md` map in the prompt, longer docs only on request, validated task specs. Guides that lead outside the workspace count as absent. | [`guides.py`](../src/harness/guides.py) |
 | **Checks** | ruff, mypy, pytest and architecture rules run when the agent says it is done; failures go back as a short report. Fast checks also run after every edit. | [`checks.py`](../src/harness/checks.py) |
 | **Citations** | Research answers must cite fetched sources, and quotes must really be on the page. | [`citations.py`](../src/harness/citations.py) |
 | **Reviewer** | A second agent with a fixed rubric sees only the task and the diff and can send the work back. | [`reviewer.py`](../src/harness/reviewer.py) |
 | **Memory** | A feature list only the harness can mark as passed, progress notes, one commit per feature, resumable jobs. | [`job.py`](../src/harness/job.py) |
 | **Context reset** | Before the context window overflows, the agent writes a handoff note and a fresh session continues. | [`agent.py`](../src/harness/agent.py), [`session.py`](../src/harness/session.py) |
-| **Traces** | Every event as JSON lines, secrets removed, viewable as one HTML page. | [`trace.py`](../src/harness/trace.py) |
+| **Traces** | Every event as JSON lines, secrets removed, viewable as one HTML page. `harness run` keeps them, and its settings, outside the workspace. | [`trace.py`](../src/harness/trace.py) |
 | **Evals** | A practice project with 8 coding and 4 research tasks, hidden graders, and a runner that compares harness configurations. | [`evals.py`](../src/harness/evals.py), [`grading.py`](../src/harness/grading.py), [`practice/`](../practice) |
 | **Lessons** | Classifies failures across traces and proposes `AGENTS.md` rules for repeated ones; a human accepts them. | [`lessons.py`](../src/harness/lessons.py) |
 

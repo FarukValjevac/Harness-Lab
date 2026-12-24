@@ -1,20 +1,22 @@
 """Command-line entry point: `harness <command>`."""
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from harness import __version__
-from harness.config import load_config
+from harness.config import CONFIG_FILE, Config, load_config
 from harness.evals import Outcome, eval_dir, load_configs, run_eval, write_results
 from harness.grading import load_suite
 from harness.guides import SpecError, load_task
-from harness.job import Job, JobError
+from harness.job import STATE_DIR, Job, JobError
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.model import Model, ModelError, RateLimited, ToolSpec, create_model
 from harness.session import run_job
+from harness.tools.base import ToolError
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, run_meta, summarize_trace, write_html
 
 
@@ -32,7 +34,12 @@ def build_parser() -> argparse.ArgumentParser:
     existing = run.add_mutually_exclusive_group()
     existing.add_argument("--resume", action="store_true", help="continue the job already in the workspace")
     existing.add_argument("--start-over", action="store_true", help="replace an unfinished job in the workspace")
-    run.add_argument("--runs", type=Path, default=Path("runs"), help="where traces are written (default: runs/)")
+    run.add_argument(
+        "--runs",
+        type=Path,
+        default=Path("runs"),
+        help="where traces are written, outside the workspace (default: runs/)",
+    )
     ev = commands.add_parser("eval", help="run the task suite under several harness configurations")
     ev.add_argument("--suite", type=Path, default=Path("practice"), help="task suite (default: practice/)")
     ev.add_argument("--configs", type=Path, default=Path("evals.toml"), help="configurations to compare")
@@ -66,21 +73,86 @@ def console(event: str, data: dict[str, Any]) -> None:
         print(f"  ■ {data['status']} after {data['steps']} steps ({data['reason']})")
 
 
+MAX_LINKS = 40
+"""Links followed for one path: Linux opens nothing behind more."""
+
+
+def folders_behind(path: Path) -> list[Path]:
+    """Every folder a path lies in once links are followed, and every folder that holds a link on the way."""
+    path, places = path.absolute(), []
+    for _ in range(MAX_LINKS):
+        link = next((step for step in (*reversed(path.parents), path) if os.path.islink(step)), None)
+        if link is None:
+            break
+        places.append(link.parent)
+        path = link.parent / link.readlink() / path.relative_to(link)
+    real = [Path(os.path.normpath(place)) for place in (*places, path)]
+    return [p for r in real for p in (r, *r.parents)]
+
+
+def depends_on(path: Path, workspace: Path) -> bool:
+    return any(p.exists() and p.samefile(workspace) for p in folders_behind(path))
+
+
+def in_a_job(path: Path) -> bool:
+    """Whether a job's commands could have changed what is at a path; prints an error if so."""
+    job = next((p for p in folders_behind(path) if Job(p).exists()), None)
+    if job is None:
+        return False
+    print(
+        f"error: {path} is in {job}, where a job has run, so its commands could have changed it.\n"
+        "Keep settings, task suites, traces and results in a folder outside and run harness from there. If no job is "
+        f"open in {job} any more, check what is in it, links included, and delete {job / STATE_DIR}.",
+        file=sys.stderr,
+    )
+    return True
+
+
+def led_out_of_a_job(workspace: Path) -> bool:
+    """Whether a link in the folder of another job leads to a workspace outside it; prints an error if so."""
+    real = workspace.resolve()
+    job = next((p for p in folders_behind(workspace) if Job(p).exists() and not real.is_relative_to(p.resolve())), None)
+    if job is None:
+        return False
+    print(f"error: {workspace} leads out of {job}, where a job has run; if you mean {real}, name it", file=sys.stderr)
+    return True
+
+
+def settings() -> Config | None:
+    """The settings to use, or None after an error message."""
+    return None if CONFIG_FILE.exists() and in_a_job(CONFIG_FILE) else load_config()
+
+
+def misplaced(workspace: Path, runs: Path) -> str | None:
+    """What to change when the agent could reach the harness's settings or traces, else None."""
+    if CONFIG_FILE.exists() and depends_on(CONFIG_FILE, workspace):
+        return f"{CONFIG_FILE} is inside the workspace; keep it in a folder outside and run harness from there"
+    if depends_on(runs, workspace):
+        return f"the traces folder {runs} is inside the workspace; choose one outside it with --runs"
+    return None
+
+
 def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs: Path = Path("runs")) -> int:
+    if led_out_of_a_job(workspace):
+        return 2
     job = Job(workspace.resolve())
     if resume and not job.exists():
         print(f"error: no job in {workspace}; start one with --task", file=sys.stderr)
         return 2
+    if not resume and not tasks:
+        print("error: give at least one --task, or --resume", file=sys.stderr)
+        return 2
+    if problem := misplaced(job.root, runs):
+        print(f"error: {problem}", file=sys.stderr)
+        return 2
+    if (config := settings()) is None or in_a_job(runs):
+        return 2
     if not resume:
-        if not tasks:
-            print("error: give at least one --task, or --resume", file=sys.stderr)
-            return 2
         try:
             job.start([load_task(t) for t in tasks], start_over=start_over)
         except (SpecError, JobError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-    config = load_config()
     tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model()))
     summary = run_job(job, config, create_model(config.model()), emit=fan_out(console, tracer.emit))
     print(f"trace: {write_html(tracer.path)}")
@@ -114,7 +186,8 @@ def tool_check(model: Model) -> str | None:
 
 
 def ping() -> int:
-    config = load_config()
+    if (config := settings()) is None:
+        return 2
     print(f"{config.model().provider} · {config.model().model} · {config.model().url()}")
     model = create_model(config.model())
     try:
@@ -136,7 +209,9 @@ def evaluate(args: argparse.Namespace) -> int:
     def split(value: str) -> list[str] | None:
         return [v.strip() for v in value.split(",") if v.strip()] or None
 
-    config = load_config()
+    paths = (args.suite, args.configs, args.runs, args.results)
+    if (config := settings()) is None or any(in_a_job(path) for path in paths):
+        return 2
     suite = load_suite(args.suite)
     configs = load_configs(args.configs, config.harness, split(args.only))
     out = eval_dir(args.runs, config.model().model)
@@ -169,7 +244,10 @@ def evaluate(args: argparse.Namespace) -> int:
 
 
 def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
-    traces = sorted(runs.rglob("trace.jsonl"))
+    if in_a_job(runs) or (workspace and led_out_of_a_job(workspace)):
+        return 2
+    # an eval keeps each run's workspace next to its trace; files in there are the agent's
+    traces = sorted(p for p in runs.rglob("trace.jsonl") if "workspace" not in p.relative_to(runs).parts)
     if not traces:
         print(f"no traces under {runs}", file=sys.stderr)
         return 2
@@ -186,7 +264,11 @@ def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
             print(f"  [{category}, {count} runs] {rule}")
         print("pass --workspace to add accepted rules to its AGENTS.md")
         return 0
-    added = accept_lessons(report, workspace, min_runs=min_runs)
+    try:
+        added = accept_lessons(report, workspace, min_runs=min_runs)
+    except ToolError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     print(f"added {len(added)} rule(s) to {workspace / 'AGENTS.md'}")
     return 0
 
@@ -207,6 +289,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         path = args.path / "trace.jsonl" if args.path.is_dir() else args.path
         if not path.is_file():
             print(f"error: no trace at {path}", file=sys.stderr)
+            return 2
+        if in_a_job(path):
             return 2
         records = read_trace(path)
         summary = summarize_trace(records)
