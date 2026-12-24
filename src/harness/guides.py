@@ -33,6 +33,8 @@ ROLES: dict[Kind, str] = {
     ),
 }
 
+FORMAT_HELP = "End the answer with a 'Sources:' section listing each source as '[n] URL'."
+
 
 class TaskSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -62,6 +64,8 @@ def task_prompt(spec: TaskSpec) -> str:
     lines = [f"Task: {spec.goal}", "", "Done when:", *(f"- {a}" for a in spec.acceptance)]
     if spec.hints:
         lines += ["", "Hints:", *(f"- {h}" for h in spec.hints)]
+    if spec.kind == "research":  # in every configuration: the grader needs it, so it is part of the task, not a guide
+        lines += ["", FORMAT_HELP]
     return "\n".join(lines)
 
 

@@ -13,6 +13,7 @@ import re
 from collections.abc import Callable
 
 from harness.checks import CheckResult, first_lines
+from harness.guides import FORMAT_HELP
 from harness.tools.web import PageCache
 
 SOURCES_HEADING = re.compile(r"^\s*(?:#+\s*)?sources\s*:?\s*$", re.IGNORECASE | re.MULTILINE)
@@ -29,7 +30,6 @@ NOTHING_FETCHED = (
     "3. Answer using only what the page says, cite it like [1], and end with:\n"
     "Sources:\n[1] <the URL you fetched>"
 )
-FORMAT_HELP = "End the answer with a 'Sources:' section listing each source as '[n] URL'."
 
 
 def clean_url(url: str) -> str:

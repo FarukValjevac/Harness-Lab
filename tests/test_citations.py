@@ -8,7 +8,8 @@ from harness.config import Config, HarnessConfig
 from harness.guides import TaskSpec
 from harness.job import Job
 from harness.model import FakeModel, call, say
-from harness.session import run_job
+from harness.session import run_job, run_session
+from harness.tools.files import Workspace
 from harness.tools.web import Page, PageCache
 
 ADA = "https://en.wikipedia.org/wiki/Ada_Lovelace"
@@ -83,8 +84,6 @@ def test_research_job_is_gated_by_citations_and_saved(tmp_path: Path) -> None:
     client = httpx.Client(transport=httpx.MockTransport(handler))
 
     def session(*args: Any, **kwargs: Any) -> Any:
-        from harness.session import run_session
-
         return run_session(*args, **kwargs, web_client=client)
 
     summary = run_job(job, config, model, session=session)
@@ -92,6 +91,16 @@ def test_research_job_is_gated_by_citations_and_saved(tmp_path: Path) -> None:
     assert "you have not read any source yet" in model.calls[1][-1]["content"]
     saved = (tmp_path / "research" / "ada.md").read_text()
     assert saved.startswith("# Who was Ada Lovelace?") and "[1] https://en.wikipedia.org" in saved
+
+
+def test_research_format_reaches_the_model_with_guides_off(tmp_path: Path) -> None:
+    spec = TaskSpec(id="ada", kind="research", goal="Who was Ada Lovelace?", acceptance=["cited answer"])
+    model = FakeModel([say("Ada was a programmer.")])
+    config = Config(harness=HarnessConfig(guides=False, checks=[], reviewer=False))
+    run_session(spec, Workspace(tmp_path), config, model)
+    system, task = model.calls[0]
+    assert "Sources:" not in system["content"]
+    assert task["content"].count("'Sources:' section listing each source as '[n] URL'") == 1
 
 
 def test_urls_keep_balanced_brackets() -> None:
