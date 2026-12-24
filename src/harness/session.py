@@ -10,7 +10,7 @@ from harness.checks import CHECKS_FAILED, CheckResult, check_after_edit, checks_
 from harness.citations import citation_gate
 from harness.config import Config
 from harness.guides import TaskSpec, doc_tool, system_prompt, task_prompt
-from harness.job import Job, JobSummary, commit, discard_changes, git, recent_commits
+from harness.job import KEEP_OUT_OF_NESTED, Job, JobSummary, commit, discard_changes, git, recent_commits
 from harness.model import Model
 from harness.reviewer import all_gates, reviewer_gate, workspace_diff
 from harness.tools import Tool, Toolbox
@@ -21,7 +21,7 @@ from harness.tools.web import PageCache, web_tools
 
 def memory_context(job: Job) -> str:
     notes, commits = job.recent_notes(), recent_commits(job.root)
-    pending = git(job.root, "status", "--short").stdout.strip()
+    pending = git(job.root, "status", "--short", KEEP_OUT_OF_NESTED).stdout.strip()
     parts = []
     if notes:
         parts.append(f"## Notes from earlier sessions\n{notes}")
@@ -95,8 +95,8 @@ def run_session(
 
 
 def save_research(job: Job, feature: TaskSpec, answer: str) -> None:
-    path = job.root / "research" / f"{feature.id}.md"
-    path.parent.mkdir(exist_ok=True)
+    path = Workspace(job.root).resolve(f"research/{feature.id}.md")
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"# {feature.goal}\n\n{answer.strip()}\n")
 
 
@@ -138,11 +138,11 @@ def run_job(
             continue
         resets = 0
         passed = result.ok
+        if passed and feature.kind == "research":
+            save_research(job, feature, result.answer)  # first, so a feature only passes with its answer saved
         job.update(feature.id, passed=passed)
         job.note(feature.id, "passed" if passed else f"stopped ({result.status}: {result.reason})", result.answer)
         if passed:
-            if feature.kind == "research":
-                save_research(job, feature, result.answer)
             commit(job.root, f"feat({feature.id}): {feature.goal}")
             summary.passed.append(feature.id)
             continue

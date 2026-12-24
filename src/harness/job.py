@@ -4,6 +4,7 @@ The agent never touches these files (see `PROTECTED` in tools/files.py). Only th
 feature as passed, and only after its checks pass, so a session can't talk its way to "done".
 """
 
+import os
 import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,7 +15,19 @@ from pydantic import BaseModel, TypeAdapter
 from harness.guides import TaskSpec
 
 STATE_DIR = ".harness"
+ALL_BUT_STATE = (".", f":(exclude,literal){STATE_DIR}")
 GIT_IDENTITY = ["-c", "user.name=harness-lab", "-c", "user.email=harness@localhost"]
+GIT_SAFETY = [
+    *("-c", "core.hooksPath=/dev/null"),
+    *("-c", "core.fsmonitor=false"),
+    *("-c", "submodule.recurse=false"),
+    *("-c", "diff.submodule=short"),
+    *("-c", "safe.bareRepository=explicit"),
+]
+"""The harness's own git runs no hooks or file monitor, stays out of repositories nested in the workspace and only
+uses a repository in a `.git` folder."""
+KEEP_OUT_OF_NESTED = "--ignore-submodules=dirty"
+"""For `status` and `diff`: report a nested repository's commit without looking inside it."""
 
 
 class JobError(Exception):
@@ -88,27 +101,46 @@ class Job:
 
 
 def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(root), *GIT_IDENTITY, *args], capture_output=True, text=True)
+    """The only way the harness runs git on the host."""
+    command = ["git", "-C", str(root), *GIT_IDENTITY, *GIT_SAFETY, *args]
+    done = subprocess.run(command, capture_output=True)
+    # not text=True: file names may hold any byte, and a carriage return must stay one
+    return subprocess.CompletedProcess(command, done.returncode, os.fsdecode(done.stdout), os.fsdecode(done.stderr))
 
 
-def git_or_refuse(root: Path, *args: str) -> None:
-    """For the starting commit: files that are not in it would be lost when a failed attempt is discarded."""
-    result = git(root, *args)
-    if result.returncode != 0:
-        raise JobError(f"git {args[0]} failed in {root}, so the job did not start: {result.stderr.strip()[-500:]}")
+def stage(root: Path, *options: str) -> subprocess.CompletedProcess[str]:
+    """Stage all but the job state. Of a nested repository only its commit: `git add` would enter it.
+
+    Returns the result of `git add`, which fails when it could not stage every file.
+    """
+    entries = git(root, "ls-files", "--stage", "-z").stdout.split("\0")
+    nested = [entry.split("\t", 1)[1] for entry in entries if entry.startswith("160000 ")]
+    added = git(root, "add", *options, "--", ".", *(f":(exclude,literal){path}" for path in (STATE_DIR, *nested)))
+    git(root, "update-index", "--add", "--remove", "--", *nested)
+    return added
+
+
+def or_refuse(done: subprocess.CompletedProcess[str]) -> subprocess.CompletedProcess[str]:
+    """For git calls that a safe start depends on."""
+    if done.returncode != 0:
+        raise JobError(f"the job did not start, because git failed: {done.stderr.strip()[-500:]}")
+    return done
 
 
 def owns_repo(root: Path) -> bool:
     """True only if root is the top of its own repository, never a folder inside someone else's repo."""
     top = git(root, "rev-parse", "--show-toplevel")
-    return top.returncode == 0 and Path(top.stdout.strip()).resolve() == root.resolve()
+    git_dir = git(root, "rev-parse", "--absolute-git-dir")
+    root = root.resolve()
+    is_top = top.returncode == 0 and Path(top.stdout.strip()).resolve() == root
+    return is_top and Path(git_dir.stdout.strip()).resolve() != root  # git before 2.38 accepts root as a git folder
 
 
 def has_uncommitted_work(root: Path) -> bool:
     """False without a commit yet: the files of such a workspace go into the starting commit."""
-    if not owns_repo(root) or git(root, "rev-parse", "HEAD").returncode != 0:
+    if not owns_repo(root) or git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
         return False
-    status = git(root, "status", "--porcelain", "--untracked-files=normal", "--", ".", f":(exclude){STATE_DIR}")
+    status = git(root, "status", "--porcelain", "--untracked-files=normal", KEEP_OUT_OF_NESTED, "--", *ALL_BUT_STATE)
     return bool(status.stdout)
 
 
@@ -119,21 +151,21 @@ def ensure_repo(root: Path) -> None:
     harness commit, reset and clean files that have nothing to do with the job.
     """
     if not owns_repo(root):
-        git_or_refuse(root, "init", "-q")
+        or_refuse(git(root, "init", "-q"))
     exclude = root / ".git" / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)
     current = exclude.read_text() if exclude.exists() else ""
     if f"{STATE_DIR}/" not in current:
         exclude.write_text(f"{current}\n{STATE_DIR}/\n")
-    if git(root, "rev-parse", "HEAD").returncode != 0:
-        git_or_refuse(root, "add", "-A")
-        git_or_refuse(root, "commit", "-q", "--allow-empty", "-m", "chore: starting point for the harness")
+    if git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
+        or_refuse(stage(root))  # a file missing from this commit would be lost with the first failed attempt
+        or_refuse(git(root, "commit", "-q", "--allow-empty", "-m", "chore: starting point for the harness"))
 
 
 def commit(root: Path, message: str) -> bool:
     if not owns_repo(root):
         raise RuntimeError(f"refusing to commit in {root}: it is not the top of its own git repository")
-    git(root, "add", "-A")
+    stage(root)
     if git(root, "diff", "--cached", "--quiet").returncode == 0:
         return False
     return git(root, "commit", "-q", "-m", message).returncode == 0
@@ -143,8 +175,8 @@ def discard_changes(root: Path) -> None:
     """Throw away a failed attempt so the next one starts clean."""
     if not owns_repo(root):
         raise RuntimeError(f"refusing to reset {root}: it is not the top of its own git repository")
-    git(root, "reset", "-q", "--hard")
-    git(root, "clean", "-q", "-fd")
+    git(root, "restore", "-q", "--source=HEAD", "--staged", "--worktree", "--", *ALL_BUT_STATE)
+    git(root, "clean", "-q", "-fd", "-e", f"/{STATE_DIR}/")
 
 
 def recent_commits(root: Path, count: int = 5) -> str:

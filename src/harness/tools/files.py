@@ -9,7 +9,7 @@ from harness.tools.base import Tool, ToolError
 
 SKIP_DIRS = {".git", ".harness", ".venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache", "node_modules"}
 PROTECTED = {".git", ".harness"}
-"""Job state and version control belong to the harness, not the agent."""
+"""Job state and version control belong to the harness, not the agent or its commands."""
 MAX_LIST = 200
 MAX_MATCHES = 100
 SHOW_ON_MISS = 60
@@ -29,7 +29,7 @@ class Workspace:
         target = (self.root / path).resolve()  # follows symlinks, so links pointing outside are caught too
         if target != self.root and not target.is_relative_to(self.root):
             raise ToolError(f"'{path}' is outside the workspace")
-        if target != self.root and target.relative_to(self.root).parts[0] in PROTECTED:
+        if target != self.root and target.relative_to(self.root).parts[0].casefold() in PROTECTED:
             raise ToolError(f"'{path}' is managed by the harness and cannot be accessed")
         return target
 

@@ -1,6 +1,8 @@
 import subprocess
 from pathlib import Path
 
+from conftest import NestedRepo
+
 from harness.model import FakeModel, say
 from harness.reviewer import Review, all_gates, parse_review, review, reviewer_gate, workspace_diff
 from harness.tools.files import Workspace
@@ -61,6 +63,20 @@ def test_workspace_diff_includes_new_files(tmp_path: Path) -> None:
     (tmp_path / "b.py").write_text("y = 1\n")
     diff = workspace_diff(Workspace(tmp_path))
     assert "+x = 2" in diff and "+y = 1" in diff
+
+
+def test_workspace_diff_is_valid_text_for_a_model(nested: NestedRepo) -> None:
+    (nested.job.root / "a.txt").write_bytes(b"caf\xe9\n")
+    assert "+caf\ufffd" in workspace_diff(Workspace(nested.job.root))
+
+
+def test_workspace_diff_stays_out_of_nested_repositories(nested: NestedRepo) -> None:
+    ws = Workspace(nested.job.root)
+    assert "+two" in workspace_diff(ws)
+    assert not nested.was_entered()
+    nested.add_nested_commit()
+    assert "+Subproject commit" in workspace_diff(ws)
+    assert not nested.was_entered()
 
 
 def test_code_without_changes_is_never_accepted() -> None:

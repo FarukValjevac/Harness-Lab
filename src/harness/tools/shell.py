@@ -1,5 +1,6 @@
 """Run commands for the agent: only allowlisted programs, inside a container without network."""
 
+import itertools
 import shlex
 import subprocess
 import uuid
@@ -11,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from harness.config import SandboxConfig
 from harness.tools.base import MAX_OUTPUT_CHARS, Tool, ToolError
-from harness.tools.files import Workspace
+from harness.tools.files import PROTECTED, Workspace
 
 SANDBOX_DOCKERFILE = """\
 FROM python:3.12-slim
@@ -48,6 +49,32 @@ class LocalRunner:
             return Outcome(127, f"{argv[0]}: command not found")
 
 
+SAME_LETTER = {"s": "sS\u017f", "\u00df": "\u00df\u1e9e"}
+"""Long s and sharp s: letters that `casefold` treats as s and ss, beyond upper and lower case."""
+
+
+def spellings(name: str) -> list[str]:
+    """Every form of a name that `Workspace.resolve` treats as the name; a disk may take them for the same folder."""
+    forms = (name, name.replace("ss", "\u00df"))
+    letters = [[SAME_LETTER.get(c, c + c.upper()) for c in form] for form in forms]
+    return sorted({"".join(chosen) for options in letters for chosen in itertools.product(*options)})
+
+
+def read_only_mounts(root: Path) -> list[str]:
+    """Docker options that keep git metadata and job state read-only inside the writable workspace."""
+    options = []
+    for name in sorted(PROTECTED):
+        folder = root / name
+        if folder.is_symlink():
+            raise ToolError(f"'{name}' is a symbolic link, so the sandbox cannot keep it read-only")
+        if not folder.exists():
+            folder.mkdir()  # a mount needs it; Docker would create it as root
+        for spelling in spellings(name):
+            if (root / spelling).exists() and (root / spelling).samefile(folder):
+                options += ["-v", f"{folder}:/workspace/{spelling}:ro"]
+    return options
+
+
 class DockerRunner:
     """One throwaway container per command: workspace mounted, no network, CPU and memory capped."""
 
@@ -72,6 +99,7 @@ class DockerRunner:
 
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
         self.ensure_image()
+        root = cwd.resolve()
         name = f"harness-{uuid.uuid4().hex[:12]}"
         docker = [
             "docker",
@@ -88,7 +116,8 @@ class DockerRunner:
             "--pids-limit",
             "256",
             "-v",
-            f"{cwd.resolve()}:/workspace",
+            f"{root}:/workspace",
+            *read_only_mounts(root),
             "-w",
             "/workspace",
             self.config.image,
