@@ -1,4 +1,5 @@
 import io
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -7,6 +8,7 @@ import pytest
 
 from harness.cli import main
 from harness.lessons import accept_lessons, add_lessons, analyse, failures_markdown, proposals
+from harness.tools.base import ToolError
 from harness.trace import Tracer
 
 
@@ -105,3 +107,10 @@ def test_only_the_harness_own_traces_are_analysed(tmp_path: Path, capsys: pytest
     trace(tmp_path / "one", "workspace", [MISS])  # a file of that name in the workspace of an eval run
     assert main(["lessons", str(tmp_path)]) == 0
     assert "2 runs, 1 did not finish" in capsys.readouterr().out
+
+
+def test_lessons_are_written_only_to_a_regular_file(tmp_path: Path) -> None:
+    report = analyse(runs(tmp_path / "runs"))
+    os.mkfifo(tmp_path / "AGENTS.md")
+    with pytest.raises(ToolError, match="not a regular file"):
+        accept_lessons(report, tmp_path, ask=lambda _: pytest.fail("asked before the file was checked"))

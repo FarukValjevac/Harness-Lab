@@ -93,3 +93,15 @@ def test_guides_are_read_only_from_inside_the_workspace(tmp_path: Path) -> None:
     link("docs", outside)
     assert system_prompt(ws, "code") == system_prompt(ws, "code", guides=False)
     assert "Available: none" in box.execute(ToolCall("c", "read_doc", {"name": "guide"})).text
+
+
+@pytest.mark.parametrize("docs", ["the folder", "one document"])
+def test_guides_in_a_closed_folder_count_as_absent(tmp_path: Path, no_entry: Path, docs: str) -> None:
+    ws = Workspace(tmp_path)
+    (tmp_path / "AGENTS.md").symlink_to(no_entry)
+    if docs == "the folder":
+        (tmp_path / "docs").symlink_to(no_entry.parent / "docs")
+    else:
+        (tmp_path / "docs").mkdir()
+        (tmp_path / "docs" / "guide.md").symlink_to(no_entry)
+    assert system_prompt(ws, "code") == system_prompt(ws, "code", guides=False)

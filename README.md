@@ -122,9 +122,9 @@ The ablations (one part switched off at a time), what the runs show and what the
 
 ## Safety
 
-- Commands run in a throwaway Docker container with `--network none`, memory, CPU and process limits, and a timeout. Only allowlisted programs run; there is no shell. The workspace is writable there, but its `.git` and `.harness` are read-only.
-- File tools cannot leave the workspace (`..`, absolute paths and symlinks that lead outside are refused) and cannot touch `.git` or `.harness`. The harness itself keeps to the same limits when it reads or writes workspace files such as `AGENTS.md`, `docs/` and `harness-rules.toml`.
-- Settings and traces stay out of the agent's reach: `harness run` stops when the `harness.toml` it would read or the traces folder (`--runs`, by default `runs/` in the current folder) is inside the workspace. Run it from a folder outside the workspace.
+- Commands run in a throwaway Docker container with `--network none`, memory, CPU and process limits, no right to create device files, and a timeout. Only allowlisted programs run; there is no shell. The workspace is writable there, but its `.git` and `.harness` are read-only.
+- File tools cannot leave the workspace (`..`, absolute paths and symlinks that lead outside are refused), use only regular files and folders, and cannot touch `.git` or `.harness`. The harness itself keeps to the same limits when it reads or writes workspace files such as `AGENTS.md`, `docs/` and `harness-rules.toml`.
+- Settings and traces stay out of the agent's reach: `harness run` stops when the `harness.toml` it would read or the traces folder (`--runs`, by default `runs/` in the current folder) is inside the workspace. `run`, `ping` and `eval` also stop when that `harness.toml` is in or below a folder where a job has run (one with `.harness/features.json`). Run them from a folder outside the workspace; if no job is open there any more, check `harness.toml` and delete `.harness`.
 - Web tools only fetch public http(s) addresses, and check every redirect again, so the agent cannot reach your machine or local network.
 - Every workspace gets its own git repository; the harness never commits to or resets a repository it does not own. Its automatic commits do not run your git hooks, and it does not look inside repositories nested in the workspace.
 - Traces never contain tokens or keys.

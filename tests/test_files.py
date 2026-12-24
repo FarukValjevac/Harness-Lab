@@ -90,3 +90,31 @@ def test_list_and_search_keep_only_links_that_stay_in_the_workspace(ws: Workspac
 def test_a_link_to_itself_is_refused(ws: Workspace) -> None:
     (ws.root / "loop").symlink_to("loop")
     assert run(ws, "read_file", path="loop") == "error: 'loop' is a loop of links"
+
+
+@pytest.mark.parametrize("path", ["loop/../out/new.txt", "via/new.txt"])
+def test_a_path_that_continues_after_a_loop_of_links_is_refused(ws: Workspace, path: str) -> None:
+    (ws.root / "loop").symlink_to("loop")
+    (ws.root / "out").symlink_to(ws.root.parent)
+    (ws.root / "via").symlink_to("loop/../out")
+    assert run(ws, "write_file", path=path, content="x").startswith(f"error: '{path}' is ")
+    assert not (ws.root.parent / "new.txt").exists()
+
+
+def test_only_regular_files_are_written(ws: Workspace) -> None:
+    os.mkfifo(ws.root / "pipe")
+    reader = os.open(ws.root / "pipe", os.O_RDONLY | os.O_NONBLOCK)  # with a reader, opening it to write cannot wait
+    try:
+        for tool in ("write_file", "read_file", "search"):
+            text = run(ws, tool, path="pipe", content="x", pattern="x")
+            assert text == "error: 'pipe' is not a regular file or folder"
+    finally:
+        os.close(reader)
+    assert run(ws, "list_files") == "pkg/app.py"
+
+
+def test_links_into_a_closed_folder_are_left_out(ws: Workspace, no_entry: Path) -> None:
+    (ws.root / "closed.py").symlink_to(no_entry)
+    (ws.root / "closed").symlink_to(no_entry.parent)
+    assert run(ws, "list_files") == "pkg/app.py"
+    assert run(ws, "search", pattern="return") == "pkg/app.py:2: return 'hi'"

@@ -1,4 +1,5 @@
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -6,8 +7,11 @@ import pytest
 from harness import __version__
 from harness.cli import main
 from harness.config import Config
-from harness.job import JobSummary
+from harness.guides import load_task
+from harness.job import Job, JobSummary
 from harness.model import FakeModel, Reply, ToolCall, call, say
+
+ROOT = Path(__file__).parent.parent
 
 
 def test_help_runs(capsys: pytest.CaptureFixture[str]) -> None:
@@ -142,3 +146,46 @@ def test_run_refuses_a_traces_folder_inside_the_workspace(
     assert main(["run", ".", "--task", "../task.toml"]) == 2
     assert not (ws / ".harness").exists()
     assert main(["run", ".", "--task", "../task.toml", "--runs", "../runs"]) == 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["ping"], ["eval", "--suite", str(ROOT / "practice"), "--configs", str(ROOT / "evals.toml")], ["run"]],
+    ids=lambda command: command[0],
+)
+def test_settings_in_the_folder_of_a_job_are_refused(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    monkeypatch.setattr("harness.cli.create_model", lambda _config: pytest.fail("the settings were used"))
+    if command[0] == "run":
+        command = [
+            "run",
+            str(ws.parent / "ws2"),
+            "--task",
+            str(ws.parent / "task.toml"),
+            "--runs",
+            str(ws.parent / "runs"),
+        ]
+    (ws.parent / "ws2").mkdir()
+    (ws.parent / "elsewhere").mkdir()
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    (ws / "harness.toml").touch()
+    (ws / "sub" / "harness.toml").touch()
+    (ws.parent / "elsewhere" / "harness.toml").symlink_to(ws / "harness.toml")
+    for folder in (ws, ws / "sub", ws.parent / "elsewhere"):
+        monkeypatch.chdir(folder)
+        assert main(command) == 2, folder
+        assert f"harness.toml is in {ws}, where a job has run" in capsys.readouterr().err
+    assert not (ws.parent / "ws2" / ".harness").exists()
+
+
+def test_settings_are_read_again_once_the_job_state_is_removed(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    monkeypatch.chdir(ws)
+    replies = [say("OK"), call("add", a=2, b=3)]
+    monkeypatch.setattr("harness.cli.create_model", lambda _config: FakeModel(list(replies)))
+    assert main(["ping"]) == 0  # no harness.toml: nothing is read from here
+    (ws / "harness.toml").touch()
+    assert main(["ping"]) == 2
+    shutil.rmtree(ws / ".harness")
+    assert main(["ping"]) == 0

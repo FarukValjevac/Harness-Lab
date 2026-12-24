@@ -107,3 +107,11 @@ def test_import_rules_outside_the_workspace_are_not_read(
     rules.rename(outside := tmp_path_factory.mktemp("outside") / "rules.toml")
     rules.symlink_to(outside)
     assert load_import_rules(ws) == []
+
+
+def test_import_check_leaves_out_links_into_a_closed_folder(ws: Workspace, no_entry: Path) -> None:
+    (ws.root / "src/shop/domain/client.py").symlink_to(no_entry)
+    assert ImportRuleCheck(ws).run().ok
+    (ws.root / "harness-rules.toml").unlink()
+    (ws.root / "harness-rules.toml").symlink_to(no_entry)
+    assert load_import_rules(ws) == []

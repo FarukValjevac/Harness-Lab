@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from harness import __version__
-from harness.config import CONFIG_FILE, load_config
+from harness.config import CONFIG_FILE, Config, load_config
 from harness.evals import Outcome, eval_dir, load_configs, run_eval, write_results
 from harness.grading import load_suite
 from harness.guides import SpecError, load_task
-from harness.job import Job
+from harness.job import STATE_DIR, Job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.model import Model, ModelError, RateLimited, ToolSpec, create_model
 from harness.session import run_job
@@ -71,11 +71,29 @@ def console(event: str, data: dict[str, Any]) -> None:
         print(f"  ■ {data['status']} after {data['steps']} steps ({data['reason']})")
 
 
-def depends_on(path: Path, workspace: Path) -> bool:
-    """Whether a path lies in the workspace, or is reached through a folder or link in it."""
+def folders_behind(path: Path) -> list[Path]:
+    """Every folder a path lies in, also those it is reached through by a link."""
     steps = [path, *Path(os.path.abspath(path)).parents]
     real = [Path(os.path.realpath(step)) for step in steps]
-    return any(p.exists() and p.samefile(workspace) for r in real for p in (r, *r.parents))
+    return [p for r in real for p in (r, *r.parents)]
+
+
+def depends_on(path: Path, workspace: Path) -> bool:
+    return any(p.exists() and p.samefile(workspace) for p in folders_behind(path))
+
+
+def settings() -> Config | None:
+    """The settings to use, or None after an error message: those in the folder of a job are the agent's to change."""
+    job = next((p for p in folders_behind(CONFIG_FILE) if Job(p).exists()), None) if CONFIG_FILE.exists() else None
+    if job is None:
+        return load_config()
+    print(
+        f"error: {CONFIG_FILE} is in {job}, where a job has run, so its commands could have changed it.\n"
+        f"Keep it in a folder outside and run harness from there. If no job is open in {job} any more, "
+        f"check {CONFIG_FILE} and delete {job / STATE_DIR}.",
+        file=sys.stderr,
+    )
+    return None
 
 
 def misplaced(workspace: Path, runs: Path) -> str | None:
@@ -98,13 +116,14 @@ def run(workspace: Path, tasks: list[Path], resume: bool, runs: Path = Path("run
     if problem := misplaced(job.root, runs):
         print(f"error: {problem}", file=sys.stderr)
         return 2
+    if (config := settings()) is None:
+        return 2
     if not resume:
         try:
             job.start([load_task(t) for t in tasks])
         except SpecError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-    config = load_config()
     tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model()))
     summary = run_job(job, config, create_model(config.model()), emit=fan_out(console, tracer.emit))
     print(f"trace: {write_html(tracer.path)}")
@@ -138,7 +157,8 @@ def tool_check(model: Model) -> str | None:
 
 
 def ping() -> int:
-    config = load_config()
+    if (config := settings()) is None:
+        return 2
     print(f"{config.model().provider} · {config.model().model} · {config.model().url()}")
     model = create_model(config.model())
     try:
@@ -160,7 +180,8 @@ def evaluate(args: argparse.Namespace) -> int:
     def split(value: str) -> list[str] | None:
         return [v.strip() for v in value.split(",") if v.strip()] or None
 
-    config = load_config()
+    if (config := settings()) is None:
+        return 2
     suite = load_suite(args.suite)
     configs = load_configs(args.configs, config.harness, split(args.only))
     out = eval_dir(args.runs, config.model().model)

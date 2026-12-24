@@ -71,7 +71,7 @@ def docs_dir(ws: Workspace) -> Path:
 
 def available_docs(ws: Workspace) -> list[str]:
     folder = docs_dir(ws)
-    if not (folder.is_dir() and ws.contains(folder)):
+    if not (ws.contains(folder) and folder.is_dir()):
         return []
     return sorted(p.stem for p in folder.glob("*.md") if ws.contains(p))
 
@@ -89,7 +89,7 @@ def system_prompt(ws: Workspace, kind: Kind, guides: bool = True) -> str:
     if kind == "research":  # the workspace map is about code; the research guide is the answer format
         return "\n\n".join([*parts, RESEARCH_FORMAT] if guides else parts)
     agents_md = ws.root / "AGENTS.md"
-    if guides and agents_md.is_file() and ws.contains(agents_md):
+    if guides and ws.contains(agents_md) and agents_md.is_file():
         parts.append(f"# Workspace guide (AGENTS.md)\n{agents_md.read_text().strip()}")
     if guides and (docs := available_docs(ws)):
         parts.append(f"More documentation is available with read_doc: {', '.join(docs)}.")
