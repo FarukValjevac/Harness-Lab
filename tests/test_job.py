@@ -105,6 +105,34 @@ def test_job_state_survives_a_discard_whatever_gitignore_says(job: Job, statuses
     assert ".harness" not in git(job.root, "ls-files").stdout
 
 
+def test_job_state_that_is_already_tracked_survives_a_discard(job: Job) -> None:
+    git(job.root, "add", "--force", ".harness")
+    git(job.root, "commit", "-qm", "state in git")
+    results = iter(["done", "max_steps"])
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / "README.md").write_text("changed\n")
+        (job.root / "new.py").write_text("x = 1\n")
+        workspace_diff(Workspace(job.root))
+        return RunResult(next(results), answer="worked on it")  # type: ignore[arg-type]
+
+    run_job(job, CONFIG, FakeModel([]), session=session, runner=LocalRunner())
+    assert [(f.attempts, f.passes) for f in job.features()] == [(1, True), (1, False)]
+    assert job.progress_file.read_text().count("worked on it") == 2
+
+
+def test_discard_restores_changed_deleted_and_staged_files(job: Job) -> None:
+    (job.root / "gone.txt").write_text("keep\n")
+    commit(job.root, "feat: two files")
+    (job.root / "gone.txt").unlink()
+    (job.root / "README.md").write_text("changed\n")
+    (job.root / "new.py").write_text("x = 1\n")
+    git(job.root, "add", "-A")
+    discard_changes(job.root)
+    assert git(job.root, "status", "--short").stdout == ""
+    assert (job.root / "gone.txt").read_text() == "keep\n" and not (job.root / "new.py").exists()
+
+
 def test_rate_limit_pauses_the_job_without_failing_the_feature(job: Job) -> None:
     def limited(*args: Any, **kwargs: Any) -> RunResult:
         (job.root / "half-done.py").write_text("oops")

@@ -147,7 +147,8 @@ def discard_changes(root: Path) -> None:
     """Throw away a failed attempt so the next one starts clean."""
     if not owns_repo(root):
         raise RuntimeError(f"refusing to reset {root}: it is not the top of its own git repository")
-    git(root, "reset", "-q", "--hard")
+    all_but_state = (".", f":(exclude,literal){STATE_DIR}")
+    git(root, "restore", "-q", "--source=HEAD", "--staged", "--worktree", "--", *all_but_state)
     git(root, "clean", "-q", "-fd", "-e", f"/{STATE_DIR}/")
 
 
