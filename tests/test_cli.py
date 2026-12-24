@@ -1,4 +1,5 @@
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -6,7 +7,12 @@ import pytest
 from harness import __version__
 from harness.cli import main
 from harness.config import Config
+from harness.guides import load_task
+from harness.job import Job, JobSummary
 from harness.model import FakeModel, Reply, ToolCall, call, say
+
+ROOT = Path(__file__).parent.parent
+EVAL = ["eval", "--suite", str(ROOT / "practice"), "--configs", str(ROOT / "evals.toml")]
 
 
 def test_help_runs(capsys: pytest.CaptureFixture[str]) -> None:
@@ -92,3 +98,189 @@ def test_trace_prints_summary_line_and_html_path(tmp_path: Path, capsys: pytest.
     assert "<span>2 tool calls (1 failed)</span>" in page
     assert "<span>320 tokens</span>" in page
     assert "<span>8s</span>" in page
+
+
+@pytest.fixture
+def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A workspace next to the current directory, and a task in task.toml."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "task.toml").write_text('id = "one"\ngoal = "Create the file one.py"\nacceptance = ["it exists"]\n')
+    (tmp_path / "ws" / "sub").mkdir(parents=True)
+    monkeypatch.setattr("harness.cli.run_job", lambda *args, **kwargs: JobSummary(passed=["one"]))
+    return tmp_path / "ws"
+
+
+def test_run_refuses_settings_inside_the_workspace(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings, task, traces = ws / "sub" / "harness.toml", str(ws.parent / "task.toml"), str(ws.parent / "runs")
+    settings.touch()
+    monkeypatch.chdir(ws / "sub")
+    assert main(["run", str(ws), "--task", task, "--runs", traces]) == 2
+    assert "harness.toml is inside the workspace; keep it in a folder outside" in capsys.readouterr().err
+
+    settings.rename(ws.parent / "kept.toml")
+    settings.symlink_to(ws.parent / "kept.toml")
+    assert main(["run", str(ws), "--task", task, "--runs", traces]) == 2
+
+    (ws / "settings.toml").touch()
+    (ws.parent / "harness.toml").symlink_to(ws / "settings.toml")
+    monkeypatch.chdir(ws.parent)
+    assert main(["run", str(ws), "--task", task]) == 2
+    assert not (ws / ".harness").exists()
+
+    (ws.parent / "harness.toml").unlink()
+    (ws.parent / "harness.toml").touch()
+    assert main(["run", str(ws), "--task", task]) == 0
+
+
+def test_run_refuses_a_traces_folder_inside_the_workspace(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (ws / "out").symlink_to(ws.parent)
+    (ws.parent / "alias").symlink_to(ws / "sub")
+    (ws / "sub" / "out").symlink_to(ws.parent)
+    for traces in ("ws/runs", "ws", "ws/out/runs", "alias/runs", "alias/out/runs", "alias/../runs"):
+        assert main(["run", "ws", "--task", "task.toml", "--runs", traces]) == 2, traces
+        assert f"the traces folder {traces} is inside the workspace; choose one outside" in capsys.readouterr().err
+    monkeypatch.chdir(ws)
+    assert main(["run", ".", "--task", "../task.toml"]) == 2
+    assert not (ws / ".harness").exists()
+    assert main(["run", ".", "--task", "../task.toml", "--runs", "../runs"]) == 0
+    assert main(["run", ".", "--task", "../task.toml", "--runs", "../ws/../runs"]) == 0
+
+
+@pytest.mark.parametrize("target", ["ws/out", "ws/loop"])
+def test_run_follows_every_link_on_the_way_to_the_traces(
+    ws: Path, capsys: pytest.CaptureFixture[str], target: str
+) -> None:
+    (ws.parent / "elsewhere").mkdir()
+    (ws / "out").symlink_to("../elsewhere")
+    (ws / "loop").symlink_to("loop")
+    (ws.parent / "runs").symlink_to(target)
+    assert main(["run", "ws", "--task", "task.toml"]) == 2
+    assert "the traces folder runs is inside the workspace" in capsys.readouterr().err
+    assert not list((ws.parent / "elsewhere").iterdir())
+
+
+def test_run_follows_every_link_on_the_way_to_the_settings(ws: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (ws.parent / "kept.toml").touch()
+    (ws / "settings.toml").symlink_to("../kept.toml")
+    (ws.parent / "harness.toml").symlink_to("ws/settings.toml")
+    assert main(["run", "ws", "--task", "task.toml"]) == 2
+    assert "harness.toml is inside the workspace" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["ping"], EVAL, ["run"]],
+    ids=lambda command: command[0],
+)
+def test_settings_in_the_folder_of_a_job_are_refused(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    monkeypatch.setattr("harness.cli.create_model", lambda _config: pytest.fail("the settings were used"))
+    if command[0] == "run":
+        command = [
+            "run",
+            str(ws.parent / "ws2"),
+            "--task",
+            str(ws.parent / "task.toml"),
+            "--runs",
+            str(ws.parent / "runs"),
+        ]
+    (ws.parent / "ws2").mkdir()
+    (ws.parent / "elsewhere").mkdir()
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    (ws / "harness.toml").touch()
+    (ws / "sub" / "harness.toml").touch()
+    (ws.parent / "elsewhere" / "harness.toml").symlink_to(ws / "harness.toml")
+    for folder in (ws, ws / "sub", ws.parent / "elsewhere"):
+        monkeypatch.chdir(folder)
+        assert main(command) == 2, folder
+        assert f"harness.toml is in {ws}, where a job has run" in capsys.readouterr().err
+    assert not (ws.parent / "ws2" / ".harness").exists()
+
+
+@pytest.mark.parametrize(
+    ("command", "folder"),
+    [
+        (["run", "../ws2", "--task", "../task.toml"], "runs"),
+        ([*EVAL, "--results", "../results"], "runs"),
+        ([*EVAL, "--runs", "../runs"], "results"),
+        (["lessons"], "runs"),
+        (["trace", "runs/a"], "runs/a/trace.jsonl"),
+        (["trace", "../alias/a"], "../alias/a/trace.jsonl"),
+    ],
+    ids=["run", "eval runs", "eval results", "lessons", "trace", "trace through a link"],
+)
+def test_nothing_is_written_to_the_folder_of_a_job(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str], folder: str
+) -> None:
+    monkeypatch.setattr("harness.cli.create_model", lambda _config: FakeModel([]))
+    monkeypatch.setattr("harness.cli.run_eval", lambda *args, **kwargs: None)
+    kept, elsewhere = ws.parent / "notes.md", ws.parent / "elsewhere"
+    kept.write_text("notes")
+    elsewhere.mkdir()
+    (ws.parent / "ws2").mkdir()
+    (ws.parent / "alias").symlink_to("ws/runs")
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    if command[0] in ("lessons", "trace"):
+        (ws / "runs" / "a").mkdir(parents=True)
+        (ws / "runs" / "a" / "trace.jsonl").write_text(
+            '{"event": "stop", "status": "max_steps", "reason": "limit", "steps": 1, "elapsed_s": 2, "tokens": 3}\n'
+        )
+        (ws / "runs" / "failures.md").symlink_to(kept)
+        (ws / "runs" / "a" / "trace.html").symlink_to(kept)
+    else:
+        (ws / folder).symlink_to(elsewhere)
+    monkeypatch.chdir(ws)
+    assert main(command) == 2
+    assert f"{folder} is in {ws}, where a job has run" in capsys.readouterr().err
+    assert kept.read_text() == "notes"
+    assert not list(elsewhere.iterdir())
+
+
+def test_settings_are_read_again_once_the_job_state_is_removed(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    monkeypatch.chdir(ws)
+    replies = [say("OK"), call("add", a=2, b=3)]
+    monkeypatch.setattr("harness.cli.create_model", lambda _config: FakeModel(list(replies)))
+    assert main(["ping"]) == 0  # no harness.toml: nothing is read from here
+    (ws / "harness.toml").touch()
+    assert main(["ping"]) == 2
+    shutil.rmtree(ws / ".harness")
+    assert main(["ping"]) == 0
+
+
+@pytest.mark.parametrize(
+    "command", [["run", "ws/app", "--task", "task.toml"], ["lessons", "--workspace", "ws/app"]], ids=["run", "lessons"]
+)
+def test_a_workspace_inside_the_folder_of_a_job_has_to_be_a_real_folder(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    monkeypatch.setattr("harness.cli.create_model", lambda _config: FakeModel([]))
+    monkeypatch.setattr("harness.cli.run_job", lambda *args, **kwargs: JobSummary())
+    monkeypatch.chdir(ws.parent)
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    other = ws.parent / "other"
+    other.mkdir()
+    (ws / "app").symlink_to(other)
+    assert main(command) == 2
+    assert f"leads out of {ws}" in capsys.readouterr().err
+    assert list(other.iterdir()) == []
+
+    (ws / "app").unlink()
+    (ws / "app").mkdir()
+    main(command)
+    assert "leads out of" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("option", ["--suite", "--configs"])
+def test_eval_takes_no_tasks_or_configurations_from_the_folder_of_a_job(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], option: str
+) -> None:
+    monkeypatch.setattr("harness.cli.run_eval", lambda *args, **kwargs: None)
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    assert main([*EVAL, option, str(ws / "practice")]) == 2
+    assert f"is in {ws}, where a job has run" in capsys.readouterr().err

@@ -1,4 +1,5 @@
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -58,3 +59,15 @@ def nested(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> NestedRepo:
     trace.touch()
     monkeypatch.setenv("GIT_TRACE", str(trace))
     return NestedRepo(job, marker, trace)
+
+
+@pytest.fixture
+def no_entry(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """A path in a folder that the current user may not enter."""
+    if os.geteuid() == 0:
+        pytest.skip("root may enter every folder")
+    folder = tmp_path_factory.mktemp("closed")
+    (folder / "file.py").write_text("import httpx\n")
+    folder.chmod(0)
+    yield folder / "file.py"
+    folder.chmod(0o700)

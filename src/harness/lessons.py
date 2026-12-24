@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from harness.job import git
+from harness.tools.files import Workspace
 from harness.trace import read_trace
 
 RULES: dict[str, str] = {
@@ -137,12 +138,13 @@ def accept_lessons(
     min_runs: int = 2,
 ) -> list[str]:
     """Ask about each proposal; add accepted rules to AGENTS.md and commit only that file."""
+    agents_md = Workspace(workspace).resolve("AGENTS.md")
     accepted = []
     for category, runs, rule in proposals(report, min_runs):
         answer = ask(f"[{category}, {runs} runs] add to AGENTS.md: “{rule}” [y/N] ")
         if answer.strip().lower() in ("y", "yes"):
             accepted.append(rule)
-    added = add_lessons(workspace / "AGENTS.md", accepted)
+    added = add_lessons(agents_md, accepted)
     if added and git(workspace, "rev-parse", "--git-dir").returncode == 0:
         git(
             workspace,

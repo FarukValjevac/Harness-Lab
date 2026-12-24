@@ -194,3 +194,18 @@ def test_a_symlinked_protected_folder_is_refused(tmp_path: Path, docker_calls: l
     (tmp_path / ".git").symlink_to("elsewhere")
     with pytest.raises(ToolError, match="symbolic link"):
         DockerRunner(SandboxConfig()).run(["ls"], tmp_path, 5)
+
+
+def test_a_link_into_a_closed_folder_does_not_stop_the_sandbox(
+    tmp_path: Path, docker_calls: list[list[str]], no_entry: Path
+) -> None:
+    (tmp_path / ".GIT").symlink_to(no_entry)
+    assert DockerRunner(SandboxConfig()).run(["ls"], tmp_path, 5).exit_code == 0
+
+
+@pytest.mark.docker
+@pytest.mark.skipif(not docker_available(), reason="Docker is not running")
+def test_the_sandbox_cannot_create_device_files(tmp_path: Path) -> None:
+    script = "import os, stat; os.mknod('null', stat.S_IFCHR | 0o600, os.makedev(1, 3))"
+    outcome = DockerRunner(SandboxConfig()).run(["python", "-c", script], tmp_path, 60)
+    assert "PermissionError" in outcome.output and not (tmp_path / "null").exists()

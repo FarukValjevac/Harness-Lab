@@ -76,3 +76,64 @@ def test_list_and_search_skip_tool_directories(ws: Workspace) -> None:
 def test_large_output_is_truncated(ws: Workspace) -> None:
     (ws.root / "big.txt").write_text("x" * (MAX_OUTPUT_CHARS * 2))
     assert "[truncated" in run(ws, "read_file", path="big.txt")
+
+
+def test_list_and_search_keep_only_links_that_stay_in_the_workspace(ws: Workspace) -> None:
+    (ws.root / "outside.txt").symlink_to(ws.root.parent / "outside.txt")
+    (ws.root / "config").symlink_to(".git/config")
+    (ws.root / "app_link.py").symlink_to("pkg/app.py")
+    assert run(ws, "list_files").splitlines() == ["app_link.py", "pkg/app.py"]
+    assert run(ws, "search", pattern="private|secret") == "no matches"
+    assert "app_link.py:2: return 'hi'" in run(ws, "search", pattern="return")
+
+
+def test_a_link_to_itself_is_refused(ws: Workspace) -> None:
+    (ws.root / "loop").symlink_to("loop")
+    assert run(ws, "read_file", path="loop") == "error: 'loop' is a loop of links"
+
+
+@pytest.mark.parametrize("path", ["loop/../out/new.txt", "via/new.txt"])
+def test_a_path_that_continues_after_a_loop_of_links_is_refused(ws: Workspace, path: str) -> None:
+    (ws.root / "loop").symlink_to("loop")
+    (ws.root / "out").symlink_to(ws.root.parent)
+    (ws.root / "via").symlink_to("loop/../out")
+    assert run(ws, "write_file", path=path, content="x").startswith(f"error: '{path}' is ")
+    assert not (ws.root.parent / "new.txt").exists()
+
+
+def test_only_regular_files_are_written(ws: Workspace) -> None:
+    os.mkfifo(ws.root / "pipe")
+    reader = os.open(ws.root / "pipe", os.O_RDONLY | os.O_NONBLOCK)  # with a reader, opening it to write cannot wait
+    try:
+        for tool in ("write_file", "read_file", "search"):
+            text = run(ws, tool, path="pipe", content="x", pattern="x")
+            assert text == "error: 'pipe' is not a regular file or folder"
+    finally:
+        os.close(reader)
+    assert run(ws, "list_files") == "pkg/app.py"
+
+
+def test_links_into_a_closed_folder_are_left_out(ws: Workspace, no_entry: Path) -> None:
+    (ws.root / "closed.py").symlink_to(no_entry)
+    (ws.root / "closed").symlink_to(no_entry.parent)
+    assert run(ws, "list_files") == "pkg/app.py"
+    assert run(ws, "search", pattern="return") == "pkg/app.py:2: return 'hi'"
+
+
+def test_links_that_cannot_be_followed_are_left_out(ws: Workspace) -> None:
+    (ws.root / "long.py").symlink_to("x" * 300)
+    (ws.root / "long").symlink_to("x" * 300 + "/file.py")
+    assert run(ws, "read_file", path="long.py").startswith("error: 'long.py' cannot be used")
+    assert run(ws, "list_files") == "pkg/app.py"
+    assert run(ws, "search", pattern="return") == "pkg/app.py:2: return 'hi'"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may enter every folder")
+def test_a_link_into_a_closed_folder_of_the_workspace_is_left_out(ws: Workspace) -> None:
+    (ws.root / "closed").mkdir()
+    (ws.root / "link.py").symlink_to("closed/file.py")
+    (ws.root / "closed").chmod(0)
+    try:
+        assert run(ws, "list_files") == "pkg/app.py"
+    finally:
+        (ws.root / "closed").chmod(0o700)
