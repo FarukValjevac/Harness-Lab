@@ -2,7 +2,16 @@ from pathlib import Path
 
 import pytest
 
-from harness.guides import SpecError, available_docs, doc_tool, load_task, system_prompt, task_prompt
+from harness.guides import (
+    FORMAT_HELP,
+    SpecError,
+    TaskSpec,
+    available_docs,
+    doc_tool,
+    load_task,
+    system_prompt,
+    task_prompt,
+)
 from harness.model import ToolCall
 from harness.tools import Toolbox
 from harness.tools.files import Workspace
@@ -43,6 +52,11 @@ def test_task_spec(tmp_path: Path) -> None:
     path.write_text('id = "add-slugify"\ngoal = "Add a slugify function"\nacceptance = ["tests pass"]\n')
     spec = load_task(path)
     assert task_prompt(spec) == "Task: Add a slugify function\n\nDone when:\n- tests pass"
+
+
+def test_research_tasks_name_the_answer_format() -> None:
+    spec = TaskSpec(id="ada", kind="research", goal="Who was Ada Lovelace?", acceptance=["cited answer"])
+    assert task_prompt(spec) == f"Task: Who was Ada Lovelace?\n\nDone when:\n- cited answer\n\n{FORMAT_HELP}"
 
 
 @pytest.mark.parametrize(
