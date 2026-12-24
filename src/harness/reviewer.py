@@ -6,13 +6,12 @@ change anything. Agents grade their own work too kindly; a separate judge with c
 
 import json
 import re
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
 from harness.guides import Kind
-from harness.job import owns_repo
+from harness.job import KEEP_OUT_OF_NESTED, git, owns_repo, stage
 from harness.model import Model, ModelError
 from harness.tools.files import Workspace
 
@@ -84,11 +83,10 @@ def review(model: Model, kind: Kind, task: str, work: str) -> Review:
 
 def workspace_diff(ws: Workspace) -> str:
     """All changes since the last commit, including new files. The harness owns git, not the agent."""
-    git = ["git", "-C", str(ws.root)]
     if not owns_repo(ws.root):
         return ""
-    subprocess.run([*git, "add", "--intent-to-add", "."], capture_output=True)
-    return subprocess.run([*git, "diff", "HEAD"], capture_output=True, text=True).stdout
+    stage(ws.root, "--intent-to-add")
+    return git(ws.root, "diff", "HEAD", KEEP_OUT_OF_NESTED).stdout
 
 
 NO_CHANGES = "You have not changed any file yet, so the task cannot be done. Make the change with the file tools."

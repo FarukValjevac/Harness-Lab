@@ -1,0 +1,60 @@
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from harness.guides import TaskSpec
+from harness.job import Job, git
+
+
+@dataclass
+class NestedRepo:
+    """A job whose workspace contains a second repository, `sub`, with programs in its own configuration."""
+
+    job: Job
+    marker: Path
+    trace: Path
+
+    def add_nested_commit(self) -> None:
+        git(self.job.root / "sub", "-c", "core.fsmonitor=false", "commit", "-q", "--allow-empty", "-m", "second")
+        self.marker.unlink(missing_ok=True)
+        self.trace.write_text("")
+
+    def was_entered(self) -> bool:
+        return self.marker.exists() or "cd sub" in self.trace.read_text()
+
+
+@pytest.fixture
+def nested(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> NestedRepo:
+    root = tmp_path / "ws"
+    sub = root / "sub"
+    sub.mkdir(parents=True)
+    (root / "a.txt").write_text("one\n")
+    (root / ".gitmodules").write_text('[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n')
+    (sub / "b.txt").write_text("one\n")
+    (sub / ".gitattributes").write_text("*.txt filter=mark\n")
+    git(sub, "init", "-q")
+    git(sub, "add", "-A")
+    git(sub, "commit", "-qm", "first")
+
+    job = Job(root)
+    job.start([TaskSpec(id="one", goal="Change a.txt and nothing else", acceptance=["it changed"])])
+    assert "160000" in git(root, "ls-files", "-s").stdout
+    # settings a user may have, in the workspace's own repository
+    git(root, "config", "submodule.recurse", "true")
+    git(root, "config", "submodule.sub.active", "true")
+    git(root, "config", "diff.submodule", "diff")
+
+    marker, trace = tmp_path / "marker", tmp_path / "trace"
+    program = tmp_path / "program.sh"
+    program.write_text(f"#!/bin/sh\ntouch '{marker}'\ncat\n")
+    program.chmod(0o755)
+    for key in ("core.fsmonitor", "filter.mark.clean", "filter.mark.smudge", "diff.external"):
+        git(sub, "config", key, str(program))
+    (sub / "b.txt").write_text("two\n")  # the same size with another time, so git has to read the content
+    os.utime(sub / "b.txt", (1_000_000_000, 1_000_000_000))
+    (root / "a.txt").write_text("two\n")
+    trace.touch()
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+    return NestedRepo(job, marker, trace)

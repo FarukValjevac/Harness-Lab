@@ -45,6 +45,14 @@ def test_symlinks_leaving_the_workspace_are_refused(ws: Workspace) -> None:
     assert "outside the workspace" in run(ws, "read_file", path="link.txt")
 
 
+@pytest.mark.parametrize(
+    "path", [".git/config", ".GIT/config", ".Harness/features.json", ".harne\u017fs/features.json"]
+)
+def test_git_metadata_and_job_state_are_refused_in_any_letter_case(ws: Workspace, path: str) -> None:
+    for tool in ("read_file", "write_file"):
+        assert "managed by the harness" in run(ws, tool, path=path, content="x")
+
+
 def test_edit_needs_exactly_one_match(ws: Workspace) -> None:
     missed = run(ws, "edit_file", path="pkg/app.py", old="nope", new="x")
     assert "not found" in missed and "return 'hi'" in missed  # shows the real content

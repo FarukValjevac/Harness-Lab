@@ -122,10 +122,10 @@ The ablations (one part switched off at a time), what the runs show and what the
 
 ## Safety
 
-- Commands run in a throwaway Docker container with `--network none`, memory, CPU and process limits, and a timeout. Only allowlisted programs run; there is no shell.
+- Commands run in a throwaway Docker container with `--network none`, memory, CPU and process limits, and a timeout. Only allowlisted programs run; there is no shell. The workspace is writable there, but its `.git` and `.harness` are read-only.
 - File tools cannot leave the workspace (`..`, absolute paths and symlinks are refused) and cannot touch `.git` or `.harness`.
 - Web tools only fetch public http(s) addresses, and check every redirect again, so the agent cannot reach your machine or local network.
-- Every workspace gets its own git repository; the harness never commits to or resets a repository it does not own.
+- Every workspace gets its own git repository; the harness never commits to or resets a repository it does not own. Its automatic commits do not run your git hooks, and it does not look inside repositories nested in the workspace.
 - Traces never contain tokens or keys.
 - With a hosted provider, everything the agent sends leaves your machine: the task, the files it reads and command output. Some free tiers may use that data to train their models. Use hosted providers only for code you are allowed to share, and check the provider's terms.
 

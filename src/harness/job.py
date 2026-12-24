@@ -15,6 +15,15 @@ from harness.guides import TaskSpec
 
 STATE_DIR = ".harness"
 GIT_IDENTITY = ["-c", "user.name=harness-lab", "-c", "user.email=harness@localhost"]
+GIT_SAFETY = [
+    *("-c", "core.hooksPath=/dev/null"),
+    *("-c", "core.fsmonitor=false"),
+    *("-c", "submodule.recurse=false"),
+    *("-c", "diff.submodule=short"),
+]
+"""The harness's own git runs no hooks or file monitor and stays out of repositories nested in the workspace."""
+KEEP_OUT_OF_NESTED = "--ignore-submodules=dirty"
+"""For `status` and `diff`: report a nested repository's commit without looking inside it."""
 
 
 class Feature(TaskSpec):
@@ -80,7 +89,17 @@ class Job:
 
 
 def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(root), *GIT_IDENTITY, *args], capture_output=True, text=True)
+    """The only way the harness runs git on the host."""
+    command = ["git", "-C", str(root), *GIT_IDENTITY, *GIT_SAFETY, *args]
+    return subprocess.run(command, capture_output=True, text=True)
+
+
+def stage(root: Path, *options: str) -> None:
+    """Stage every change. `git add` would enter nested repositories in the index, so only their commit is recorded."""
+    entries = git(root, "ls-files", "--stage", "-z").stdout.split("\0")
+    nested = [entry.split("\t", 1)[1] for entry in entries if entry.startswith("160000 ")]
+    git(root, "add", *options, "--", ".", *(f":(exclude,literal){path}" for path in nested))
+    git(root, "update-index", "--add", "--remove", "--", *nested)
 
 
 def owns_repo(root: Path) -> bool:
@@ -110,7 +129,7 @@ def ensure_repo(root: Path) -> None:
 def commit(root: Path, message: str) -> bool:
     if not owns_repo(root):
         raise RuntimeError(f"refusing to commit in {root}: it is not the top of its own git repository")
-    git(root, "add", "-A")
+    stage(root)
     if git(root, "diff", "--cached", "--quiet").returncode == 0:
         return False
     return git(root, "commit", "-q", "-m", message).returncode == 0

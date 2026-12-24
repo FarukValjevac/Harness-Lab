@@ -1,15 +1,18 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import NestedRepo
 
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.guides import TaskSpec
-from harness.job import Job, git
+from harness.job import Job, commit, discard_changes, git
 from harness.model import FakeModel, Reply, ToolCall, Usage, call, say
-from harness.session import run_job, run_session
+from harness.reviewer import workspace_diff
+from harness.session import memory_context, run_job, run_session
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
 
@@ -185,3 +188,60 @@ def test_broken_work_is_discarded_before_the_next_session(job: Job) -> None:
     assert summary.passed == ["one", "two"]
     assert calls[1] is False  # the second session did not inherit the broken file
     assert "were discarded" in job.progress_file.read_text()
+
+
+def test_harness_git_runs_no_hooks(job: Job, tmp_path_factory: pytest.TempPathFactory) -> None:
+    outside = tmp_path_factory.mktemp("outside")
+    ran = outside / "hook-ran"
+    hooks = job.root / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    for name in ("pre-commit", "commit-msg", "post-commit", "post-index-change"):
+        (hooks / name).write_text(f"#!/bin/sh\ntouch '{ran}'\n")
+        (hooks / name).chmod(0o755)
+    (job.root / "one.py").write_text("x = 1\n")
+    assert commit(job.root, "feat: one")
+    discard_changes(job.root)
+    assert not ran.exists()
+
+
+def test_harness_git_runs_no_fsmonitor(job: Job, tmp_path_factory: pytest.TempPathFactory) -> None:
+    outside = tmp_path_factory.mktemp("outside")
+    ran = outside / "fsmonitor-ran"
+    program = outside / "fsmonitor.sh"
+    program.write_text(f"#!/bin/sh\ntouch '{ran}'\n")
+    program.chmod(0o755)
+    git(job.root, "config", "core.fsmonitor", str(program))
+    (job.root / "one.py").write_text("x = 1\n")
+    assert commit(job.root, "feat: one")
+    discard_changes(job.root)
+    assert not ran.exists()
+
+
+@pytest.mark.parametrize(
+    "use_git",
+    [memory_context, lambda job: commit(job.root, "feat: one"), lambda job: discard_changes(job.root)],
+    ids=["status", "commit", "discard"],
+)
+def test_harness_git_stays_out_of_nested_repositories(nested: NestedRepo, use_git: Callable[[Job], object]) -> None:
+    use_git(nested.job)
+    assert not nested.was_entered()
+
+
+def test_the_commit_of_a_nested_repository_is_recorded(nested: NestedRepo) -> None:
+    root = nested.job.root
+    nested.add_nested_commit()
+    workspace_diff(Workspace(root))
+    assert commit(root, "feat: one")
+    assert not nested.was_entered()
+    assert git(root, "show", "HEAD:a.txt").stdout == "two\n"
+    assert git(root, "rev-parse", "HEAD:sub").stdout == git(root / "sub", "rev-parse", "HEAD").stdout
+
+
+def test_a_new_nested_repository_is_recorded_after_a_review(job: Job) -> None:
+    sub = job.root / "sub"
+    sub.mkdir()
+    git(sub, "init", "-q")
+    git(sub, "commit", "-q", "--allow-empty", "-m", "first")
+    assert "+Subproject commit" in workspace_diff(Workspace(job.root))
+    assert commit(job.root, "feat: one")
+    assert git(job.root, "rev-parse", "HEAD:sub").stdout == git(sub, "rev-parse", "HEAD").stdout

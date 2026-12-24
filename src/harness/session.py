@@ -10,7 +10,7 @@ from harness.checks import CHECKS_FAILED, CheckResult, check_after_edit, checks_
 from harness.citations import citation_gate
 from harness.config import Config
 from harness.guides import TaskSpec, doc_tool, system_prompt, task_prompt
-from harness.job import Job, JobSummary, commit, discard_changes, git, recent_commits
+from harness.job import KEEP_OUT_OF_NESTED, Job, JobSummary, commit, discard_changes, git, recent_commits
 from harness.model import Model
 from harness.reviewer import all_gates, reviewer_gate, workspace_diff
 from harness.tools import Tool, Toolbox
@@ -21,7 +21,7 @@ from harness.tools.web import PageCache, web_tools
 
 def memory_context(job: Job) -> str:
     notes, commits = job.recent_notes(), recent_commits(job.root)
-    pending = git(job.root, "status", "--short").stdout.strip()
+    pending = git(job.root, "status", "--short", KEEP_OUT_OF_NESTED).stdout.strip()
     parts = []
     if notes:
         parts.append(f"## Notes from earlier sessions\n{notes}")
