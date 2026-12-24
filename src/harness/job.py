@@ -100,10 +100,10 @@ def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def stage(root: Path, *options: str) -> None:
-    """Stage every change. `git add` would enter nested repositories in the index, so only their commit is recorded."""
+    """Stage all but the job state. Of a nested repository only its commit: `git add` would enter it."""
     entries = git(root, "ls-files", "--stage", "-z").stdout.split("\0")
     nested = [entry.split("\t", 1)[1] for entry in entries if entry.startswith("160000 ")]
-    git(root, "add", *options, "--", ".", *(f":(exclude,literal){path}" for path in nested))
+    git(root, "add", *options, "--", ".", *(f":(exclude,literal){path}" for path in (STATE_DIR, *nested)))
     git(root, "update-index", "--add", "--remove", "--", *nested)
 
 
@@ -148,7 +148,7 @@ def discard_changes(root: Path) -> None:
     if not owns_repo(root):
         raise RuntimeError(f"refusing to reset {root}: it is not the top of its own git repository")
     git(root, "reset", "-q", "--hard")
-    git(root, "clean", "-q", "-fd")
+    git(root, "clean", "-q", "-fd", "-e", f"/{STATE_DIR}/")
 
 
 def recent_commits(root: Path, count: int = 5) -> str:

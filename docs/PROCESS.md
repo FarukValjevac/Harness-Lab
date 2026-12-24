@@ -9,7 +9,7 @@ setup and pull requests; this covers how the work itself is done.
 uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest
 ```
 
-CI runs the same on every pull request, without the Docker test.
+CI runs the same on every pull request, without the Docker tests.
 
 ## Planning
 

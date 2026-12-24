@@ -91,6 +91,20 @@ def test_failed_feature_is_discarded_and_job_resumes(job: Job) -> None:
     assert run_job(job, CONFIG, model, runner=LocalRunner()).passed == ["one", "two"]
 
 
+@pytest.mark.parametrize("statuses", [["max_steps"], ["done", "max_steps"]], ids=["fails", "passes then fails"])
+def test_job_state_survives_a_discard_whatever_gitignore_says(job: Job, statuses: list[Any]) -> None:
+    results = iter(statuses)
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / ".gitignore").write_text("!.harness/\n")
+        return RunResult(next(results), answer="worked on it")
+
+    run_job(job, CONFIG, FakeModel([]), session=session, runner=LocalRunner())
+    assert [f.attempts for f in job.features()][: len(statuses)] == [1] * len(statuses)
+    assert job.progress_file.read_text().count("worked on it") == len(statuses)
+    assert ".harness" not in git(job.root, "ls-files").stdout
+
+
 def test_rate_limit_pauses_the_job_without_failing_the_feature(job: Job) -> None:
     def limited(*args: Any, **kwargs: Any) -> RunResult:
         (job.root / "half-done.py").write_text("oops")
