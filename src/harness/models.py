@@ -55,6 +55,7 @@ def chat_model(config: ModelConfig, env: Mapping[str, str] = os.environ) -> Base
         name=config.model,
         endpoint=config.url(),
         max_wait_s=config.max_wait_s,
+        free=config.provider == "ollama",
         max_retries=0,  # `Patient` retries
         model=config.model,
         base_url=config.url(),

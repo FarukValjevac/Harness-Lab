@@ -82,10 +82,8 @@ def test_a_reply_without_token_counts_has_an_unknown_cost(
 
 
 def test_ollama_is_free_also_with_a_price(monkeypatch: pytest.MonkeyPatch) -> None:
-    done = {"done": True, "done_reason": "stop", "prompt_eval_count": 7, "eval_count": 3}
-    answer = {"model": "m", "message": {"role": "assistant", "content": "ok"}, **done}
-    expected = {"model": "m", "prompt_tokens": 7, "completion_tokens": 3, "cost": 0}
-    assert record(monkeypatch, answer, provider="ollama") == expected
+    expected = {"model": "m", "prompt_tokens": 1000, "completion_tokens": 100, "cost": 0}
+    assert record(monkeypatch, completion(TOKENS), provider="ollama") == expected
 
 
 def test_anthropic_counts_cached_input_at_the_full_price(monkeypatch: pytest.MonkeyPatch) -> None:
