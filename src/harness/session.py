@@ -95,8 +95,8 @@ def run_session(
 
 
 def save_research(job: Job, feature: TaskSpec, answer: str) -> None:
-    path = job.root / "research" / f"{feature.id}.md"
-    path.parent.mkdir(exist_ok=True)
+    path = Workspace(job.root).resolve(f"research/{feature.id}.md")
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"# {feature.goal}\n\n{answer.strip()}\n")
 
 
@@ -138,11 +138,11 @@ def run_job(
             continue
         resets = 0
         passed = result.ok
+        if passed and feature.kind == "research":
+            save_research(job, feature, result.answer)  # first, so a feature only passes with its answer saved
         job.update(feature.id, passed=passed)
         job.note(feature.id, "passed" if passed else f"stopped ({result.status}: {result.reason})", result.answer)
         if passed:
-            if feature.kind == "research":
-                save_research(job, feature, result.answer)
             commit(job.root, f"feat({feature.id}): {feature.goal}")
             summary.passed.append(feature.id)
             continue

@@ -49,9 +49,15 @@ class LocalRunner:
             return Outcome(127, f"{argv[0]}: command not found")
 
 
+SAME_LETTER = {"s": "sS\u017f", "\u00df": "\u00df\u1e9e"}
+"""Long s and sharp s: letters that `casefold` treats as s and ss, beyond upper and lower case."""
+
+
 def spellings(name: str) -> list[str]:
-    """Every upper and lower case form of a name; a case-insensitive disk treats them all as the same folder."""
-    return sorted({"".join(letters) for letters in itertools.product(*((c.lower(), c.upper()) for c in name))})
+    """Every form of a name that `Workspace.resolve` treats as the name; a disk may take them for the same folder."""
+    forms = (name, name.replace("ss", "\u00df"))
+    letters = [[SAME_LETTER.get(c, c + c.upper()) for c in form] for form in forms]
+    return sorted({"".join(chosen) for options in letters for chosen in itertools.product(*options)})
 
 
 def read_only_mounts(root: Path) -> list[str]:

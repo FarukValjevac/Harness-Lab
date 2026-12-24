@@ -4,6 +4,7 @@ The agent never touches these files (see `PROTECTED` in tools/files.py). Only th
 feature as passed, and only after its checks pass, so a session can't talk its way to "done".
 """
 
+import os
 import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -20,8 +21,10 @@ GIT_SAFETY = [
     *("-c", "core.fsmonitor=false"),
     *("-c", "submodule.recurse=false"),
     *("-c", "diff.submodule=short"),
+    *("-c", "safe.bareRepository=explicit"),
 ]
-"""The harness's own git runs no hooks or file monitor and stays out of repositories nested in the workspace."""
+"""The harness's own git runs no hooks or file monitor, stays out of repositories nested in the workspace and only
+uses a repository in a `.git` folder."""
 KEEP_OUT_OF_NESTED = "--ignore-submodules=dirty"
 """For `status` and `diff`: report a nested repository's commit without looking inside it."""
 
@@ -91,7 +94,9 @@ class Job:
 def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """The only way the harness runs git on the host."""
     command = ["git", "-C", str(root), *GIT_IDENTITY, *GIT_SAFETY, *args]
-    return subprocess.run(command, capture_output=True, text=True)
+    done = subprocess.run(command, capture_output=True)
+    # not text=True: file names may hold any byte, and a carriage return must stay one
+    return subprocess.CompletedProcess(command, done.returncode, os.fsdecode(done.stdout), os.fsdecode(done.stderr))
 
 
 def stage(root: Path, *options: str) -> None:
@@ -105,7 +110,10 @@ def stage(root: Path, *options: str) -> None:
 def owns_repo(root: Path) -> bool:
     """True only if root is the top of its own repository, never a folder inside someone else's repo."""
     top = git(root, "rev-parse", "--show-toplevel")
-    return top.returncode == 0 and Path(top.stdout.strip()).resolve() == root.resolve()
+    git_dir = git(root, "rev-parse", "--absolute-git-dir")
+    root = root.resolve()
+    is_top = top.returncode == 0 and Path(top.stdout.strip()).resolve() == root
+    return is_top and Path(git_dir.stdout.strip()).resolve() != root  # git before 2.38 accepts root as a git folder
 
 
 def ensure_repo(root: Path) -> None:
@@ -122,7 +130,7 @@ def ensure_repo(root: Path) -> None:
     if f"{STATE_DIR}/" not in current:
         exclude.write_text(f"{current}\n{STATE_DIR}/\n")
     message = "chore: starting point for the harness"
-    if git(root, "rev-parse", "HEAD").returncode != 0 and not commit(root, message):
+    if git(root, "rev-parse", "--verify", "HEAD").returncode != 0 and not commit(root, message):
         git(root, "commit", "-q", "--allow-empty", "-m", message)
 
 

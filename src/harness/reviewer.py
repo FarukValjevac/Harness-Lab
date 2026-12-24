@@ -5,6 +5,7 @@ change anything. Agents grade their own work too kindly; a separate judge with c
 """
 
 import json
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -86,7 +87,8 @@ def workspace_diff(ws: Workspace) -> str:
     if not owns_repo(ws.root):
         return ""
     stage(ws.root, "--intent-to-add")
-    return git(ws.root, "diff", "HEAD", KEEP_OUT_OF_NESTED).stdout
+    diff = git(ws.root, "diff", "HEAD", KEEP_OUT_OF_NESTED, "--").stdout
+    return os.fsencode(diff).decode(errors="replace")  # a model only takes valid text
 
 
 NO_CHANGES = "You have not changed any file yet, so the task cannot be done. Make the change with the file tools."

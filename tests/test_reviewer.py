@@ -65,6 +65,11 @@ def test_workspace_diff_includes_new_files(tmp_path: Path) -> None:
     assert "+x = 2" in diff and "+y = 1" in diff
 
 
+def test_workspace_diff_is_valid_text_for_a_model(nested: NestedRepo) -> None:
+    (nested.job.root / "a.txt").write_bytes(b"caf\xe9\n")
+    assert "+caf\ufffd" in workspace_diff(Workspace(nested.job.root))
+
+
 def test_workspace_diff_stays_out_of_nested_repositories(nested: NestedRepo) -> None:
     ws = Workspace(nested.job.root)
     assert "+two" in workspace_diff(ws)

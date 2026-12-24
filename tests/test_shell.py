@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from harness.job import Job
 from harness.model import ToolCall
 from harness.tools import Toolbox
 from harness.tools.base import ToolError
-from harness.tools.files import Workspace
+from harness.tools.files import PROTECTED, Workspace
 from harness.tools.shell import (
     DockerRunner,
     LocalRunner,
@@ -19,6 +20,7 @@ from harness.tools.shell import (
     command_tool,
     keep_head_and_tail,
     parse_command,
+    spellings,
 )
 
 CONFIG = SandboxConfig(kind="local", timeout_s=5)
@@ -164,10 +166,27 @@ def test_every_spelling_of_a_protected_folder_is_mounted_read_only(
 ) -> None:
     (tmp_path / ".git").mkdir()
     (tmp_path / ".GIT").symlink_to(".git")
+    (tmp_path / ".harness").mkdir()
+    (tmp_path / ".harne\u017fs").symlink_to(".harness")
     (tmp_path / ".Git").mkdir()  # a folder of its own, not another name for .git
     DockerRunner(SandboxConfig()).run(["ls"], tmp_path, 5)
     read_only = [arg.removesuffix(":ro").split(":")[-1] for arg in docker_calls[-1] if arg.endswith(":ro")]
-    assert sorted(read_only) == ["/workspace/.GIT", "/workspace/.git", "/workspace/.harness"]
+    assert sorted(read_only) == [
+        "/workspace/.GIT",
+        "/workspace/.git",
+        "/workspace/.harness",
+        "/workspace/.harne\u017fs",
+    ]
+
+
+@pytest.mark.parametrize("name", sorted(PROTECTED))
+def test_spellings_match_what_the_file_tools_refuse(name: str) -> None:
+    found = spellings(name)
+    assert {spelling.casefold() for spelling in found} == {name}
+    for char in map(chr, range(sys.maxunicode + 1)):
+        for at in range(len(name)):
+            if name.startswith(char.casefold(), at):
+                assert name[:at] + char + name[at + len(char.casefold()) :] in found
 
 
 def test_a_symlinked_protected_folder_is_refused(tmp_path: Path, docker_calls: list[list[str]]) -> None:
