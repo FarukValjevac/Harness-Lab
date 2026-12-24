@@ -73,6 +73,11 @@ def test_html_filters_event_kinds_and_escapes_model_output() -> None:
     assert "<script>document.querySelectorAll" in page and "row.hidden = !visible" in page
 
 
+def test_html_shows_a_reviewer_passthrough_with_the_reviews() -> None:
+    page = render_html([{"event": "review_passthrough", "elapsed_s": 0}], "t")
+    assert 'class="ev warn" data-kind="review"' in page and "let through without approval" in page
+
+
 def test_trace_starts_with_what_produced_the_run(tmp_path: Path) -> None:
     meta = run_meta(ModelConfig(provider="openrouter", model="some/model"))
     tracer = Tracer(tmp_path, secrets=[], meta=meta)

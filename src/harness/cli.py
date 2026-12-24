@@ -69,6 +69,8 @@ def console(event: str, data: dict[str, Any]) -> None:
         print("  checks: " + ", ".join(f"{r['name']} {'ok' if r['ok'] else 'FAILED'}" for r in data["results"]))
     elif event == "review":
         print(f"  review: {data['verdict']}")
+    elif event == "review_passthrough":
+        print("  review: let through without approval")
     elif event == "stop":
         print(f"  ■ {data['status']} after {data['steps']} steps ({data['reason']})")
 

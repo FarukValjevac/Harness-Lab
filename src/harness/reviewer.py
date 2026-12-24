@@ -101,8 +101,12 @@ def reviewer_gate(
     work: Callable[[str], str],
     rounds: int = 2,
     on_review: Callable[[Review], None] = lambda _: None,
+    on_passthrough: Callable[[], None] = lambda: None,
 ) -> Callable[[str], str | None]:
-    """A finish gate. `work(answer)` returns what to review: the diff for code, the answer for research."""
+    """A finish gate. `work(answer)` returns what to review: the diff for code, the answer for research.
+
+    After `rounds` rejections the work passes without another review, and `on_passthrough` is called.
+    """
     rejections = 0
 
     def gate(answer: str) -> str | None:
@@ -111,6 +115,7 @@ def reviewer_gate(
         if kind == "code" and not submitted.strip():  # nothing changed: never accept, and no model call needed
             return NO_CHANGES
         if rejections >= rounds:
+            on_passthrough()
             return None
         result = review(model, kind, task, submitted)
         on_review(result)

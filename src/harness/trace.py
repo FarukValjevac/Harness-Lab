@@ -164,6 +164,8 @@ def _row(record: dict[str, Any]) -> tuple[str, str, str]:
             f"review: {record['verdict']}",
             _pre(reasons) if reasons else "",
         )
+    if e == "review_passthrough":
+        return "warn", "review: let through without approval, no review rounds left", ""
     if e in ("gate", "stuck"):
         return "warn", e, _pre(record.get("feedback", f"repeated a failing call {record.get('repeats')} times"))
     if e == "reset":
@@ -214,7 +216,8 @@ def render_html(records: Iterable[dict[str, Any]], title: str, summary: TraceSum
     for record in records:
         css, headline, details = _row(record)
         event = record["event"]
-        kind = event if event in ("model", "tool", "checks", "review") else "rest"
+        kind = "review" if event == "review_passthrough" else event
+        kind = kind if kind in ("model", "tool", "checks", "review") else "rest"
         rows.append(
             f'<div class="ev {css}" data-kind="{kind}"><span class="t">{record.get("elapsed_s", 0):>7.1f}s</span>'
             f"{headline}{details}</div>"
