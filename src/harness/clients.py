@@ -126,15 +126,12 @@ class PatientOpenAI(Patient, ChatOpenAI):
 
 
 def described(tool: Any) -> Any:
-    """A tool as its whole JSON schema. LangChain drops the titles of the fields, and the 3B model then edits worse."""
-    args = getattr(tool, "args_schema", None)
+    """A tool with the whole JSON schema of its arguments, as version 1 sent it. LangChain drops the fields' titles."""
+    args = getattr(tool, "tool_call_schema", None)
     if not (isinstance(args, type) and issubclass(args, BaseModel)):
         return tool
     parameters = {key: value for key, value in args.model_json_schema().items() if key not in ("title", "description")}
-    return {
-        "type": "function",
-        "function": {"name": tool.name, "description": tool.description, "parameters": parameters},
-    }
+    return {"name": tool.name, "description": tool.description, "parameters": parameters}
 
 
 def _is_no_object(arguments: str | None) -> bool:
