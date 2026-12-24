@@ -419,6 +419,58 @@ def test_start_refuses_uncommitted_work(tmp_path: Path, name: str) -> None:
     assert not job.state.exists()
 
 
+def start_and_discard(job: Job) -> None:
+    """A refused start is as good as one whose first failed attempt leaves the user's files alone."""
+    try:
+        job.start([spec("one")])
+    except JobError:
+        return
+    discard_changes(job.root)
+
+
+@pytest.mark.parametrize("has_commit", [True, False])
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_edits_that_git_status_leaves_out_survive(tmp_path: Path, flag: str, has_commit: bool) -> None:
+    settings = tmp_path / "settings.py"
+    settings.write_text("shared\n")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", "-A")
+    if has_commit:
+        git(tmp_path, "commit", "-qm", "mine")
+    git(tmp_path, "update-index", flag, "settings.py")
+    settings.write_text("my own\n")
+    start_and_discard(Job(tmp_path))
+    assert settings.read_text() == "my own\n"
+
+
+def test_edits_survive_when_git_status_fails(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    git(tmp_path, "config", "status.showUntrackedFiles", "unknown-to-this-git")
+    (tmp_path / "app.py").write_text("my work\n")
+    start_and_discard(job)
+    assert (tmp_path / "app.py").read_text() == "my work\n"
+
+
+def test_edits_inside_a_submodule_survive(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    file = add_repo(tmp_path / "sub") / "lib.py"
+    file.write_text("shared\n")
+    git(tmp_path / "sub", "add", "-A")
+    git(tmp_path / "sub", "commit", "-qm", "lib")
+    (tmp_path / ".gitmodules").write_text('[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n')
+    git(tmp_path, "config", "submodule.recurse", "true")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "submodule", "init")
+    git(tmp_path, "submodule", "absorbgitdirs")
+    git(tmp_path, "commit", "-qm", "add sub")
+    file.write_text("my work\n")
+    job.start([spec("one")])
+    (tmp_path / "app.py").write_text("failed attempt\n")
+    discard_changes(tmp_path)
+    assert (tmp_path / "app.py").read_text() == "x = 1\n"
+    assert file.read_text() == "my work\n"
+
+
 def test_start_ignores_ignored_files_and_job_state(tmp_path: Path) -> None:
     (tmp_path / ".gitignore").write_text("*.log\n")
     job = committed(tmp_path)

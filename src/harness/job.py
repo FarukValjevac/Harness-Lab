@@ -64,8 +64,7 @@ class Job:
     def start(self, specs: list[TaskSpec], *, start_over: bool = False) -> None:
         if not start_over and self.exists() and self.next_open():
             raise JobError(f"{self.root} has an unfinished job; continue with --resume or replace it with --start-over")
-        if has_uncommitted_work(self.root):
-            raise JobError(f"{self.root} has uncommitted changes a job could discard; commit or stash them first")
+        refuse_uncommitted_work(self.root)
         ensure_repo(self.root)
         self.state.mkdir(exist_ok=True)
         self.save([Feature(**s.model_dump()) for s in specs])
@@ -136,12 +135,22 @@ def owns_repo(root: Path) -> bool:
     return is_top and Path(git_dir.stdout.strip()).resolve() != root  # git before 2.38 accepts root as a git folder
 
 
-def has_uncommitted_work(root: Path) -> bool:
-    """False without a commit yet: the files of such a workspace go into the starting commit."""
-    if not owns_repo(root) or git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
-        return False
+def refuse_uncommitted_work(root: Path) -> None:
+    """Without a commit yet, only edits git is told to skip count: the rest goes into the starting commit."""
+    if not owns_repo(root):
+        return
+    tracked = or_refuse(git(root, "ls-files", "-v", "-z")).stdout.split("\0")
+    skipped = [entry[2:] for entry in tracked if entry[:1].islower()]  # lowercase: marked assume-unchanged
+    if skipped:
+        raise JobError(
+            f"git does not report edits to {skipped[0]} in {root}, so a job could discard them; "
+            "run git update-index --no-assume-unchanged on it first"
+        )
+    if git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
+        return
     status = git(root, "status", "--porcelain", "--untracked-files=normal", KEEP_OUT_OF_NESTED, "--", *ALL_BUT_STATE)
-    return bool(status.stdout)
+    if or_refuse(status).stdout:
+        raise JobError(f"{root} has uncommitted changes a job could discard; commit or stash them first")
 
 
 def ensure_repo(root: Path) -> None:
