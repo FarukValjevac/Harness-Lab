@@ -53,10 +53,10 @@ class Job:
             raise JobError(f"{self.root} has an unfinished job; continue with --resume or replace it with --start-over")
         if has_uncommitted_work(self.root):
             raise JobError(f"{self.root} has uncommitted changes a job could discard; commit or stash them first")
+        ensure_repo(self.root)
         self.state.mkdir(exist_ok=True)
         self.save([Feature(**s.model_dump()) for s in specs])
         self.progress_file.write_text("# Progress\n")
-        ensure_repo(self.root)
 
     def features(self) -> list[Feature]:
         return FEATURES.validate_json(self.features_file.read_text())
@@ -91,6 +91,13 @@ def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(root), *GIT_IDENTITY, *args], capture_output=True, text=True)
 
 
+def git_or_refuse(root: Path, *args: str) -> None:
+    """For the starting commit: files that are not in it would be lost when a failed attempt is discarded."""
+    result = git(root, *args)
+    if result.returncode != 0:
+        raise JobError(f"git {args[0]} failed in {root}, so the job did not start: {result.stderr.strip()[-500:]}")
+
+
 def owns_repo(root: Path) -> bool:
     """True only if root is the top of its own repository, never a folder inside someone else's repo."""
     top = git(root, "rev-parse", "--show-toplevel")
@@ -112,15 +119,15 @@ def ensure_repo(root: Path) -> None:
     harness commit, reset and clean files that have nothing to do with the job.
     """
     if not owns_repo(root):
-        git(root, "init", "-q")
+        git_or_refuse(root, "init", "-q")
     exclude = root / ".git" / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)
     current = exclude.read_text() if exclude.exists() else ""
     if f"{STATE_DIR}/" not in current:
         exclude.write_text(f"{current}\n{STATE_DIR}/\n")
-    message = "chore: starting point for the harness"
-    if git(root, "rev-parse", "HEAD").returncode != 0 and not commit(root, message):
-        git(root, "commit", "-q", "--allow-empty", "-m", message)
+    if git(root, "rev-parse", "HEAD").returncode != 0:
+        git_or_refuse(root, "add", "-A")
+        git_or_refuse(root, "commit", "-q", "--allow-empty", "-m", "chore: starting point for the harness")
 
 
 def commit(root: Path, message: str) -> bool:

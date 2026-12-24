@@ -245,3 +245,21 @@ def test_start_replaces_a_finished_job(job: Job) -> None:
         job.update(feature.id, passed=True)
     job.start([spec("three")])
     assert [f.id for f in job.features()] == ["three"]
+
+
+@pytest.mark.parametrize("blocker", ["rejecting hook", "nested repository without commits"])
+def test_start_refuses_when_the_files_cannot_be_committed(tmp_path: Path, blocker: str) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / "app.py").write_text("x = 1\n")
+    if blocker == "rejecting hook":
+        hook = tmp_path / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho 'no commit checked out here' >&2\nexit 1\n")
+        hook.chmod(0o755)
+    else:
+        git(tmp_path, "init", "-q", "nested")
+    job = Job(tmp_path)
+    with pytest.raises(JobError, match="commit checked out"):
+        job.start([spec("one")])
+    assert (tmp_path / "app.py").read_text() == "x = 1\n"
+    assert not job.state.exists()
