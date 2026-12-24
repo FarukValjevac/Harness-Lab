@@ -17,6 +17,10 @@ STATE_DIR = ".harness"
 GIT_IDENTITY = ["-c", "user.name=harness-lab", "-c", "user.email=harness@localhost"]
 
 
+class JobError(Exception):
+    """A job that must not start, because that would destroy work."""
+
+
 class Feature(TaskSpec):
     passes: bool = False
     attempts: int = 0
@@ -44,7 +48,11 @@ class Job:
     def exists(self) -> bool:
         return self.features_file.is_file()
 
-    def start(self, specs: list[TaskSpec]) -> None:
+    def start(self, specs: list[TaskSpec], *, start_over: bool = False) -> None:
+        if not start_over and self.exists() and self.next_open():
+            raise JobError(f"{self.root} has an unfinished job; continue with --resume or replace it with --start-over")
+        if has_uncommitted_work(self.root):
+            raise JobError(f"{self.root} has uncommitted changes a job could discard; commit or stash them first")
         self.state.mkdir(exist_ok=True)
         self.save([Feature(**s.model_dump()) for s in specs])
         self.progress_file.write_text("# Progress\n")
@@ -87,6 +95,14 @@ def owns_repo(root: Path) -> bool:
     """True only if root is the top of its own repository, never a folder inside someone else's repo."""
     top = git(root, "rev-parse", "--show-toplevel")
     return top.returncode == 0 and Path(top.stdout.strip()).resolve() == root.resolve()
+
+
+def has_uncommitted_work(root: Path) -> bool:
+    """False without a commit yet: the files of such a workspace go into the starting commit."""
+    if not owns_repo(root) or git(root, "rev-parse", "HEAD").returncode != 0:
+        return False
+    status = git(root, "status", "--porcelain", "--untracked-files=normal", "--", ".", f":(exclude){STATE_DIR}")
+    return bool(status.stdout)
 
 
 def ensure_repo(root: Path) -> None:

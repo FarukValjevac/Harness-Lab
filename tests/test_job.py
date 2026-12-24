@@ -7,7 +7,7 @@ import pytest
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.guides import TaskSpec
-from harness.job import Job, git
+from harness.job import Job, JobError, git
 from harness.model import FakeModel, Reply, ToolCall, Usage, call, say
 from harness.session import run_job, run_session
 from harness.tools.files import Workspace
@@ -185,3 +185,63 @@ def test_broken_work_is_discarded_before_the_next_session(job: Job) -> None:
     assert summary.passed == ["one", "two"]
     assert calls[1] is False  # the second session did not inherit the broken file
     assert "were discarded" in job.progress_file.read_text()
+
+
+def committed(root: Path) -> Job:
+    """A workspace that is the user's own repository, with everything committed."""
+    (root / "app.py").write_text("x = 1\n")
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "mine")
+    return Job(root)
+
+
+@pytest.mark.parametrize("name", ["app.py", "new.py"])  # tracked, untracked
+def test_start_refuses_uncommitted_work(tmp_path: Path, name: str) -> None:
+    job = committed(tmp_path)
+    git(tmp_path, "config", "status.showUntrackedFiles", "no")
+    (tmp_path / name).write_text("my work\n")
+    for start_over in (False, True):
+        with pytest.raises(JobError, match="commit or stash"):
+            job.start([spec("one")], start_over=start_over)
+    assert (tmp_path / name).read_text() == "my work\n"
+    assert not job.state.exists()
+
+
+def test_start_ignores_ignored_files_and_job_state(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("*.log\n")
+    job = committed(tmp_path)
+    (tmp_path / "debug.log").write_text("noise")
+    job.state.mkdir()
+    (job.state / "leftover.md").write_text("old state")
+    job.start([spec("one")])
+    assert job.exists()
+
+
+def test_start_commits_the_files_of_a_repository_without_commits(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / "app.py").write_text("x = 1\n")
+    Job(tmp_path).start([spec("one")])
+    assert "app.py" in git(tmp_path, "ls-files").stdout
+
+
+def test_start_refuses_to_replace_an_unfinished_job(job: Job) -> None:
+    job.update("one", passed=True)
+    job.note("one", "passed", "keep this note")
+    (job.root / "half-done.py").write_text("interrupted")  # resuming, not committing, is what helps here
+    with pytest.raises(JobError, match="--resume"):
+        job.start([spec("three")])
+    assert [f.id for f in job.features()] == ["one", "two"]
+    assert "keep this note" in job.progress_file.read_text()
+
+
+def test_start_over_replaces_an_unfinished_job(job: Job) -> None:
+    job.start([spec("three")], start_over=True)
+    assert [f.id for f in job.features()] == ["three"]
+
+
+def test_start_replaces_a_finished_job(job: Job) -> None:
+    for feature in job.features():
+        job.update(feature.id, passed=True)
+    job.start([spec("three")])
+    assert [f.id for f in job.features()] == ["three"]
