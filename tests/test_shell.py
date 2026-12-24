@@ -1,13 +1,18 @@
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from harness.config import SandboxConfig
+from harness.guides import TaskSpec
+from harness.job import Job
 from harness.model import ToolCall
 from harness.tools import Toolbox
-from harness.tools.files import Workspace
+from harness.tools.base import ToolError
+from harness.tools.files import PROTECTED, Workspace
 from harness.tools.shell import (
     DockerRunner,
     LocalRunner,
@@ -15,6 +20,7 @@ from harness.tools.shell import (
     command_tool,
     keep_head_and_tail,
     parse_command,
+    spellings,
 )
 
 CONFIG = SandboxConfig(kind="local", timeout_s=5)
@@ -86,7 +92,56 @@ def test_docker_sandbox_has_no_network(tmp_path: Path) -> None:
     assert runner.run(["pytest", "--version"], tmp_path, 60).exit_code == 0
 
 
-def test_docker_mounts_the_absolute_workspace_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+PROTECTED_PROBE = """
+import os, shutil
+def refused(action, *args):
+    try:
+        action(*args)
+    except OSError:
+        return True
+    return False
+for name in (".git", ".harness"):
+    assert os.path.isdir(name), name
+    assert refused(open, name + "/new", "w"), name + " create"
+    assert refused(os.mkdir, name + "/dir"), name + " mkdir"
+    assert refused(os.rename, name, "moved"), name + " rename"
+    assert refused(os.rmdir, name), name + " remove"
+    for entry in os.scandir(name):
+        assert refused(os.rename, entry.path, name + "/moved"), entry.path + " rename"
+        if entry.is_file():
+            assert refused(open, entry.path, "a"), entry.path + " write"
+            assert refused(os.remove, entry.path), entry.path + " remove"
+os.mkdir("pkg")
+open("pkg/new.py", "w").write("x = 1\\n")
+os.rename("pkg/new.py", "pkg/kept.py")
+print("ok")
+"""
+
+
+@pytest.mark.docker
+@pytest.mark.skipif(not docker_available(), reason="Docker is not running")
+@pytest.mark.parametrize("started", [True, False], ids=["existing job", "no folders yet"])
+def test_git_metadata_and_job_state_are_read_only_in_the_sandbox(tmp_path: Path, started: bool) -> None:
+    job = Job(tmp_path)
+    specs = [TaskSpec(id="one", goal="Create the file one.py", acceptance=["the file exists"])]
+    if started:
+        job.start(specs)
+    (tmp_path / "test_ok.py").write_text("def test_ok() -> None:\n    assert True\n")
+    runner = DockerRunner(SandboxConfig())
+    outcome = runner.run(["python", "-c", PROTECTED_PROBE], tmp_path, 60)
+    assert outcome.output.strip() == "ok"
+    assert (tmp_path / "pkg" / "kept.py").read_text() == "x = 1\n"
+    for argv in (["pytest", "-q"], ["ruff", "check", "."]):
+        result = runner.run(argv, tmp_path, 60)
+        assert result.exit_code == 0, result.output
+    for name in (".git", ".harness"):
+        assert (tmp_path / name).stat().st_uid == os.getuid()
+    job.start(specs)
+    assert (tmp_path / ".git" / "HEAD").is_file() and job.next_open() is not None
+
+
+@pytest.fixture
+def docker_calls(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     seen: list[list[str]] = []
 
     def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -94,9 +149,48 @@ def test_docker_mounts_the_absolute_workspace_path(tmp_path: Path, monkeypatch: 
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
+    return seen
+
+
+def test_docker_mounts_the_absolute_workspace_path(
+    tmp_path: Path, docker_calls: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "ws").mkdir()
-    runner = DockerRunner(SandboxConfig())
-    runner._image_ready = True
-    runner.run(["ls"], Path("ws"), 5)
-    assert f"{(tmp_path / 'ws').resolve()}:/workspace" in seen[0]
+    DockerRunner(SandboxConfig()).run(["ls"], Path("ws"), 5)
+    assert f"{(tmp_path / 'ws').resolve()}:/workspace" in docker_calls[-1]
+
+
+def test_every_spelling_of_a_protected_folder_is_mounted_read_only(
+    tmp_path: Path, docker_calls: list[list[str]]
+) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".GIT").symlink_to(".git")
+    (tmp_path / ".harness").mkdir()
+    (tmp_path / ".harne\u017fs").symlink_to(".harness")
+    (tmp_path / ".Git").mkdir()  # a folder of its own, not another name for .git
+    DockerRunner(SandboxConfig()).run(["ls"], tmp_path, 5)
+    read_only = [arg.removesuffix(":ro").split(":")[-1] for arg in docker_calls[-1] if arg.endswith(":ro")]
+    assert sorted(read_only) == [
+        "/workspace/.GIT",
+        "/workspace/.git",
+        "/workspace/.harness",
+        "/workspace/.harne\u017fs",
+    ]
+
+
+@pytest.mark.parametrize("name", sorted(PROTECTED))
+def test_spellings_match_what_the_file_tools_refuse(name: str) -> None:
+    found = spellings(name)
+    assert {spelling.casefold() for spelling in found} == {name}
+    for char in map(chr, range(sys.maxunicode + 1)):
+        for at in range(len(name)):
+            if name.startswith(char.casefold(), at):
+                assert name[:at] + char + name[at + len(char.casefold()) :] in found
+
+
+def test_a_symlinked_protected_folder_is_refused(tmp_path: Path, docker_calls: list[list[str]]) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / ".git").symlink_to("elsewhere")
+    with pytest.raises(ToolError, match="symbolic link"):
+        DockerRunner(SandboxConfig()).run(["ls"], tmp_path, 5)

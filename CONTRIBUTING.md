@@ -35,14 +35,14 @@ uv run mypy                    # strict type check
 uv run pytest                  # all tests, a few seconds
 ```
 
-CI runs the same commands on every pull request (without the Docker test). You do not have to run them yourself
+CI runs the same commands on every pull request (without the Docker tests). You do not have to run them yourself
 before pushing; if a check fails, its log says what to fix.
 
 ### What you need only for real runs
 
 - **A model.** Tests use a scripted fake model. To run the agent or an eval, you need [Ollama](https://ollama.com)
   with `qwen2.5-coder:3b` (see the README's Quickstart), or a free hosted API (see [docs/MODELS.md](docs/MODELS.md)).
-- **Docker.** Commands the agent runs go into a throwaway container. The one Docker test is skipped when Docker is
+- **Docker.** Commands the agent runs go into a throwaway container. The Docker tests are skipped when Docker is
   not running.
 
 ## Tests

@@ -1,15 +1,21 @@
 import json
+import os
+import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import NestedRepo
 
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.guides import TaskSpec
-from harness.job import Job, git
+from harness.job import Job, commit, discard_changes, git
 from harness.model import FakeModel, Reply, ToolCall, Usage, call, say
-from harness.session import run_job, run_session
+from harness.reviewer import workspace_diff
+from harness.session import memory_context, run_job, run_session
+from harness.tools.base import ToolError
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
 
@@ -83,6 +89,48 @@ def test_failed_feature_is_discarded_and_job_resumes(job: Job) -> None:
 
     model = FakeModel([say("one"), say("two")])
     assert run_job(job, CONFIG, model, runner=LocalRunner()).passed == ["one", "two"]
+
+
+@pytest.mark.parametrize("statuses", [["max_steps"], ["done", "max_steps"]], ids=["fails", "passes then fails"])
+def test_job_state_survives_a_discard_whatever_gitignore_says(job: Job, statuses: list[Any]) -> None:
+    results = iter(statuses)
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / ".gitignore").write_text("!.harness/\n")
+        return RunResult(next(results), answer="worked on it")
+
+    run_job(job, CONFIG, FakeModel([]), session=session, runner=LocalRunner())
+    assert [f.attempts for f in job.features()][: len(statuses)] == [1] * len(statuses)
+    assert job.progress_file.read_text().count("worked on it") == len(statuses)
+    assert ".harness" not in git(job.root, "ls-files").stdout
+
+
+def test_job_state_that_is_already_tracked_survives_a_discard(job: Job) -> None:
+    git(job.root, "add", "--force", ".harness")
+    git(job.root, "commit", "-qm", "state in git")
+    results = iter(["done", "max_steps"])
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / "README.md").write_text("changed\n")
+        (job.root / "new.py").write_text("x = 1\n")
+        workspace_diff(Workspace(job.root))
+        return RunResult(next(results), answer="worked on it")  # type: ignore[arg-type]
+
+    run_job(job, CONFIG, FakeModel([]), session=session, runner=LocalRunner())
+    assert [(f.attempts, f.passes) for f in job.features()] == [(1, True), (1, False)]
+    assert job.progress_file.read_text().count("worked on it") == 2
+
+
+def test_discard_restores_changed_deleted_and_staged_files(job: Job) -> None:
+    (job.root / "gone.txt").write_text("keep\n")
+    commit(job.root, "feat: two files")
+    (job.root / "gone.txt").unlink()
+    (job.root / "README.md").write_text("changed\n")
+    (job.root / "new.py").write_text("x = 1\n")
+    git(job.root, "add", "-A")
+    discard_changes(job.root)
+    assert git(job.root, "status", "--short").stdout == ""
+    assert (job.root / "gone.txt").read_text() == "keep\n" and not (job.root / "new.py").exists()
 
 
 def test_rate_limit_pauses_the_job_without_failing_the_feature(job: Job) -> None:
@@ -185,3 +233,166 @@ def test_broken_work_is_discarded_before_the_next_session(job: Job) -> None:
     assert summary.passed == ["one", "two"]
     assert calls[1] is False  # the second session did not inherit the broken file
     assert "were discarded" in job.progress_file.read_text()
+
+
+def test_harness_git_runs_no_hooks(job: Job, tmp_path_factory: pytest.TempPathFactory) -> None:
+    outside = tmp_path_factory.mktemp("outside")
+    ran = outside / "hook-ran"
+    hooks = job.root / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    for name in ("pre-commit", "commit-msg", "post-commit", "post-index-change"):
+        (hooks / name).write_text(f"#!/bin/sh\ntouch '{ran}'\n")
+        (hooks / name).chmod(0o755)
+    (job.root / "one.py").write_text("x = 1\n")
+    assert commit(job.root, "feat: one")
+    discard_changes(job.root)
+    assert not ran.exists()
+
+
+def test_harness_git_runs_no_fsmonitor(job: Job, tmp_path_factory: pytest.TempPathFactory) -> None:
+    outside = tmp_path_factory.mktemp("outside")
+    ran = outside / "fsmonitor-ran"
+    program = outside / "fsmonitor.sh"
+    program.write_text(f"#!/bin/sh\ntouch '{ran}'\n")
+    program.chmod(0o755)
+    git(job.root, "config", "core.fsmonitor", str(program))
+    (job.root / "one.py").write_text("x = 1\n")
+    assert commit(job.root, "feat: one")
+    discard_changes(job.root)
+    assert not ran.exists()
+
+
+@pytest.mark.parametrize(
+    "use_git",
+    [memory_context, lambda job: commit(job.root, "feat: one"), lambda job: discard_changes(job.root)],
+    ids=["status", "commit", "discard"],
+)
+def test_harness_git_stays_out_of_nested_repositories(nested: NestedRepo, use_git: Callable[[Job], object]) -> None:
+    use_git(nested.job)
+    assert not nested.was_entered()
+
+
+def test_the_commit_of_a_nested_repository_is_recorded(nested: NestedRepo) -> None:
+    root = nested.job.root
+    nested.add_nested_commit()
+    workspace_diff(Workspace(root))
+    assert commit(root, "feat: one")
+    assert not nested.was_entered()
+    assert git(root, "show", "HEAD:a.txt").stdout == "two\n"
+    assert git(root, "rev-parse", "HEAD:sub").stdout == git(root / "sub", "rev-parse", "HEAD").stdout
+
+
+def add_repo(path: Path) -> Path:
+    path.mkdir()
+    git(path, "init", "-q")
+    git(path, "commit", "-q", "--allow-empty", "-m", "first")
+    return path
+
+
+def test_a_new_nested_repository_is_recorded_after_a_review(job: Job) -> None:
+    sub = add_repo(job.root / "sub")
+    assert "+Subproject commit" in workspace_diff(Workspace(job.root))
+    assert commit(job.root, "feat: one")
+    assert git(job.root, "rev-parse", "HEAD:sub").stdout == git(sub, "rev-parse", "HEAD").stdout
+
+
+@pytest.mark.parametrize("name", ["s\rb", "s\r\nb", "s\nb"])
+def test_a_nested_repository_may_have_a_line_break_in_its_name(
+    job: Job, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    add_repo(job.root / name)
+    assert commit(job.root, "feat: one")
+    (job.root / "one.py").write_text("x = 1\n")
+    trace = tmp_path_factory.mktemp("outside") / "trace"
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+    workspace_diff(Workspace(job.root))
+    assert commit(job.root, "feat: two")
+    assert "GIT_DIR=.git" not in trace.read_text()  # how git starts itself inside another repository
+
+
+def test_the_name_of_a_nested_repository_is_not_a_pattern(job: Job) -> None:
+    add_repo(job.root / "n*")
+    (job.root / "notes.txt").write_text("one\n")
+    assert commit(job.root, "feat: one")
+    (job.root / "notes.txt").write_text("two\n")
+    assert commit(job.root, "feat: two")
+    assert git(job.root, "show", "HEAD:notes.txt").stdout == "two\n"
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="macOS only allows UTF-8 names")
+def test_a_file_name_that_is_not_utf8_is_committed(job: Job) -> None:
+    file = job.root / os.fsdecode(b"caf\xe9.txt")
+    file.write_text("one\n")
+    assert commit(job.root, "feat: one")
+    file.write_text("two\n")
+    assert commit(job.root, "feat: two")
+    assert git(job.root, "show", f"HEAD:{file.name}").stdout == "two\n"
+
+
+@pytest.mark.parametrize("older_git", [False, True])
+def test_only_the_git_folder_makes_the_workspace_a_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, older_git: bool
+) -> None:
+    if older_git:  # versions before 2.38 ignore safe.bareRepository
+        monkeypatch.setattr("harness.job.GIT_SAFETY", [])
+    (tmp_path / "objects").mkdir()
+    (tmp_path / "refs").mkdir()
+    (tmp_path / "HEAD").write_text("ref: refs/heads/main\n")
+    (tmp_path / "config").write_text(
+        f"[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = {tmp_path}\n"
+    )
+    (tmp_path / ".git").mkdir()
+    with pytest.raises(RuntimeError, match="refusing to commit"):
+        commit(tmp_path, "feat: one")
+    Job(tmp_path).start([spec("one")])
+    assert (tmp_path / ".git" / "HEAD").is_file()
+    assert log(Job(tmp_path)) == ["chore: starting point for the harness"]
+    (tmp_path / "one.py").write_text("x = 1\n")
+    assert "+x = 1" in workspace_diff(Workspace(tmp_path))
+
+
+def test_harness_git_reads_no_repository_outside_the_git_folder(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q", "--bare")
+    assert git(tmp_path, "rev-parse", "--git-dir").returncode != 0
+
+
+def research_job(root: Path) -> Job:
+    job = Job(root)
+    job.start([TaskSpec(id="ada", kind="research", goal="Who was Ada Lovelace?", acceptance=["cited answer"])])
+    return job
+
+
+def answers(*args: Any, **kwargs: Any) -> RunResult:
+    return RunResult("done", "She was a mathematician.")
+
+
+def test_a_research_answer_is_saved_and_committed(tmp_path: Path) -> None:
+    job = research_job(tmp_path)
+    assert run_job(job, CONFIG, FakeModel([]), session=answers).passed == ["ada"]
+    saved = git(tmp_path, "show", "HEAD:research/ada.md").stdout
+    assert saved == "# Who was Ada Lovelace?\n\nShe was a mathematician.\n"
+
+
+@pytest.mark.parametrize(
+    ("link", "target"),
+    [
+        ("research/ada.md", "../../outside.md"),
+        ("research/ada.md", "../.harness/progress.md"),
+        ("research", "../elsewhere"),
+        ("research", ".git"),
+    ],
+)
+def test_a_research_answer_stays_in_the_open_part_of_the_workspace(tmp_path: Path, link: str, target: str) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "outside.md").write_text("mine\n")
+    job = research_job(root)
+    (root / link).parent.mkdir(exist_ok=True)
+    (root / link).symlink_to(target)
+    with pytest.raises(ToolError):
+        run_job(job, CONFIG, FakeModel([]), session=answers)
+    assert (tmp_path / "outside.md").read_text() == "mine\n"
+    assert job.progress_file.read_text() == "# Progress\n"
+    assert not (tmp_path / "elsewhere" / "ada.md").exists() and not (root / ".git" / "ada.md").exists()
+    assert job.next_open() is not None  # the answer was not saved, so the feature is still open
