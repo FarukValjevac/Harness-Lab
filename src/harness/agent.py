@@ -1,16 +1,32 @@
-"""The agent loop: ask the model, run the tools it calls, feed the results back, repeat.
+"""The agent loop: LangChain's `create_agent`, with one middleware per behaviour of the harness.
 
-Everything that makes the agent *reliable* lives outside this file, in the harness parts
-that plug in through `gate` (may the agent finish?) and `emit` (what happened?).
+Everything that makes the agent *reliable* plugs in here: through a middleware, through `gate`
+(may the agent finish?) and through `emit` (what happened?).
 """
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, NotRequired
 
-from harness.model import Message, Model, ModelError, RateLimited
-from harness.tools import Toolbox
+from langchain.agents import AgentState, create_agent
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    ModelRequest,
+    ModelResponse,
+    ToolErrorMiddleware,
+    hook_config,
+)
+from langchain.agents.middleware.types import ToolCallRequest
+from langchain_core.exceptions import ModelError
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langchain_core.tools import BaseTool
+from langgraph.runtime import Runtime
+
+from harness.models import RateLimited
+from harness.parts import LoopBreaker, LoopBreakerState
+from harness.repair import ToolRepair
 
 Status = Literal["done", "max_steps", "timeout", "model_error", "rate_limited", "reset"]
 
@@ -24,14 +40,9 @@ HANDOFF = (
     "Write a short handoff note for it: what is done, what is left, and anything you learned "
     "(file names, errors, decisions). Reply with the note only, no tool calls."
 )
-REPEAT_LIMIT = 2
 SAME_ANSWER = (
     "You gave the same answer again, so it will be rejected again for the same reason. "
     "Do something different first: use a tool to get what is missing, then answer."
-)
-STUCK = (
-    "You made the same failing call {n} times in a row. It will not work. Stop and change your approach: "
-    "read the relevant file first, look at the error message, or use a different tool."
 )
 
 
@@ -49,7 +60,7 @@ class RunResult:
     answer: str = ""
     steps: int = 0
     reason: str = ""
-    messages: list[Message] = field(default_factory=list)
+    messages: list[AnyMessage] = field(default_factory=list)
     last_feedback: str = ""
     """The last reason the work was sent back, so a handoff can carry the real state."""
 
@@ -58,16 +69,193 @@ class RunResult:
         return self.status == "done"
 
 
+class RunState(AgentState[Any]):
+    """The conversation, plus why the run ended and what the gate last said."""
+
+    status: NotRequired[Status]
+    reason: NotRequired[str]
+    answer: NotRequired[str]
+    last_feedback: NotRequired[str]
+    rejected_answer: NotRequired[str]
+
+
+Hook = dict[str, Any] | None
+"""What a middleware hook changes in the state."""
+
+
+def ending(status: Status, reason: str, answer: str = "") -> dict[str, Any]:
+    return {"jump_to": "end", "status": status, "reason": reason, "answer": answer}
+
+
+def steps(messages: Sequence[Any]) -> int:
+    """Model calls so far: each one adds one message."""
+    return sum(isinstance(m, AIMessage) for m in messages)
+
+
+def prompt_tokens(message: AIMessage) -> int:
+    return message.usage_metadata["input_tokens"] if message.usage_metadata else 0
+
+
 MAX_HISTORY_CHARS = 1_500
 """Long prose from the model (often repetition) is cut in the history so the context stays useful."""
 
 
-def trimmed(message: Message) -> Message:
-    content = message.get("content") or ""
-    if len(content) <= MAX_HISTORY_CHARS:
+def trimmed(message: AnyMessage) -> AnyMessage:
+    text = message.text
+    if not isinstance(message, AIMessage) or len(text) <= MAX_HISTORY_CHARS:
         return message
-    cut = len(content) - MAX_HISTORY_CHARS
-    return {**message, "content": f"{content[:MAX_HISTORY_CHARS]}\n… [{cut} characters of your reply cut]"}
+    cut = len(text) - MAX_HISTORY_CHARS
+    return message.model_copy(update={"content": f"{text[:MAX_HISTORY_CHARS]}\n… [{cut} characters of your reply cut]"})
+
+
+class Trace(AgentMiddleware[Any, Any, Any]):
+    """Reports every model reply and tool result."""
+
+    def __init__(self, emit: Emit) -> None:
+        super().__init__()
+        self.emit = emit
+
+    def wrap_model_call(
+        self, request: ModelRequest[Any], handler: Callable[[ModelRequest[Any]], ModelResponse[Any]]
+    ) -> ModelResponse[Any]:
+        response = handler(request)
+        reply = response.result[0]
+        assert isinstance(reply, AIMessage)
+        self.emit(
+            "model",
+            {
+                "step": steps(request.state["messages"]) + 1,
+                "content": str(reply.text),
+                "tool_calls": len(reply.tool_calls),
+                "prompt_tokens": prompt_tokens(reply),
+                "completion_tokens": reply.usage_metadata["output_tokens"] if reply.usage_metadata else 0,
+            },
+        )
+        return response
+
+    def wrap_tool_call(self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], Any]) -> Any:
+        result = handler(request)
+        self.emit(
+            "tool",
+            {
+                "step": steps(request.state["messages"]),
+                "name": request.tool_call["name"],
+                "arguments": request.tool_call["args"],
+                "ok": result.status != "error",
+                "output": result.content,
+            },
+        )
+        return result
+
+
+class TracedLoopBreaker(LoopBreaker):
+    """Reports every time the loop breaker steps in."""
+
+    def __init__(self, emit: Emit) -> None:
+        super().__init__()
+        self.emit = emit
+
+    def before_model(self, state: LoopBreakerState, runtime: Runtime[Any]) -> Hook:
+        update = super().before_model(state, runtime)
+        if update and "messages" in update:
+            self.emit("stuck", {"step": steps(state["messages"]), "repeats": update["loop_repeats"]})
+        return update
+
+
+class ContextReset(AgentMiddleware[RunState, Any, Any]):
+    """Ends the session with a handoff note before the context window overflows and the model loses the start."""
+
+    state_schema = RunState
+
+    def __init__(self, model: BaseChatModel, system: str, reset_at_tokens: int, emit: Emit) -> None:
+        super().__init__()
+        self.model = model
+        self.system = system
+        self.reset_at_tokens = reset_at_tokens
+        self.emit = emit
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state: RunState, runtime: Runtime[Any]) -> Hook:
+        messages = state["messages"]
+        tokens = next((prompt_tokens(m) for m in reversed(messages) if isinstance(m, AIMessage)), 0)
+        if tokens < self.reset_at_tokens:
+            return None
+        history = [SystemMessage(self.system), *map(trimmed, messages), HumanMessage(HANDOFF)]
+        try:
+            note = self.model.invoke(history).text.strip()
+        except ModelError as exc:
+            note = f"(no handoff note: {exc})"
+        self.emit("reset", {"step": steps(messages), "prompt_tokens": tokens, "note": note})
+        return ending("reset", f"context reached {tokens} tokens", note)
+
+
+class RunLimits(AgentMiddleware[RunState, Any, Any]):
+    """Ends the run when its steps or its time are used up."""
+
+    state_schema = RunState
+
+    def __init__(self, limits: Limits, clock: Callable[[], float]) -> None:
+        super().__init__()
+        self.limits = limits
+        self.clock = clock
+        self.started = clock()
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state: RunState, runtime: Runtime[Any]) -> Hook:
+        if steps(state["messages"]) >= self.limits.max_steps:
+            return ending("max_steps", f"step limit of {self.limits.max_steps} reached")
+        if self.clock() - self.started > self.limits.max_seconds:
+            return ending("timeout", f"time limit of {self.limits.max_seconds:.0f}s reached")
+        return None
+
+
+class FinishGate(AgentMiddleware[RunState, Any, Any]):
+    """Lets the agent finish only with an answer the gate accepts; otherwise sends it back to work."""
+
+    state_schema = RunState
+
+    def __init__(self, gate: Gate | None, emit: Emit) -> None:
+        super().__init__()
+        self.gate = gate
+        self.emit = emit
+
+    @hook_config(can_jump_to=["model", "end"])
+    def after_model(self, state: RunState, runtime: Runtime[Any]) -> Hook:
+        reply = state["messages"][-1]
+        assert isinstance(reply, AIMessage)
+        if reply.tool_calls:
+            return None
+        answer = str(reply.text)
+        if not answer.strip():
+            return {"jump_to": "model", "messages": [HumanMessage(NUDGE)]}
+        feedback = self.gate(answer) if self.gate else None
+        if feedback is None:
+            return ending("done", "final answer accepted", answer)
+        step = steps(state["messages"])
+        self.emit("gate", {"step": step, "feedback": feedback})
+        if answer.strip() == state.get("rejected_answer"):  # same answer, same rejection: break the loop
+            self.emit("stuck", {"step": step, "repeats": 2})
+            feedback = f"{feedback}\n\n{SAME_ANSWER}"
+        return {
+            "jump_to": "model",
+            "messages": [HumanMessage(feedback)],
+            "last_feedback": feedback,
+            "rejected_answer": answer.strip(),
+        }
+
+
+class TrimHistory(AgentMiddleware[Any, Any, Any]):
+    """Shows the model its own long replies cut short."""
+
+    def wrap_model_call(
+        self, request: ModelRequest[Any], handler: Callable[[ModelRequest[Any]], ModelResponse[Any]]
+    ) -> ModelResponse[Any]:
+        return handler(request.override(messages=[trimmed(m) for m in request.messages]))
+
+
+def tool_failure(exc: Exception, request: ToolCallRequest) -> str:
+    """A bug in a tool must not end the run."""
+    return f"error: {request.tool_call['name']} failed unexpectedly: {type(exc).__name__}: {exc}"
 
 
 def _ignore(event: str, data: dict[str, Any]) -> None:
@@ -77,87 +265,44 @@ def _ignore(event: str, data: dict[str, Any]) -> None:
 def run_agent(
     task: str,
     *,
-    model: Model,
-    tools: Toolbox,
+    model: BaseChatModel,
+    tools: Sequence[BaseTool],
     system: str,
     limits: Limits = Limits(),
     gate: Gate | None = None,
     emit: Emit = _ignore,
     clock: Callable[[], float] = time.monotonic,
 ) -> RunResult:
-    messages: list[Message] = [{"role": "system", "content": system}, {"role": "user", "content": task}]
-    started = clock()
-    last_failure, repeats = "", 0
-    last_feedback, rejected_answer = "", ""
+    # `before_model` runs in this order; around a model or tool call, the first one is the outermost
+    middleware: list[AgentMiddleware[Any, Any, Any]] = [Trace(emit), TracedLoopBreaker(emit)]
+    if limits.reset_at_tokens:
+        middleware.append(ContextReset(model, system, limits.reset_at_tokens, emit))
+    middleware += [
+        RunLimits(limits, clock),
+        FinishGate(gate, emit),
+        TrimHistory(),
+        ToolErrorMiddleware(tool_failure),
+        ToolRepair(),
+    ]
+    agent = create_agent(model, tools, system_prompt=system, middleware=middleware)
     emit("start", {"system": system, "task": task, "model": model.name})
-
-    def stop(status: Status, reason: str, steps: int, answer: str = "") -> RunResult:
-        emit("stop", {"status": status, "reason": reason, "steps": steps})
-        return RunResult(status, answer, steps, reason, messages, last_feedback)
-
-    for step in range(1, limits.max_steps + 1):
-        if clock() - started > limits.max_seconds:
-            return stop("timeout", f"time limit of {limits.max_seconds:.0f}s reached", step - 1)
-        try:
-            reply = model.chat(messages, tools.specs)
-        except RateLimited as exc:
-            return stop("rate_limited", str(exc), step - 1)
-        except ModelError as exc:
-            return stop("model_error", str(exc), step - 1)
-        emit(
-            "model",
-            {
-                "step": step,
-                "content": reply.content,
-                "tool_calls": len(reply.tool_calls),
-                "prompt_tokens": reply.usage.prompt_tokens,
-                "completion_tokens": reply.usage.completion_tokens,
-            },
-        )
-        messages.append(trimmed(reply.as_message()))
-
-        if not reply.tool_calls:
-            if not reply.content.strip():
-                messages.append({"role": "user", "content": NUDGE})
-            else:
-                feedback = gate(reply.content) if gate else None
-                if feedback is None:
-                    return stop("done", "final answer accepted", step, reply.content)
-                emit("gate", {"step": step, "feedback": feedback})
-                if reply.content.strip() == rejected_answer:  # same answer, same rejection: break the loop
-                    emit("stuck", {"step": step, "repeats": 2})
-                    feedback = f"{feedback}\n\n{SAME_ANSWER}"
-                messages.append({"role": "user", "content": feedback})
-                last_feedback, rejected_answer = feedback, reply.content.strip()
-        else:
-            for call in reply.tool_calls:
-                result = tools.execute(call)
-                emit(
-                    "tool",
-                    {
-                        "step": step,
-                        "name": call.name,
-                        "arguments": call.arguments,
-                        "ok": result.ok,
-                        "output": result.text,
-                    },
-                )
-                messages.append({"role": "tool", "tool_call_id": call.id, "content": result.text})
-                signature = f"{call.name}:{sorted(call.arguments.items())!r}"
-                repeats = repeats + 1 if not result.ok and signature == last_failure else int(not result.ok)
-                last_failure = signature if not result.ok else ""
-            if repeats >= REPEAT_LIMIT:
-                emit("stuck", {"step": step, "repeats": repeats})
-                messages.append({"role": "user", "content": STUCK.format(n=repeats)})
-
-        # Finish the step, then hand off before the context window overflows and the model loses the start.
-        if limits.reset_at_tokens and reply.usage.prompt_tokens >= limits.reset_at_tokens:
-            messages.append({"role": "user", "content": HANDOFF})
-            try:
-                note = model.chat(messages).content.strip()
-            except ModelError as exc:
-                note = f"(no handoff note: {exc})"
-            emit("reset", {"step": step, "prompt_tokens": reply.usage.prompt_tokens, "note": note})
-            return stop("reset", f"context reached {reply.usage.prompt_tokens} tokens", step, note)
-
-    return stop("max_steps", f"step limit of {limits.max_steps} reached", limits.max_steps)
+    state: dict[str, Any] = {}
+    # one tool at a time, in the order the model asked: later calls may build on earlier ones
+    run = agent.stream({"messages": [HumanMessage(task)]}, {"max_concurrency": 1}, stream_mode="values")
+    try:
+        for update in run:
+            state = update
+    except RateLimited as exc:
+        state |= ending("rate_limited", str(exc))
+    except ModelError as exc:
+        state |= ending("model_error", str(exc))
+    result = RunResult(
+        state["status"],
+        state["answer"],
+        steps(state["messages"]),
+        state["reason"],
+        state["messages"],
+        state.get("last_feedback", ""),
+    )
+    emit("stop", {"status": result.status, "reason": result.reason, "steps": result.steps})
+    return result

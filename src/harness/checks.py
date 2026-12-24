@@ -7,11 +7,13 @@ agent in `reviewer.py` is the inferential counterpart.
 import ast
 import tomllib
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
-from harness.tools.base import Tool
+from langchain_core.tools import StructuredTool
+
+from harness.tools.base import truncate
 from harness.tools.files import Workspace
 from harness.tools.shell import Runner
 
@@ -175,24 +177,27 @@ def checks_gate(
     return gate
 
 
-def check_after_edit(tools: Sequence[Tool], checks: Sequence[Check]) -> list[Tool]:
+def check_after_edit(tools: Sequence[StructuredTool], checks: Sequence[Check]) -> list[StructuredTool]:
     """Append the result of the fast checks to the output of every file-changing tool."""
     fast = [c for c in checks if c.fast]
     if not fast:
         return list(tools)
 
-    def wrap(tool: Tool) -> Tool:
-        def run(args: object) -> str:
-            output = tool.run(args)
+    def wrap(tool: StructuredTool) -> StructuredTool:
+        edit = tool.func
+        assert edit is not None
+
+        def run(**arguments: Any) -> str:
+            output = edit(**arguments)
             failed = [r for r in run_checks(fast) if not r.ok]
             if not failed:
-                return f"{output}\n(checks after edit: {', '.join(c.name for c in fast)} ok)"
-            return (
+                return truncate(f"{output}\n(checks after edit: {', '.join(c.name for c in fast)} ok)")
+            return truncate(
                 output
                 + "\n\nChecks after this edit found problems:\n"
                 + "\n".join(f"## {r.name}\n{r.report}" for r in failed)
             )
 
-        return replace(tool, run=run)
+        return tool.model_copy(update={"func": run})
 
     return [wrap(t) if t.name in {"write_file", "edit_file"} else t for t in tools]

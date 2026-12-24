@@ -12,9 +12,10 @@ from html.parser import HTMLParser
 from urllib.parse import unquote, urlparse
 
 import httpx
+from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from harness.tools.base import Tool, ToolError
+from harness.tools.base import ToolError, make_tool
 
 USER_AGENT = "harness-lab/0.1 (https://github.com/FarukValjevac/Harness-Lab)"
 MAX_PAGE_BYTES = 2_000_000
@@ -121,7 +122,7 @@ class SearchArgs(BaseModel):
     query: str = Field(min_length=2, description="What to search for")
 
 
-def web_tools(cache: PageCache, client: httpx.Client | None = None, check_url: bool = True) -> list[Tool]:
+def web_tools(cache: PageCache, client: httpx.Client | None = None, check_url: bool = True) -> list[StructuredTool]:
     http = client or httpx.Client(timeout=20, headers={"User-Agent": USER_AGENT})
 
     def load(url: str) -> Page:
@@ -144,17 +145,17 @@ def web_tools(cache: PageCache, client: httpx.Client | None = None, check_url: b
         cache.add(page)
         return page
 
-    def fetch_page(a: FetchArgs) -> str:
-        page = load(a.url)
-        chunk = page.text[a.start : a.start + CHUNK_CHARS]
-        end = a.start + len(chunk)
+    def fetch_page(url: str, start: int) -> str:
+        page = load(url)
+        chunk = page.text[start : start + CHUNK_CHARS]
+        end = start + len(chunk)
         more = (
             f"\n… {len(page.text) - end} more characters: call again with start={end}" if end < len(page.text) else ""
         )
         return f"# {page.title}\n{page.url}\n\n{chunk}{more}"
 
-    def search_wikipedia(a: SearchArgs) -> str:
-        params = {"action": "query", "list": "search", "srsearch": a.query, "srlimit": "5", "format": "json"}
+    def search_wikipedia(query: str) -> str:
+        params = {"action": "query", "list": "search", "srsearch": query, "srlimit": "5", "format": "json"}
         try:
             response = http.get(WIKI_API, params=params)
             response.raise_for_status()
@@ -171,13 +172,13 @@ def web_tools(cache: PageCache, client: httpx.Client | None = None, check_url: b
         return "\n".join(lines)
 
     return [
-        Tool(
+        make_tool(
             "search_wikipedia",
             "Search English Wikipedia; returns titles, URLs and snippets.",
             SearchArgs,
             search_wikipedia,
         ),
-        Tool(
+        make_tool(
             "fetch_page",
             "Read a web page as text, in chunks. Only pages you fetched may be cited.",
             FetchArgs,

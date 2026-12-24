@@ -30,12 +30,13 @@ Read these before you plan or change anything; open the others when the work tou
 
 ## Layout
 
-- `src/harness/agent.py`, `session.py`: the agent loop and context reset with handoff notes.
+- `src/harness/agent.py`, `session.py`: the agent on `create_agent`, its middleware, and context reset with handoff
+  notes. `repair.py`: tool calls small models write wrong. `parts.py`: middleware for any LangChain agent.
 - `src/harness/tools/`: file tools (workspace only), `shell.py` (allowlist, Docker sandbox), `web.py` (public addresses only).
 - `src/harness/guides.py`, `checks.py`, `citations.py`, `reviewer.py`, `job.py`: guides, checks, citation check,
   reviewer, job memory.
 - `src/harness/trace.py`, `evals.py`, `grading.py`, `lessons.py`: traces, eval runner, hidden graders, lessons.
-- `src/harness/config.py`, `model.py`, `cli.py`: settings from `harness.toml` and env, the model client, commands.
+- `src/harness/config.py`, `models.py`, `cli.py`: settings from `harness.toml` and env, a chat model per role, commands.
 - `practice/`: the eval suite: `workspace/` project, `tasks/`, hidden `graders/`, reference `solutions/`.
 - `harness.toml`: settings, every part switchable. `evals.toml`: the configurations an eval compares.
 - `results/`: eval results, written by `harness eval`, with `results/README.md` explaining them. `runs/`: traces,
@@ -47,7 +48,7 @@ Read these before you plan or change anything; open the others when the work tou
 
 ## Tech stack
 
-- Python 3.12, uv, ruff, mypy strict, pytest. Runtime today: `httpx`, `pydantic`.
+- Python 3.12, uv, ruff, mypy strict, pytest. Runtime today: `httpx`, `pydantic`, LangChain.
 - v2 adds LangChain 1.x (`langchain`, `langchain-anthropic`, `langchain-openai`, `langchain-ollama`), LangGraph with
   a SQLite checkpointer, optional Langfuse, and Hypothesis for graders. Nothing else without maintainer sign-off.
 - Models: Ollama locally by default; Anthropic, OpenRouter and any OpenAI-compatible server when configured.

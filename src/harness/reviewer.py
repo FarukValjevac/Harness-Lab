@@ -11,9 +11,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from langchain_core.exceptions import ModelError
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
+
 from harness.guides import Kind
 from harness.job import KEEP_OUT_OF_NESTED, git, owns_repo, stage
-from harness.model import Model, ModelError
 from harness.tools.files import Workspace
 
 RUBRICS: dict[Kind, list[str]] = {
@@ -69,15 +72,15 @@ def parse_review(text: str) -> Review:
     return Review(data["verdict"], reasons)
 
 
-def review(model: Model, kind: Kind, task: str, work: str) -> Review:
+def review(model: BaseChatModel, kind: Kind, task: str, work: str) -> Review:
     if len(work) > MAX_DIFF_CHARS:
         work = work[:MAX_DIFF_CHARS] + "\n… [cut]"
     messages = [
-        {"role": "system", "content": reviewer_prompt(kind)},
-        {"role": "user", "content": f"# Task\n{task}\n\n# Submitted work\n{work or '(no changes)'}"},
+        SystemMessage(reviewer_prompt(kind)),
+        HumanMessage(f"# Task\n{task}\n\n# Submitted work\n{work or '(no changes)'}"),
     ]
     try:
-        return parse_review(model.chat(messages).content)
+        return parse_review(model.invoke(messages).text)
     except ModelError as exc:
         return Review("reject", [f"The reviewer could not be reached ({exc})."])
 
@@ -95,7 +98,7 @@ NO_CHANGES = "You have not changed any file yet, so the task cannot be done. Mak
 
 
 def reviewer_gate(
-    model: Model,
+    model: BaseChatModel,
     kind: Kind,
     task: str,
     work: Callable[[str], str],

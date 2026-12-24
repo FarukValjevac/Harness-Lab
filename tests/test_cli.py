@@ -1,15 +1,18 @@
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from langchain_core.messages import AIMessage
+from langchain_core.messages.tool import invalid_tool_call
 
 from harness import __version__
 from harness.cli import main
 from harness.config import Config
 from harness.guides import load_task
 from harness.job import Job, JobSummary
-from harness.model import FakeModel, Reply, ToolCall, call, say
+from harness.model import FakeModel, call, say
 
 ROOT = Path(__file__).parent.parent
 EVAL = ["eval", "--suite", str(ROOT / "practice"), "--configs", str(ROOT / "evals.toml")]
@@ -26,9 +29,13 @@ def test_version(capsys: pytest.CaptureFixture[str]) -> None:
     assert __version__ in capsys.readouterr().out
 
 
-def ping_with(monkeypatch: pytest.MonkeyPatch, *replies: Reply) -> FakeModel:
+def use_model(monkeypatch: pytest.MonkeyPatch, model: Callable[[], FakeModel]) -> None:
+    monkeypatch.setattr("harness.models.chat_model", lambda *_: model())
+
+
+def ping_with(monkeypatch: pytest.MonkeyPatch, *replies: AIMessage) -> FakeModel:
     model = FakeModel(list(replies))
-    monkeypatch.setattr("harness.cli.create_model", lambda _config: model)
+    use_model(monkeypatch, lambda: model)
     monkeypatch.setattr("harness.cli.load_config", Config)
     return model
 
@@ -53,10 +60,26 @@ def test_ping_fails_when_the_model_answers_in_text(
 def test_ping_fails_on_unusable_tool_arguments(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    broken = Reply(tool_calls=[ToolCall("c1", "add", {}, error="arguments are not valid JSON")])
+    broken = AIMessage("", invalid_tool_calls=[invalid_tool_call(name="add", args="{a: 2", id="c1", error=None)])
     ping_with(monkeypatch, say("OK"), broken)
     assert main(["ping"]) == 1
     assert "unusable arguments" in capsys.readouterr().err
+
+
+def test_ping_accepts_a_tool_call_written_as_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    ping_with(monkeypatch, say("OK"), say('{"name": "add", "arguments": {"a": 2, "b": 3}}'))
+    assert main(["ping"]) == 0
+
+
+@pytest.mark.parametrize("command", [["ping"], EVAL, ["run", "ws", "--task", "task.toml"]], ids=lambda c: c[0])
+def test_a_missing_key_is_named_before_anything_starts(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    (ws.parent / "harness.toml").write_text('[models.worker]\nprovider = "anthropic"\nmodel = "claude-x"\n')
+    assert main(command) != 0
+    assert "set ANTHROPIC_API_KEY" in capsys.readouterr().err
+    assert not Job(ws).exists()
 
 
 def test_trace_prints_summary_line_and_html_path(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -206,7 +229,7 @@ def test_run_follows_every_link_on_the_way_to_the_settings(ws: Path, capsys: pyt
 def test_settings_in_the_folder_of_a_job_are_refused(
     ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str]
 ) -> None:
-    monkeypatch.setattr("harness.cli.create_model", lambda _config: pytest.fail("the settings were used"))
+    use_model(monkeypatch, lambda: pytest.fail("the settings were used"))
     if command[0] == "run":
         command = [
             "run",
@@ -244,7 +267,7 @@ def test_settings_in_the_folder_of_a_job_are_refused(
 def test_nothing_is_written_to_the_folder_of_a_job(
     ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str], folder: str
 ) -> None:
-    monkeypatch.setattr("harness.cli.create_model", lambda _config: FakeModel([]))
+    use_model(monkeypatch, lambda: FakeModel([]))
     monkeypatch.setattr("harness.cli.run_eval", lambda *args, **kwargs: None)
     kept, elsewhere = ws.parent / "notes.md", ws.parent / "elsewhere"
     kept.write_text("notes")
@@ -272,7 +295,7 @@ def test_settings_are_read_again_once_the_job_state_is_removed(ws: Path, monkeyp
     Job(ws).start([load_task(ws.parent / "task.toml")])
     monkeypatch.chdir(ws)
     replies = [say("OK"), call("add", a=2, b=3)]
-    monkeypatch.setattr("harness.cli.create_model", lambda _config: FakeModel(list(replies)))
+    use_model(monkeypatch, lambda: FakeModel(list(replies)))
     assert main(["ping"]) == 0  # no harness.toml: nothing is read from here
     (ws / "harness.toml").touch()
     assert main(["ping"]) == 2
@@ -286,7 +309,7 @@ def test_settings_are_read_again_once_the_job_state_is_removed(ws: Path, monkeyp
 def test_a_workspace_inside_the_folder_of_a_job_has_to_be_a_real_folder(
     ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str]
 ) -> None:
-    monkeypatch.setattr("harness.cli.create_model", lambda _config: FakeModel([]))
+    use_model(monkeypatch, lambda: FakeModel([]))
     monkeypatch.setattr("harness.cli.run_job", lambda *args, **kwargs: JobSummary())
     monkeypatch.chdir(ws.parent)
     Job(ws).start([load_task(ws.parent / "task.toml")])

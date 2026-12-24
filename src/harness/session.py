@@ -4,6 +4,8 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
+from langchain_core.language_models import BaseChatModel
+from langchain_core.tools import StructuredTool
 
 from harness.agent import Emit, Gate, Limits, RunResult, run_agent
 from harness.checks import CHECKS_FAILED, CheckResult, check_after_edit, checks_gate, standard_checks
@@ -11,9 +13,7 @@ from harness.citations import citation_gate
 from harness.config import Config
 from harness.guides import TaskSpec, doc_tool, system_prompt, task_prompt
 from harness.job import KEEP_OUT_OF_NESTED, Job, JobSummary, commit, discard_changes, git, recent_commits
-from harness.model import Model
 from harness.reviewer import all_gates, reviewer_gate, workspace_diff
-from harness.tools import Tool, Toolbox
 from harness.tools.files import Workspace, file_tools
 from harness.tools.shell import Runner, command_tool, make_runner
 from harness.tools.web import PageCache, web_tools
@@ -36,8 +36,9 @@ def run_session(
     spec: TaskSpec,
     ws: Workspace,
     config: Config,
-    model: Model,
+    model: BaseChatModel,
     *,
+    reviewer: BaseChatModel | None = None,
     runner: Runner | None = None,
     web_client: httpx.Client | None = None,
     extra_context: str = "",
@@ -48,7 +49,7 @@ def run_session(
     def on_checks(results: list[CheckResult]) -> None:
         emit("checks", {"results": [{"name": r.name, "ok": r.ok, "report": r.report} for r in results]})
 
-    tools: list[Tool]
+    tools: list[StructuredTool]
     check_gate: Gate | None
     work: Callable[[str], str]
     if spec.kind == "research":
@@ -79,7 +80,7 @@ def run_session(
         emit("review_passthrough", {"rounds": h.review_rounds})
 
     review_gate = (
-        reviewer_gate(model, spec.kind, task_prompt(spec), work, h.review_rounds, on_review, on_passthrough)
+        reviewer_gate(reviewer or model, spec.kind, task_prompt(spec), work, h.review_rounds, on_review, on_passthrough)
         if h.reviewer
         else None
     )
@@ -87,7 +88,7 @@ def run_session(
     return run_agent(
         task,
         model=model,
-        tools=Toolbox(tools),
+        tools=tools,
         system=system_prompt(ws, spec.kind, h.guides),
         limits=Limits(
             max_steps=h.max_steps,
@@ -108,20 +109,24 @@ def save_research(job: Job, feature: TaskSpec, answer: str) -> None:
 def run_job(
     job: Job,
     config: Config,
-    model: Model,
+    model: BaseChatModel,
     *,
+    reviewer: BaseChatModel | None = None,
     session: Callable[..., RunResult] = run_session,
     runner: Runner | None = None,
     emit: Emit = lambda *_: None,
 ) -> JobSummary:
-    """Work through open features until all pass or one fails. Resumable: state lives in `.harness/`."""
+    """Work through open features until all pass or one fails. Resumable: state lives in `.harness/`.
+
+    The reviewer uses the worker's model unless `reviewer` is given.
+    """
     ws = Workspace(job.root)
     summary = JobSummary()
     resets = 0
     while (feature := job.next_open()) is not None:
         emit("feature", {"id": feature.id, "goal": feature.goal})
         context = memory_context(job) if config.harness.memory else ""
-        result = session(feature, ws, config, model, runner=runner, extra_context=context, emit=emit)
+        result = session(feature, ws, config, model, reviewer=reviewer, runner=runner, extra_context=context, emit=emit)
         if result.status == "rate_limited":  # not the agent's fault: no attempt counted, resume later
             discard_changes(job.root)
             job.note(feature.id, "paused (rate limit)", f"{result.reason}\nResume the job later with --resume.")

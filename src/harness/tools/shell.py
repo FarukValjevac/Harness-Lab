@@ -9,10 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from harness.config import SandboxConfig
-from harness.tools.base import MAX_OUTPUT_CHARS, Tool, ToolError
+from harness.tools.base import MAX_OUTPUT_CHARS, ToolError, make_tool
 from harness.tools.files import PROTECTED, Workspace
 
 SANDBOX_DOCKERFILE = """\
@@ -161,16 +162,16 @@ class CommandArgs(BaseModel):
     command: str = Field(description="Command line, e.g. 'pytest -q tests/test_app.py'. No shell features.")
 
 
-def command_tool(ws: Workspace, runner: Runner, config: SandboxConfig) -> Tool:
-    def run_command(a: CommandArgs) -> str:
-        argv = parse_command(a.command, config.allow)
+def command_tool(ws: Workspace, runner: Runner, config: SandboxConfig) -> StructuredTool:
+    def run_command(command: str) -> str:
+        argv = parse_command(command, config.allow)
         outcome = runner.run(argv, ws.root, config.timeout_s)
         if outcome.timed_out:
-            raise ToolError(f"'{a.command}' was stopped after {config.timeout_s:.0f}s")
+            raise ToolError(f"'{command}' was stopped after {config.timeout_s:.0f}s")
         return f"exit code {outcome.exit_code}\n{keep_head_and_tail(outcome.output.strip())}"
 
     allowed = ", ".join(config.allow)
-    return Tool(
+    return make_tool(
         "run_command",
         f"Run a program in the workspace sandbox (no network). Allowed: {allowed}.",
         CommandArgs,

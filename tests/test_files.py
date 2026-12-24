@@ -2,9 +2,8 @@ import os
 from pathlib import Path
 
 import pytest
+from conftest import call_tool
 
-from harness.model import ToolCall
-from harness.tools import Toolbox
 from harness.tools.base import MAX_OUTPUT_CHARS
 from harness.tools.files import Workspace, file_tools
 
@@ -21,7 +20,7 @@ def ws(tmp_path: Path) -> Workspace:
 
 
 def run(ws: Workspace, name: str, **args: object) -> str:
-    return Toolbox(file_tools(ws)).execute(ToolCall("c", name, dict(args))).text
+    return call_tool(file_tools(ws), name, **args)
 
 
 def test_read_write_and_edit(ws: Workspace) -> None:

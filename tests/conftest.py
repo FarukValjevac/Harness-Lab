@@ -1,12 +1,25 @@
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from langchain_core.messages import ToolMessage
+from langchain_core.tools import BaseTool
 
 from harness.guides import TaskSpec
 from harness.job import Job, git
+
+for name in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"):
+    os.environ.pop(name, None)  # no test sends its runs anywhere
+
+
+def call_tool(tools: Sequence[BaseTool], tool_name: str, /, **args: object) -> str:
+    """What the agent reads after calling a tool."""
+    tool = next(t for t in tools if t.name == tool_name)
+    message = tool.invoke({"type": "tool_call", "id": "c", "name": tool_name, "args": args})
+    assert isinstance(message, ToolMessage)
+    return str(message.content)
 
 
 @dataclass

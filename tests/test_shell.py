@@ -5,12 +5,11 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import call_tool
 
 from harness.config import SandboxConfig
 from harness.guides import TaskSpec
 from harness.job import Job
-from harness.model import ToolCall
-from harness.tools import Toolbox
 from harness.tools.base import ToolError
 from harness.tools.files import PROTECTED, Workspace
 from harness.tools.shell import (
@@ -38,7 +37,7 @@ class Recorder:
 
 def run(ws: Workspace, runner: object, command: str) -> str:
     tool = command_tool(ws, runner, CONFIG)  # type: ignore[arg-type]
-    return Toolbox([tool]).execute(ToolCall("c", "run_command", {"command": command})).text
+    return call_tool([tool], "run_command", command=command)
 
 
 def test_allowlist() -> None:

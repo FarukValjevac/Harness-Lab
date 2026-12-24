@@ -3,9 +3,8 @@ from typing import Any
 
 import httpx
 import pytest
+from conftest import call_tool
 
-from harness.model import ToolCall
-from harness.tools import Toolbox
 from harness.tools.base import ToolError
 from harness.tools.web import CHUNK_CHARS, PageCache, check_public_url, html_to_text, web_tools
 
@@ -29,7 +28,7 @@ def handler(request: httpx.Request) -> httpx.Response:
 
 def run(cache: PageCache, name: str, **args: Any) -> str:
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    return Toolbox(web_tools(cache, client, check_url=False)).execute(ToolCall("c", name, args)).text
+    return call_tool(web_tools(cache, client, check_url=False), name, **args)
 
 
 def test_html_to_text_keeps_content_only() -> None:
@@ -121,7 +120,7 @@ def fetch_with_checks(monkeypatch: pytest.MonkeyPatch, url: str) -> str:
 
     monkeypatch.setattr("socket.getaddrinfo", resolve)
     client = httpx.Client(transport=httpx.MockTransport(redirecting))
-    return Toolbox(web_tools(PageCache(), client)).execute(ToolCall("c", "fetch_page", {"url": url})).text
+    return call_tool(web_tools(PageCache(), client), "fetch_page", url=url)
 
 
 @pytest.mark.parametrize("path", ["/to-local", "/to-intranet"])

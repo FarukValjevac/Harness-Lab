@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from conftest import call_tool
 
 from harness.guides import (
     FORMAT_HELP,
@@ -12,8 +13,6 @@ from harness.guides import (
     system_prompt,
     task_prompt,
 )
-from harness.model import ToolCall
-from harness.tools import Toolbox
 from harness.tools.files import Workspace
 
 
@@ -42,9 +41,9 @@ def test_workspace_without_agents_md_works(tmp_path: Path) -> None:
 
 
 def test_read_doc(ws: Workspace) -> None:
-    box = Toolbox([doc_tool(ws)])
-    assert box.execute(ToolCall("c", "read_doc", {"name": "architecture"})).text == "Long architecture notes"
-    assert "Available: architecture" in box.execute(ToolCall("c", "read_doc", {"name": "../AGENTS"})).text
+    tools = [doc_tool(ws)]
+    assert call_tool(tools, "read_doc", name="architecture") == "Long architecture notes"
+    assert "Available: architecture" in call_tool(tools, "read_doc", name="../AGENTS")
 
 
 def test_task_spec(tmp_path: Path) -> None:
@@ -88,7 +87,7 @@ def test_guides_are_read_only_from_inside_the_workspace(tmp_path: Path) -> None:
     for folder in (root / "notes", outside):
         (folder / "guide.md").write_text(f"from {folder.name}")
     ws = Workspace(root)
-    box = Toolbox([doc_tool(ws)])
+    tools = [doc_tool(ws)]
 
     def link(name: str, target: Path) -> None:
         (root / name).unlink(missing_ok=True)
@@ -97,7 +96,7 @@ def test_guides_are_read_only_from_inside_the_workspace(tmp_path: Path) -> None:
     link("AGENTS.md", root / "notes" / "guide.md")
     link("docs", root / "notes")
     assert "from notes" in system_prompt(ws, "code") and "read_doc: guide" in system_prompt(ws, "code")
-    assert box.execute(ToolCall("c", "read_doc", {"name": "guide"})).text == "from notes"
+    assert call_tool(tools, "read_doc", name="guide") == "from notes"
 
     link("notes/loop.md", root / "notes" / "loop.md")
     link("notes/other.md", outside / "guide.md")
@@ -106,7 +105,7 @@ def test_guides_are_read_only_from_inside_the_workspace(tmp_path: Path) -> None:
     link("AGENTS.md", outside / "guide.md")
     link("docs", outside)
     assert system_prompt(ws, "code") == system_prompt(ws, "code", guides=False)
-    assert "Available: none" in box.execute(ToolCall("c", "read_doc", {"name": "guide"})).text
+    assert "Available: none" in call_tool(tools, "read_doc", name="guide")
 
 
 @pytest.mark.parametrize("docs", ["the folder", "one document"])
