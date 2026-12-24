@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1](https://github.com/FarukValjevac/Harness-Lab/compare/v1.5.0...v1.5.1) (2026-12-24)
+
+
+### Documentation
+
+* let the maintainer's agents merge reviewed pull requests ([#186](https://github.com/FarukValjevac/Harness-Lab/issues/186)) ([4ea0b3d](https://github.com/FarukValjevac/Harness-Lab/commit/4ea0b3df6f2b4673cb8b0ccb65d598eabb0e226a))
+
 ## [1.5.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.4.0...v1.5.0) (2026-12-20)
 
 
