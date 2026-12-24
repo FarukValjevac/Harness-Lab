@@ -1,10 +1,16 @@
+import signal
+import time
 from typing import Any
 
+import pytest
+from langchain_core.messages import AIMessage
+from langchain_core.messages.tool import invalid_tool_call, tool_call
 from pydantic import BaseModel
 
 from harness.agent import Limits, run_agent
-from harness.model import FakeModel, RateLimited, Reply, ToolCall, call, say
-from harness.tools import Tool, Toolbox, ToolError
+from harness.model import FakeModel, call, say
+from harness.models import RateLimited
+from harness.tools import ToolError, make_tool
 
 
 class AddArgs(BaseModel):
@@ -12,13 +18,13 @@ class AddArgs(BaseModel):
     b: int
 
 
-def add(args: AddArgs) -> str:
-    if args.a < 0:
+def add(a: int, b: int) -> str:
+    if a < 0:
         raise ToolError("only positive numbers")
-    return str(args.a + args.b)
+    return str(a + b)
 
 
-TOOLS = Toolbox([Tool("add", "Add two numbers", AddArgs, add)])
+TOOLS = [make_tool("add", "Add two numbers", AddArgs, add)]
 
 
 def run(script: list[Any], **kwargs: Any) -> Any:
@@ -30,7 +36,7 @@ def test_runs_tools_until_final_answer() -> None:
     result, model = run([call("add", a=2, b=3), say("5")])
     assert result.ok and result.answer == "5" and result.steps == 2
     tool_message = model.calls[1][-1]
-    assert tool_message == {"role": "tool", "tool_call_id": "call_add", "content": "5"}
+    assert tool_message == {"role": "tool", "name": "add", "tool_call_id": "call_add", "content": "5"}
 
 
 def test_tool_problems_go_back_to_the_model() -> None:
@@ -38,7 +44,7 @@ def test_tool_problems_go_back_to_the_model() -> None:
         call("multiply", a=1),
         call("add", a="x", b=1),
         call("add", a=-1, b=1),
-        Reply(tool_calls=[ToolCall("c", "add", {}, error="arguments are not valid JSON")]),
+        AIMessage("", invalid_tool_calls=[invalid_tool_call(name="add", args="{a: 1", id="c", error=None)]),
         say("gave up"),
     ]
     result, model = run(bad)
@@ -67,7 +73,7 @@ def test_model_errors_end_the_run_cleanly() -> None:
 
 
 def test_a_rate_limit_ends_the_run_as_paused() -> None:
-    def limited(_: Any) -> Reply:
+    def limited(_: Any) -> AIMessage:
         raise RateLimited("daily cap")
 
     result, _ = run([call("add", a=2, b=3), limited])
@@ -115,3 +121,114 @@ def test_long_replies_are_cut_in_the_history() -> None:
     assert result.ok
     kept = model.calls[1][2]["content"]
     assert len(kept) < MAX_HISTORY_CHARS + 100 and "of your reply cut" in kept
+
+
+def test_calls_in_one_reply_run_one_after_the_other() -> None:
+    log: list[str] = []
+
+    def note(text: str) -> str:
+        log.append(f"{text} starts")
+        time.sleep(0.02 if text == "first" else 0)
+        log.append(f"{text} ends")
+        return text
+
+    class NoteArgs(BaseModel):
+        text: str
+
+    both = AIMessage("", tool_calls=[tool_call(name="note", args={"text": t}, id=t) for t in ("first", "second")])
+    events: list[tuple[str, Any]] = []
+    model = FakeModel([both, say("done")])
+    run_agent(
+        "t",
+        model=model,
+        tools=[make_tool("note", "Take a note", NoteArgs, note)],
+        system="s",
+        emit=lambda name, data: events.append((name, data.get("output"))),
+    )
+    assert log == ["first starts", "first ends", "second starts", "second ends"]
+    assert [m["content"] for m in model.calls[1][-2:]] == ["first", "second"]
+    assert events[2:4] == [("tool", "first"), ("tool", "second")]
+
+
+def test_ctrl_c_stops_the_tool_and_the_calls_after_it() -> None:
+    log: list[str] = []
+
+    def interrupted(a: int, b: int) -> str:
+        log.append(f"{a} starts")
+        signal.raise_signal(signal.SIGINT)
+        log.append(f"{a} ends")
+        return ""
+
+    calls = [tool_call(name="add", args={"a": a, "b": 0}, id=str(a)) for a in (1, 2)]
+    tools = [make_tool("add", "Add", AddArgs, interrupted)]
+    with pytest.raises(KeyboardInterrupt):
+        run_agent("t", model=FakeModel([AIMessage("", tool_calls=calls)]), tools=tools, system="s")
+    assert log == ["1 starts"]
+
+
+def test_calls_that_cannot_run_are_traced_as_failed() -> None:
+    seen: list[Any] = []
+    wrong = AIMessage("", invalid_tool_calls=[invalid_tool_call(name="add", args='"src"', id="c")])
+    run([call("multiply", a=1), wrong, say("5")], emit=lambda name, data: seen.append(data.get("ok")))
+    assert [ok for ok in seen if ok is not None] == [False, False]
+
+
+def test_a_bug_in_a_tool_does_not_end_the_run() -> None:
+    def broken(a: int, b: int) -> str:
+        raise ZeroDivisionError("oops")
+
+    model = FakeModel([call("add", a=1, b=1), say("gave up")])
+    tools = [make_tool("add", "Add", AddArgs, broken)]
+    assert run_agent("t", model=model, tools=tools, system="s").ok
+    assert model.calls[1][-1]["content"] == "error: add failed unexpectedly: ZeroDivisionError: oops"
+
+
+def test_a_tool_call_written_as_text_runs() -> None:
+    result, model = run([say('{"name": "add", "arguments": {"a": 2, "b": 3}}'), say("5")])
+    assert result.ok and result.steps == 2
+    assert model.calls[1][-1]["content"] == "5"
+
+
+def test_every_repeat_of_a_failing_call_is_counted() -> None:
+    stuck: list[Any] = []
+    run(
+        [call("add", a=-1, b=1)] * 4,
+        limits=Limits(max_steps=4),
+        emit=lambda name, data: stuck.append(data) if name == "stuck" else None,
+    )
+    assert stuck == [{"step": 2, "repeats": 2}, {"step": 3, "repeats": 3}, {"step": 4, "repeats": 4}]
+
+
+def test_trace_events_keep_their_fields() -> None:
+    events: list[tuple[str, dict[str, Any]]] = []
+    usage: Any = {"input_tokens": 90, "output_tokens": 4, "total_tokens": 94}
+    last = say("5").model_copy(update={"usage_metadata": usage})
+    run(
+        [call("add", a=2, b=3), last, say("note")],
+        limits=Limits(max_steps=2, reset_at_tokens=80),
+        gate=lambda _: "wrong",
+        emit=lambda name, data: events.append((name, data)),
+    )
+    empty = {"content": "", "tool_calls": 1, "prompt_tokens": 0, "completion_tokens": 0}
+    answer = {"content": "5", "tool_calls": 0, "prompt_tokens": 90, "completion_tokens": 4}
+    assert events == [
+        ("start", {"system": "You add.", "task": "add 2 and 3", "model": "fake"}),
+        ("model", {"step": 1, **empty}),
+        ("tool", {"step": 1, "name": "add", "arguments": {"a": 2, "b": 3}, "ok": True, "output": "5"}),
+        ("model", {"step": 2, **answer}),
+        ("gate", {"step": 2, "feedback": "wrong"}),
+        ("reset", {"step": 2, "prompt_tokens": 90, "note": "note"}),
+        ("stop", {"status": "reset", "reason": "context reached 90 tokens", "steps": 2}),
+    ]
+
+
+def test_a_failed_handoff_note_still_resets() -> None:
+    usage: Any = {"input_tokens": 90, "output_tokens": 0, "total_tokens": 90}
+    full = call("add", a=2, b=3).model_copy(update={"usage_metadata": usage})
+    result, _ = run([full], limits=Limits(reset_at_tokens=80))
+    assert result.status == "reset" and result.answer.startswith("(no handoff note: ")
+
+
+def test_a_run_may_take_more_steps_than_langgraph_allows_by_default() -> None:
+    result, _ = run([call("add", a=1, b=1)] * 60, limits=Limits(max_steps=60))
+    assert result.status == "max_steps" and result.steps == 60

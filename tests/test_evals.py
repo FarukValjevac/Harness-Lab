@@ -8,7 +8,8 @@ from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.evals import EvalConfig, Outcome, load_configs, results_table, run_eval, write_results
 from harness.grading import apply_edits, load_suite
-from harness.model import FakeModel, RateLimited, call, say
+from harness.model import FakeModel, call, say
+from harness.models import RateLimited
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
 from harness.trace import read_trace

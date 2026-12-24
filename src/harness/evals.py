@@ -13,12 +13,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from langchain_core.language_models import BaseChatModel
+
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
 from harness.guides import TaskSpec
 from harness.job import Job
-from harness.model import Model, RateLimited
+from harness.models import RateLimited
 from harness.session import run_job, run_session
 from harness.tools.shell import Runner, make_runner
 from harness.trace import Tracer, read_trace, run_meta
@@ -60,10 +62,11 @@ def run_one(
     task: TaskSpec,
     eval_config: EvalConfig,
     config: Config,
-    model: Model,
+    model: BaseChatModel,
     run_dir: Path,
     runner: Runner,
     session: Callable[..., RunResult] = run_session,
+    reviewer: BaseChatModel | None = None,
 ) -> Outcome:
     started = time.monotonic()
     tracer = Tracer(run_dir, meta=run_meta(config.model()))
@@ -75,6 +78,7 @@ def run_one(
             job,
             config.model_copy(update={"harness": eval_config.harness}),
             model,
+            reviewer=reviewer,
             session=session,
             runner=runner,
             emit=tracer.emit,
@@ -108,12 +112,13 @@ def run_eval(
     suite: Suite,
     configs: list[EvalConfig],
     config: Config,
-    model: Model,
+    model: BaseChatModel,
     out: Path,
     tasks: list[str] | None = None,
     repeat: int = 1,
     runner: Runner | None = None,
     session: Callable[..., RunResult] = run_session,
+    reviewer: BaseChatModel | None = None,
     progress: Callable[[Outcome], None] = lambda _: None,
 ) -> list[Outcome]:
     runner = runner or make_runner(config.sandbox)
@@ -122,7 +127,7 @@ def run_eval(
         for task in suite.tasks(tasks):
             for n in range(1, repeat + 1):
                 run_dir = out / eval_config.name / (task.id if repeat == 1 else f"{task.id}-{n}")
-                outcome = run_one(suite, task, eval_config, config, model, run_dir, runner, session)
+                outcome = run_one(suite, task, eval_config, config, model, run_dir, runner, session, reviewer)
                 outcomes.append(outcome)
                 # saved after every run, so stopping the eval keeps everything finished so far
                 (out / "results.json").write_text(json.dumps([asdict(o) for o in outcomes], indent=1))

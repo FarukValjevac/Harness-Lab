@@ -11,8 +11,9 @@ The same agent and the same results, on LangChain.
 
 Build:
 - `harness/models.py`: one function that builds a chat model for a role from `harness.toml`, for `anthropic`
-  (`langchain-anthropic`, prompt caching on the system prompt), `openrouter` and `openai-compatible` (`ChatOpenAI`
-  with a base URL), and `ollama` (`langchain-ollama`). Roles left out fall back to `worker`. Reads keys from the
+  (`langchain-anthropic`, prompt caching on the system prompt), and `openrouter`, `openai-compatible` and
+  `ollama` (`ChatOpenAI` with a base URL). `langchain-ollama` leaves out parts of the tool schemas, which small models
+  need. Roles left out fall back to `worker`. Reads keys from the
   environment only.
 - `harness/cost.py`: tokens and dollars per call, from the provider's reported cost or from the `[prices]` table in `harness.toml`.
 - The agent loop on `create_agent`; v1's tools as LangChain tools, unchanged in what they allow.

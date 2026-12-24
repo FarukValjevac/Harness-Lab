@@ -2,9 +2,7 @@
 
 Each role has its own model, set in [`harness.toml`](../harness.toml): the `worker` writes the code and the research
 answers, the `reviewer` reviews them, and later phases add the `judge`, the `screener` and the `improver`. A role
-without its own `[models.<role>]` table uses the worker's. Local Ollama is the default and costs nothing. Until the
-agent loop moves to LangChain ([#82](https://github.com/FarukValjevac/Harness-Lab/issues/82)), every role runs on
-the worker's model.
+without its own `[models.<role>]` table uses the worker's. Local Ollama is the default and costs nothing.
 
 ```toml
 [models.worker]

@@ -7,12 +7,14 @@ from typing import Any
 
 import pytest
 from conftest import NestedRepo
+from langchain_core.messages import AIMessage
 
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.guides import TaskSpec
 from harness.job import Job, JobError, commit, discard_changes, git
-from harness.model import FakeModel, Reply, ToolCall, Usage, call, say
+from harness.model import FakeModel, call, say
+from harness.models import RateLimited
 from harness.reviewer import workspace_diff
 from harness.session import memory_context, run_job, run_session
 from harness.tools.base import ToolError
@@ -158,17 +160,18 @@ def test_agent_cannot_touch_job_state_or_git(job: Job) -> None:
         ]
     )
     result = run_session(spec("one"), Workspace(job.root), CONFIG, model, runner=LocalRunner())
-    errors = [m["content"] for m in result.messages if m["role"] == "tool"]
-    assert all("managed by the harness" in e for e in errors)
+    errors = [str(m.content) for m in result.messages if m.type == "tool"]
+    assert len(errors) == 2 and all("managed by the harness" in e for e in errors)
     assert len(json.loads(job.features_file.read_text())) == 2
 
 
-def big(reply: Reply) -> Reply:
-    return Reply(reply.content, reply.tool_calls, Usage(prompt_tokens=9_000))
+def big(reply: AIMessage) -> AIMessage:
+    usage = {"input_tokens": 9_000, "output_tokens": 0, "total_tokens": 9_000}
+    return reply.model_copy(update={"usage_metadata": usage})
 
 
 def test_context_reset_hands_off_to_a_fresh_session(job: Job) -> None:
-    write = Reply(tool_calls=[ToolCall("c", "write_file", {"path": "one.py", "content": "x = 1\n"})])
+    write = call("write_file", path="one.py", content="x = 1\n")
     model = FakeModel(
         [
             big(write),
@@ -526,3 +529,24 @@ def test_start_refuses_when_the_files_cannot_be_committed(tmp_path: Path, blocke
     assert (tmp_path / "app.py").read_text() == "x = 1\n"
     assert not job.state.exists()
     assert log(job) == []
+
+
+REVIEWED = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"reviewer": True})})
+
+
+def test_a_rate_limited_reviewer_pauses_the_job(job: Job) -> None:
+    def limited(_: Any) -> AIMessage:
+        raise RateLimited("daily cap")
+
+    worker = FakeModel([call("write_file", path="one.py", content="x = 1\n"), say("done")])
+    summary = run_job(job, REVIEWED, worker, reviewer=FakeModel([limited]), runner=LocalRunner())
+    assert summary.paused == "daily cap" and not summary.passed and not summary.failed
+    assert job.features()[0].attempts == 0
+
+
+def test_the_reviewer_uses_its_own_model(job: Job) -> None:
+    write = call("write_file", path="one.py", content="x = 1\n")
+    worker, reviewer = FakeModel([write, say("done")]), FakeModel([say('{"verdict": "approve"}')])
+    run_job(job, REVIEWED, worker, reviewer=reviewer, runner=LocalRunner())
+    assert "strict reviewer" in reviewer.calls[0][0]["content"]
+    assert job.features()[0].passes

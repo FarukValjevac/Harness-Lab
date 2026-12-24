@@ -7,6 +7,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from langchain_core.exceptions import ModelError
+from langchain_core.language_models import BaseChatModel
+from langchain_core.tools import tool
+
 from harness import __version__
 from harness.config import CONFIG_FILE, Config, load_config
 from harness.evals import Outcome, eval_dir, load_configs, run_eval, write_results
@@ -14,7 +18,8 @@ from harness.grading import load_suite
 from harness.guides import SpecError, load_task
 from harness.job import STATE_DIR, Job, JobError
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
-from harness.model import Model, ModelError, RateLimited, ToolSpec, create_model
+from harness.models import MissingKeyError, RateLimited, role_model, worker_and_reviewer
+from harness.repair import argument_error, repaired
 from harness.session import run_job
 from harness.tools.base import ToolError
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, run_meta, summarize_trace, write_html
@@ -125,6 +130,15 @@ def settings() -> Config | None:
     return None if CONFIG_FILE.exists() and in_a_job(CONFIG_FILE) else load_config()
 
 
+def chat_models(config: Config, *, reviewed: bool) -> tuple[BaseChatModel, BaseChatModel | None] | None:
+    """The worker's and the reviewer's model, or None after an error message."""
+    try:
+        return worker_and_reviewer(config, reviewed=reviewed)
+    except MissingKeyError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return None
+
+
 def misplaced(workspace: Path, runs: Path) -> str | None:
     """What to change when the agent could reach the harness's settings or traces, else None."""
     if CONFIG_FILE.exists() and depends_on(CONFIG_FILE, workspace):
@@ -149,6 +163,9 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
         return 2
     if (config := settings()) is None or in_a_job(runs):
         return 2
+    if (models := chat_models(config, reviewed=config.harness.reviewer)) is None:
+        return 2
+    model, reviewer = models
     if not resume:
         try:
             job.start([load_task(t) for t in tasks], start_over=start_over)
@@ -156,7 +173,7 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
             print(f"error: {exc}", file=sys.stderr)
             return 2
     tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model()))
-    summary = run_job(job, config, create_model(config.model()), emit=fan_out(console, tracer.emit))
+    summary = run_job(job, config, model, reviewer=reviewer, emit=fan_out(console, tracer.emit))
     print(f"trace: {write_html(tracer.path)}")
     print(f"\npassed: {summary.passed or '-'}  failed: {summary.failed or '-'}  remaining: {summary.remaining or '-'}")
     if summary.paused:
@@ -164,26 +181,22 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
     return 0 if not summary.failed and not summary.remaining else 1
 
 
-PING_TOOL = ToolSpec(
-    "add",
-    "Add two integers and return the sum.",
-    {
-        "type": "object",
-        "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
-        "required": ["a", "b"],
-    },
-)
+@tool
+def add(a: int, b: int) -> int:
+    """Add two integers and return the sum."""
+    return a + b
 
 
-def tool_check(model: Model) -> str | None:
+def tool_check(model: BaseChatModel) -> str | None:
     """None if the model calls a tool when asked to, else what went wrong. The agent works only through tools."""
-    reply = model.chat([{"role": "user", "content": "Use the add tool to add 2 and 3."}], [PING_TOOL])
-    calls = [c for c in reply.tool_calls if c.name == PING_TOOL.name]
+    reply = repaired(model.bind_tools([add]).invoke("Use the add tool to add 2 and 3."), {add.name})
+    calls = [c for c in reply.tool_calls if c["name"] == add.name]
     if not calls:
-        answer = reply.content.strip()[:200] or "(empty reply)"
+        answer = reply.text.strip()[:200] or "(empty reply)"
         return f"the model answered in text instead of calling the tool: {answer}"
-    if calls[0].error or not {"a", "b"} <= calls[0].arguments.keys():
-        return f"the model called the tool with unusable arguments: {calls[0].error or calls[0].arguments}"
+    error = argument_error(reply, calls[0])
+    if error or not {"a", "b"} <= calls[0]["args"].keys():
+        return f"the model called the tool with unusable arguments: {error or calls[0]['args']}"
     return None
 
 
@@ -191,12 +204,12 @@ def ping() -> int:
     if (config := settings()) is None:
         return 2
     print(f"{config.model().provider} · {config.model().model} · {config.model().url()}")
-    model = create_model(config.model())
     try:
-        reply = model.chat([{"role": "user", "content": "Reply with the word OK."}])
-        print(f"model says: {reply.content.strip()[:200]}")
+        model = role_model(config, "worker")
+        reply = model.invoke("Reply with the word OK.")
+        print(f"model says: {reply.text.strip()[:200]}")
         problem = tool_check(model)
-    except ModelError as exc:
+    except (MissingKeyError, ModelError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     if problem:
@@ -216,6 +229,9 @@ def evaluate(args: argparse.Namespace) -> int:
         return 2
     suite = load_suite(args.suite)
     configs = load_configs(args.configs, config.harness, split(args.only))
+    if (models := chat_models(config, reviewed=any(c.harness.reviewer for c in configs))) is None:
+        return 2
+    model, reviewer = models
     out = eval_dir(args.runs, config.model().model)
     print(f"{len(configs)} configs × {len(suite.tasks(split(args.tasks)))} tasks × {args.repeat} · traces in {out}")
 
@@ -231,7 +247,15 @@ def evaluate(args: argparse.Namespace) -> int:
 
     try:
         run_eval(
-            suite, configs, config, create_model(config.model()), out, split(args.tasks), args.repeat, progress=record
+            suite,
+            configs,
+            config,
+            model,
+            out,
+            split(args.tasks),
+            args.repeat,
+            reviewer=reviewer,
+            progress=record,
         )
     except KeyboardInterrupt:
         print(f"\nstopped after {len(finished)} runs")

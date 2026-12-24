@@ -7,13 +7,11 @@
 
 import shutil
 import tomllib
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 from harness.citations import SOURCE_LINE, check_citations, clean_url
 from harness.guides import TaskSpec, load_task
-from harness.tools.base import ToolError
 from harness.tools.shell import Runner
 from harness.tools.web import PageCache, web_tools
 
@@ -95,10 +93,8 @@ def grade_research(suite: Suite, task: TaskSpec, answer: str, fetch: PageCache |
     cache = fetch or PageCache()
     if fetch is None:
         tools = {t.name: t for t in web_tools(cache)}
-        fetch_page = tools["fetch_page"]
         for _, url in SOURCE_LINE.findall(answer):
-            with suppress(ToolError):  # an unreachable source fails the citation check below
-                fetch_page.run(fetch_page.args(url=clean_url(url)))
+            tools["fetch_page"].invoke({"url": clean_url(url)})  # an unreachable source fails the check below
     cited = check_citations(answer, cache)
     if not cited.ok:
         return Grade(False, f"citations: {cited.report.splitlines()[0]}")

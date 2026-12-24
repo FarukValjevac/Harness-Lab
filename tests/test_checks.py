@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from conftest import call_tool
 
 from harness.agent import run_agent
 from harness.checks import (
@@ -12,8 +13,7 @@ from harness.checks import (
     load_import_rules,
     standard_checks,
 )
-from harness.model import FakeModel, ToolCall, call, say
-from harness.tools import Toolbox
+from harness.model import FakeModel, call, say
 from harness.tools.files import Workspace, file_tools
 from harness.tools.shell import LocalRunner, Outcome
 
@@ -68,19 +68,19 @@ def test_agent_cannot_finish_while_checks_fail(ws: Workspace) -> None:
     runner = Scripted(Outcome(1, "1 failed"), Outcome(0, "1 passed"))
     checks = [CommandCheck("pytest", ["pytest"], ws, runner)]
     model = FakeModel([say("done"), call("list_files"), say("done now")])
-    result = run_agent("t", model=model, tools=Toolbox(file_tools(ws)), system="s", gate=checks_gate(checks))
+    result = run_agent("t", model=model, tools=file_tools(ws), system="s", gate=checks_gate(checks))
     assert result.ok and result.answer == "done now"
     feedback = model.calls[1][-1]["content"]
     assert "## pytest failed\n1 failed" in feedback and feedback.startswith("Your work is not done yet")
 
 
 def test_fast_checks_run_after_each_edit(ws: Workspace) -> None:
-    tools = Toolbox(check_after_edit(file_tools(ws), [ImportRuleCheck(ws)]))
-    ok = tools.execute(ToolCall("c", "write_file", {"path": "src/shop/domain/a.py", "content": "x = 1\n"}))
-    assert ok.text.endswith("(checks after edit: imports ok)")
-    bad = tools.execute(ToolCall("c", "write_file", {"path": "src/shop/domain/b.py", "content": "import httpx\n"}))
-    assert "must not import httpx" in bad.text
-    assert "checks after edit" not in tools.execute(ToolCall("c", "list_files", {})).text
+    tools = check_after_edit(file_tools(ws), [ImportRuleCheck(ws)])
+    ok = call_tool(tools, "write_file", path="src/shop/domain/a.py", content="x = 1\n")
+    assert ok.endswith("(checks after edit: imports ok)")
+    bad = call_tool(tools, "write_file", path="src/shop/domain/b.py", content="import httpx\n")
+    assert "must not import httpx" in bad
+    assert "checks after edit" not in call_tool(tools, "list_files")
 
 
 def test_standard_checks_by_name(ws: Workspace) -> None:

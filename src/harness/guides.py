@@ -8,9 +8,10 @@ import tomllib
 from pathlib import Path
 from typing import Literal
 
+from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from harness.tools.base import Tool, ToolError
+from harness.tools.base import ToolError, make_tool
 from harness.tools.files import Workspace
 
 Kind = Literal["code", "research"]
@@ -104,11 +105,11 @@ class DocArgs(BaseModel):
     name: str = Field(description="Document name, as listed in the system prompt")
 
 
-def doc_tool(ws: Workspace) -> Tool:
-    def read_doc(a: DocArgs) -> str:
+def doc_tool(ws: Workspace) -> StructuredTool:
+    def read_doc(name: str) -> str:
         docs = available_docs(ws)
-        if a.name.removesuffix(".md") not in docs:
-            raise ToolError(f"no document '{a.name}'. Available: {', '.join(docs) or 'none'}")
-        return (docs_dir(ws) / f"{a.name.removesuffix('.md')}.md").read_text()
+        if name.removesuffix(".md") not in docs:
+            raise ToolError(f"no document '{name}'. Available: {', '.join(docs) or 'none'}")
+        return (docs_dir(ws) / f"{name.removesuffix('.md')}.md").read_text()
 
-    return Tool("read_doc", "Read a project document from docs/ by name.", DocArgs, read_doc)
+    return make_tool("read_doc", "Read a project document from docs/ by name.", DocArgs, read_doc)

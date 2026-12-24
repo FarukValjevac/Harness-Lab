@@ -5,9 +5,10 @@ import re
 import stat
 from pathlib import Path
 
+from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from harness.tools.base import Tool, ToolError
+from harness.tools.base import ToolError, make_tool
 
 SKIP_DIRS = {".git", ".harness", ".venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache", "node_modules"}
 PROTECTED = {".git", ".harness"}
@@ -97,65 +98,64 @@ class SearchArgs(BaseModel):
     path: str = Field(".", description="File or directory to search in")
 
 
-def file_tools(ws: Workspace) -> list[Tool]:
+def file_tools(ws: Workspace) -> list[StructuredTool]:
     def existing_file(path: str) -> Path:
         target = ws.resolve(path)
         if not target.is_file():
             raise ToolError(f"no such file: {path}")
         return target
 
-    def read_file(a: ReadArgs) -> str:
-        lines = existing_file(a.path).read_text(errors="replace").splitlines()
-        end = min(len(lines), a.start_line - 1 + a.max_lines)
-        body = "\n".join(lines[a.start_line - 1 : end])
+    def read_file(path: str, start_line: int, max_lines: int) -> str:
+        lines = existing_file(path).read_text(errors="replace").splitlines()
+        end = min(len(lines), start_line - 1 + max_lines)
+        body = "\n".join(lines[start_line - 1 : end])
         more = f" — {len(lines) - end} more, use start_line={end + 1}" if end < len(lines) else ""
-        return f"{a.path} (lines {a.start_line}-{end} of {len(lines)}{more})\n{body}"
+        return f"{path} (lines {start_line}-{end} of {len(lines)}{more})\n{body}"
 
-    def write_file(a: WriteArgs) -> str:
-        target = ws.resolve(a.path)
+    def write_file(path: str, content: str) -> str:
+        target = ws.resolve(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(a.content)
+        target.write_text(content)
         ws.changed.add(ws.relative(target))
-        return f"wrote {len(a.content.splitlines())} lines to {a.path}"
+        return f"wrote {len(content.splitlines())} lines to {path}"
 
-    def edit_file(a: EditArgs) -> str:
-        target = existing_file(a.path)
+    def edit_file(path: str, old: str, new: str) -> str:
+        target = existing_file(path)
         text = target.read_text()
-        count = text.count(a.old) if a.old else 0
+        count = text.count(old) if old else 0
         if count == 0:
             lines = text.splitlines()
             shown = "\n".join(lines[:SHOW_ON_MISS])
             more = f"\n… {len(lines) - SHOW_ON_MISS} more lines" if len(lines) > SHOW_ON_MISS else ""
             raise ToolError(
-                f"the text to replace was not found in {a.path}. Copy it exactly from the current content:\n"
-                f"{shown}{more}"
+                f"the text to replace was not found in {path}. Copy it exactly from the current content:\n{shown}{more}"
             )
         if count > 1:
-            raise ToolError(f"the text to replace occurs {count} times in {a.path}; include more context")
-        target.write_text(text.replace(a.old, a.new, 1))
+            raise ToolError(f"the text to replace occurs {count} times in {path}; include more context")
+        target.write_text(text.replace(old, new, 1))
         ws.changed.add(ws.relative(target))
-        return f"edited {a.path}"
+        return f"edited {path}"
 
-    def list_files(a: ListArgs) -> str:
-        files = [ws.relative(p) for p in ws.files(ws.resolve(a.path))]
+    def list_files(path: str) -> str:
+        files = [ws.relative(p) for p in ws.files(ws.resolve(path))]
         if not files:
             return "no files"
         extra = f"\n… and {len(files) - MAX_LIST} more" if len(files) > MAX_LIST else ""
         return "\n".join(files[:MAX_LIST]) + extra
 
-    def search(a: SearchArgs) -> str:
+    def search(pattern: str, path: str) -> str:
         try:
-            regex = re.compile(a.pattern)
+            regex = re.compile(pattern)
         except re.error as exc:
             raise ToolError(f"invalid regular expression: {exc}") from None
         matches = []
-        for path in ws.files(ws.resolve(a.path)):
+        for file in ws.files(ws.resolve(path)):
             try:
-                lines = path.read_text().splitlines()
+                lines = file.read_text().splitlines()
             except UnicodeDecodeError:
                 continue
             matches += [
-                f"{ws.relative(path)}:{n}: {line.strip()}" for n, line in enumerate(lines, 1) if regex.search(line)
+                f"{ws.relative(file)}:{n}: {line.strip()}" for n, line in enumerate(lines, 1) if regex.search(line)
             ]
         if not matches:
             return "no matches"
@@ -163,9 +163,9 @@ def file_tools(ws: Workspace) -> list[Tool]:
         return "\n".join(matches[:MAX_MATCHES]) + extra
 
     return [
-        Tool("read_file", "Read a text file from the workspace.", ReadArgs, read_file),
-        Tool("write_file", "Create or overwrite a file with the given content.", WriteArgs, write_file),
-        Tool("edit_file", "Replace one exact, unique piece of text in a file.", EditArgs, edit_file),
-        Tool("list_files", "List files in a workspace directory.", ListArgs, list_files),
-        Tool("search", "Search files for a regular expression; returns file:line: text.", SearchArgs, search),
+        make_tool("read_file", "Read a text file from the workspace.", ReadArgs, read_file),
+        make_tool("write_file", "Create or overwrite a file with the given content.", WriteArgs, write_file),
+        make_tool("edit_file", "Replace one exact, unique piece of text in a file.", EditArgs, edit_file),
+        make_tool("list_files", "List files in a workspace directory.", ListArgs, list_files),
+        make_tool("search", "Search files for a regular expression; returns file:line: text.", SearchArgs, search),
     ]

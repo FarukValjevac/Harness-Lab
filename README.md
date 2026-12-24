@@ -10,7 +10,7 @@ A small, readable agent harness that makes a free local model do real work, and 
 
 > **Agent = model + harness.** The model writes the code. The harness decides what the model sees, what it may do, how its work is checked, and what happens when it goes wrong. This repository is about the harness.
 
-Everything runs on your own machine with free tools: a 3B coding model in [Ollama](https://ollama.com), a Docker sandbox, plain Python. No API keys needed (free hosted APIs are optional, see [Models](#models)), an agent loop written by hand, about 3,000 lines you can read in an afternoon.
+Everything runs on your own machine with free tools: a 3B coding model in [Ollama](https://ollama.com), a Docker sandbox, plain Python. No API keys needed (free hosted APIs are optional, see [Models](#models)), an agent loop on LangChain's `create_agent`, about 3,000 lines you can read in an afternoon.
 
 ## Why
 
@@ -24,7 +24,7 @@ The [evals](#results) compare the bare model with the full harness, and with the
 
 ## What's next: v2
 
-v1 showed that a harness makes a weak model do real work. v2 asks the next two questions: does the harness still matter when the model is strong, and which parts? And can the harness improve itself, safely? **v2 is in progress.** Two first pieces are in the code, though `harness run` doesn't use them yet: `harness.models` builds a LangChain chat model for each role, and `harness.parts` holds the first parts as middleware ([example](examples/drop_in.py)). The plan:
+v1 showed that a harness makes a weak model do real work. v2 asks the next two questions: does the harness still matter when the model is strong, and which parts? And can the harness improve itself, safely? **v2 is in progress.** The first pieces are in the code: the agent runs on LangChain's `create_agent`, `harness.models` builds a chat model for each role, and `harness.parts` holds the first parts as middleware ([example](examples/drop_in.py)). The plan:
 
 - **Any model, one per role.** Claude, OpenRouter or a free local model, chosen for the worker, the reviewer, the judge, the screener and the improver. Built on LangChain and LangGraph.
 - **Parts you can reuse.** Guides, checks, reviewer, citations, loop breaker, context reset, budget and screener as LangChain middleware you can drop into your own agent.
@@ -110,9 +110,8 @@ The first command in the sandbox builds a small Docker image with pytest, ruff a
 ## Models
 
 Local Ollama is the default. The `[models.worker]` table in `harness.toml` can also name a model from Anthropic,
-OpenRouter or any OpenAI-compatible server. For now every role runs on the worker's model: tables for other roles, such
-as `[models.reviewer]`, are read but not used until the agent loop moves to LangChain
-([#82](https://github.com/FarukValjevac/Harness-Lab/issues/82)). To try a model without changing the file:
+OpenRouter or any OpenAI-compatible server, and a `[models.reviewer]` table gives the reviewer its own model. To try a
+model without changing the file:
 
 ```sh
 HARNESS_PROVIDER=openrouter HARNESS_MODEL=<model id> OPENROUTER_API_KEY=... uv run harness ping
@@ -143,6 +142,7 @@ The ablations (one part switched off at a time), what the runs show and what the
 - Web tools only fetch public http(s) addresses, and check every redirect again, so the agent cannot reach your machine or local network.
 - Every workspace gets its own git repository; the harness never commits to or resets a repository it does not own. Its automatic commits do not run your git hooks, and it does not look inside repositories nested in the workspace.
 - Traces never contain tokens or keys.
+- LangChain uploads every run to LangSmith, including the task and the workspace text the agent reads, when LangSmith tracing is switched on in the environment (such as `LANGSMITH_TRACING=true`). The harness's removal of tokens and keys covers only its own traces, not these uploads. Leave those variables unset to keep runs on your machine.
 - With a hosted provider, everything the agent sends leaves your machine: the task, the files it reads and command output. Some free tiers may use that data to train their models. Use hosted providers only for code you are allowed to share, and check the provider's terms.
 
 `sandbox.kind = "local"` runs commands directly on your machine without isolation. Only use it with models you trust.
