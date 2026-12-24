@@ -35,6 +35,30 @@ only, never from `harness.toml`.
 
 Pick the model id from the provider's model list, and choose one that supports tool calling: the agent works only through tools. Free tiers come with per-minute and daily request limits that change often; the provider's console shows the current ones. Hosted models have far bigger context windows than a local 3B model, so raise `context_tokens` in `harness.toml` to match, or the harness hands off to a fresh session after a few thousand tokens.
 
+## Prices
+
+Every model call is recorded in the trace with its model, tokens and dollars, and `harness trace` shows the total.
+The dollars come from, in this order:
+
+1. $0 for Ollama;
+2. what the provider reports for the call. OpenRouter does; if you use your own provider key there, this may be only
+   OpenRouter's fee;
+3. the `[prices]` table in `harness.toml`, in dollars per million input and output tokens. The key is the model id
+   from the model's table. You keep it current:
+
+   ```toml
+   [prices."<model id>"]
+   input = <dollars>    # fill in the provider's current prices
+   output = <dollars>
+   ```
+
+A model that none of these covers has an unknown cost, not $0, and so has a reply from which the provider left out the
+token counts. The total then says how many calls it leaves out. A local server on `openai-compatible` needs a table
+with zeros to count as $0.
+
+Costs from the table count cached input tokens at the full input price. Anthropic charges less for reading its prompt
+cache and more for writing it, so there the table gives an estimate and the provider's bill is the real number.
+
 ## Context window
 
 Ollama loads models with 4,096 tokens by default and silently drops the start of longer prompts, including the instructions. The harness hands off to a fresh session at 75% of `context_tokens`. To give the model more room, raise both:

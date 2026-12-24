@@ -49,6 +49,8 @@ class Patient(BaseChatModel):
 
     endpoint: str
     max_wait_s: float
+    free: bool = False
+    """Runs on this machine: no call costs anything."""
 
     def _generate(
         self,

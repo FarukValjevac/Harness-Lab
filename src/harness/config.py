@@ -4,9 +4,9 @@ import os
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 Provider = Literal["anthropic", "openrouter", "ollama", "openai-compatible"]
 Role = Literal["worker", "reviewer", "improver", "judge", "screener"]
@@ -54,6 +54,16 @@ class ModelConfig(Strict):
     def api_key(self, env: Mapping[str, str] = os.environ) -> str | None:
         name = self.key_env()
         return env.get(name) if name else None
+
+
+Dollars = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
+class Price(Strict):
+    """What a hosted model costs, in dollars per million tokens."""
+
+    input: Dollars
+    output: Dollars
 
 
 DEFAULT_ALLOW = [
@@ -116,6 +126,8 @@ class HarnessConfig(Strict):
 class Config(Strict):
     models: dict[Role, ModelConfig] = {"worker": ModelConfig()}
     """One model per role. A role left out uses the worker's model."""
+    prices: dict[str, Price] = {}
+    """Per model id, for providers that do not report what a call cost."""
     sandbox: SandboxConfig = SandboxConfig()
     harness: HarnessConfig = HarnessConfig()
 

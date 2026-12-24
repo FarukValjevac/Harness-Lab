@@ -8,12 +8,12 @@ import json
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from harness.guides import Kind
 from harness.job import KEEP_OUT_OF_NESTED, git, owns_repo, stage
@@ -41,6 +41,8 @@ MAX_DIFF_CHARS = 12_000
 class Review:
     verdict: Literal["approve", "reject"]
     reasons: list[str] = field(default_factory=list)
+    reply: AIMessage | None = None
+    """The model's reply that was read, to record what the review cost."""
 
     @property
     def approved(self) -> bool:
@@ -81,11 +83,12 @@ def review(model: BaseChatModel, kind: Kind, task: str, work: str) -> Review:
         HumanMessage(f"# Task\n{task}\n\n# Submitted work\n{work or '(no changes)'}"),
     ]
     try:
-        return parse_review(model.invoke(messages).text)
+        reply = model.invoke(messages)
     except RateLimited:
         raise  # pauses the job; as a rejection the work would pass unreviewed in the end
     except ModelError as exc:
         return Review("reject", [f"The reviewer could not be reached ({exc})."])
+    return replace(parse_review(reply.text), reply=reply)
 
 
 def workspace_diff(ws: Workspace) -> str:

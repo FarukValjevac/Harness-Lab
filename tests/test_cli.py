@@ -159,7 +159,7 @@ def test_trace_prints_summary_line_and_html_path(tmp_path: Path, capsys: pytest.
     assert main(["trace", str(run_dir)]) == 0
     lines = capsys.readouterr().out.strip().splitlines()
     assert lines == [
-        "2 model calls · 2 tool calls (1 failed) · 320 tokens · 8s",
+        "2 model calls · 2 tool calls (1 failed) · 320 tokens · unknown cost · 8s",
         str(run_dir / "trace.html"),
     ]
     page = (run_dir / "trace.html").read_text()

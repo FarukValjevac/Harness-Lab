@@ -123,6 +123,21 @@ def _pre(text: Any) -> str:
     return f"<pre>{html.escape(str(text))}</pre>"
 
 
+def _dollars(cost: float | None) -> str:
+    if cost is None:
+        return "unknown cost"
+    return "under $0.0001" if 0 < cost < 0.0001 else f"${cost:.4f}"
+
+
+def _call(record: dict[str, Any]) -> str:
+    """The model call behind an event, for its headline. Older traces have none."""
+    if not (call := record.get("call")):
+        return ""
+    prompt, completion = call["prompt_tokens"], call["completion_tokens"]
+    tokens = "unknown tokens" if prompt is None else f"{prompt}+{completion} tokens"
+    return f" · {html.escape(str(call['model']))} · {tokens} · {_dollars(call['cost'])}"
+
+
 def _row(record: dict[str, Any]) -> tuple[str, str, str]:
     """(css class, headline, details html)."""
     e = record["event"]
@@ -142,9 +157,9 @@ def _row(record: dict[str, Any]) -> tuple[str, str, str]:
     if e == "feature":
         return "info", f"feature <b>{html.escape(record['id'])}</b>: {html.escape(record['goal'])}", ""
     if e == "model":
-        tokens = f"{record.get('prompt_tokens', 0)}+{record.get('completion_tokens', 0)} tokens"
+        call = _call(record) or f" · {record.get('prompt_tokens', 0)}+{record.get('completion_tokens', 0)} tokens"
         text = record.get("content") or ""
-        return "", f"step {record['step']} · model · {tokens}", _pre(text) if text.strip() else ""
+        return "", f"step {record['step']} · model{call}", _pre(text) if text.strip() else ""
     if e == "tool":
         args = ", ".join(f"{k}={json.dumps(v, ensure_ascii=False)[:80]}" for k, v in record["arguments"].items())
         return (
@@ -161,7 +176,7 @@ def _row(record: dict[str, Any]) -> tuple[str, str, str]:
         reasons = "\n".join(f"- {r}" for r in record["reasons"])
         return (
             "ok" if record["verdict"] == "approve" else "bad",
-            f"review: {record['verdict']}",
+            f"review: {record['verdict']}{_call(record)}",
             _pre(reasons) if reasons else "",
         )
     if e == "review_passthrough":
@@ -169,7 +184,7 @@ def _row(record: dict[str, Any]) -> tuple[str, str, str]:
     if e in ("gate", "stuck"):
         return "warn", e, _pre(record.get("feedback", f"repeated a failing call {record.get('repeats')} times"))
     if e == "reset":
-        return "warn", f"context reset at {record['prompt_tokens']} tokens", _pre(record["note"])
+        return "warn", f"context reset at {record['prompt_tokens']} tokens{_call(record)}", _pre(record["note"])
     if e == "stop":
         return (
             "ok" if record["status"] == "done" else "bad",
@@ -185,13 +200,22 @@ class TraceSummary:
     tool_calls: int
     failed_tool_calls: int
     tokens: int
+    cost: float
+    """Dollars of the calls whose cost is known."""
+    unknown_costs: int
+    """Model calls whose cost is not known."""
     duration_s: float
 
-    def parts(self) -> tuple[str, str, str, str]:
+    def parts(self) -> tuple[str, ...]:
+        cost = _dollars(self.cost)
+        if self.unknown_costs:
+            known = self.unknown_costs < self.model_calls
+            cost = f"{cost} + {self.unknown_costs} calls of unknown cost" if known else _dollars(None)
         return (
             f"{self.model_calls} model calls",
             f"{self.tool_calls} tool calls ({self.failed_tool_calls} failed)",
             f"{self.tokens} tokens",
+            cost,
             f"{self.duration_s:.0f}s",
         )
 
@@ -200,13 +224,17 @@ class TraceSummary:
 
 
 def summarize_trace(records: Iterable[dict[str, Any]]) -> TraceSummary:
+    """Counts every model call: the worker's, the reviewer's and those for handoff notes."""
     items = list(records)
-    model_calls = sum(1 for r in items if r["event"] == "model")
+    # older traces have the worker's tokens in the event itself, and no costs
+    calls = [r.get("call") or r for r in items if r["event"] == "model" or r.get("call")]
+    costs = [c.get("cost") for c in calls]
+    known = [cost for cost in costs if cost is not None]
     tools = [r for r in items if r["event"] == "tool"]
     failed = sum(not t["ok"] for t in tools)
-    tokens = sum(r.get("prompt_tokens", 0) + r.get("completion_tokens", 0) for r in items if r["event"] == "model")
+    tokens = sum((c.get("prompt_tokens") or 0) + (c.get("completion_tokens") or 0) for c in calls)
     duration_s = float(items[-1]["elapsed_s"]) if items else 0.0
-    return TraceSummary(model_calls, len(tools), failed, tokens, duration_s)
+    return TraceSummary(len(calls), len(tools), failed, tokens, sum(known), len(costs) - len(known), duration_s)
 
 
 def render_html(records: Iterable[dict[str, Any]], title: str, summary: TraceSummary | None = None) -> str:

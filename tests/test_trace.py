@@ -113,7 +113,7 @@ def test_summarize_trace_matches_html_header() -> None:
         {"event": "model", "step": 2, "prompt_tokens": 200, "completion_tokens": 50, "elapsed_s": 12.4},
     ]
     summary = summarize_trace(records)
-    assert summary.line() == "2 model calls · 2 tool calls (1 failed) · 400 tokens · 12s"
+    assert summary.line() == "2 model calls · 2 tool calls (1 failed) · 400 tokens · unknown cost · 12s"
     page = render_html(records, "t", summary=summary)
     for part in summary.parts():
         assert f"<span>{part}</span>" in page
