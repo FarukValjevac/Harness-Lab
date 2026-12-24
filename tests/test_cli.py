@@ -122,7 +122,7 @@ def test_a_reviewer_that_is_off_needs_no_key(ws: Path, monkeypatch: pytest.Monke
 
 
 def test_the_command_line_starts_without_a_provider_sdk() -> None:
-    sdks = {"anthropic", "openai", "ollama", "langchain_anthropic", "langchain_openai", "langchain_ollama"}
+    sdks = {"anthropic", "openai", "langchain_anthropic", "langchain_openai"}
     code = f"import sys, harness.cli; print(sorted({sdks} & sys.modules.keys()))"
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "[]"

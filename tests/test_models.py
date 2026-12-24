@@ -9,7 +9,6 @@ import pytest
 from langchain_anthropic import ChatAnthropic
 from langchain_core.exceptions import ModelError
 from langchain_core.messages import AIMessage
-from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
@@ -24,7 +23,7 @@ from harness.models import (
     worker_and_reviewer,
 )
 from harness.repair import argument_error, repaired
-from harness.tools.files import WriteArgs
+from harness.tools.files import ReadArgs, WriteArgs
 
 KEYS = {"ANTHROPIC_API_KEY": "a-key", "OPENROUTER_API_KEY": "o-key", "LOCAL_KEY": "l-key"}
 
@@ -62,8 +61,8 @@ def test_openai_compatible_without_a_key_variable_needs_no_key() -> None:
 
 def test_ollama_runs_locally_without_a_key() -> None:
     model = chat_model(ModelConfig(provider="ollama", model="harness-coder", max_tokens=700), {})
-    assert isinstance(model, ChatOllama)
-    assert model.model == "harness-coder" and model.num_predict == 700
+    assert isinstance(model, ChatOpenAI)
+    assert model.model_name == "harness-coder" and model.openai_api_base == "http://localhost:11434/v1"
 
 
 @pytest.mark.parametrize(
@@ -93,7 +92,7 @@ def test_a_role_without_a_table_falls_back_to_the_worker() -> None:
     )
     assert isinstance(role_model(config, "reviewer", KEYS), ChatAnthropic)
     judge = role_model(config, "judge", KEYS)
-    assert isinstance(judge, ChatOllama) and judge.model == "small"
+    assert isinstance(judge, ChatOpenAI) and judge.model_name == "small"
 
 
 def test_a_reviewer_without_a_table_shares_the_workers_client() -> None:
@@ -188,6 +187,20 @@ def test_json_arguments_that_are_no_object_become_an_error(ask: Ask, arguments: 
 def test_unexpected_response_raises_model_error(ask: Ask, body: Any) -> None:
     with pytest.raises(ModelError, match="unexpected response"):
         ask(lambda _: httpx2.Response(200, json=body))
+
+
+def test_the_model_sees_a_tools_whole_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Small models call tools wrong when the defaults and limits are missing."""
+    sent: list[dict[str, Any]] = []
+
+    def handler(_: Any, request: httpx2.Request) -> httpx2.Response:
+        sent.extend(json.loads(request.read())["tools"])
+        return completion({"content": "ok"})
+
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", handler)
+    chat_model(ModelConfig(), {}).bind_tools([ReadArgs]).invoke("x")
+    schema = sent[0]["function"]["parameters"]["properties"]["max_lines"]
+    assert schema["default"] == 400 and schema["maximum"] == 2000 and schema["minimum"] == 1
 
 
 def test_sends_tools_and_auth_header(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -293,62 +306,3 @@ def test_retry_after_accepts_seconds_and_http_dates() -> None:
     assert retry_after(headers("Wed, 21 Oct 2015 07:28:30 GMT"), now=lambda: 1445412480.0) == 30.0
     assert retry_after(headers("soon")) is None
     assert retry_after(httpx.Headers()) is None
-
-
-@pytest.fixture
-def ask_ollama(monkeypatch: pytest.MonkeyPatch, clock: Clock) -> Callable[..., AIMessage]:
-    def ask(handler: Callable[[httpx.Request], httpx.Response], **config: Any) -> AIMessage:
-        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda _, request: handler(request))
-        return chat_model(ModelConfig(**config), KEYS).invoke("x")
-
-    return ask
-
-
-@pytest.mark.parametrize("base_url", [None, "http://localhost:11434", "http://localhost:11434/v1"])
-def test_ollama_keeps_text_arguments_that_hold_json(ask_ollama: Ask, base_url: str | None) -> None:
-    arguments = {"path": "a.json", "content": '{"a": 1}'}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == "http://localhost:11434/api/chat"
-        calls = [{"function": {"name": "write_file", "arguments": arguments}}]
-        return ollama_answer({"tool_calls": calls})
-
-    reply = ask_ollama(handler, base_url=base_url)
-    assert reply.tool_calls[0]["args"] == arguments
-    assert reply.usage_metadata is not None and reply.usage_metadata["input_tokens"] == 7
-
-
-def test_ollama_failures_are_model_errors(ask_ollama: Ask, clock: Clock) -> None:
-    def refuse(_: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused")
-
-    with pytest.raises(ModelError, match="cannot reach http://localhost:11434/v1"):
-        ask_ollama(refuse)
-    assert clock.sleeps == [1.0, 2.0]
-    with pytest.raises(ModelError, match="404"):
-        ask_ollama(lambda _: httpx.Response(404, text="model not found"))
-    with pytest.raises(RateLimited, match="over max_wait_s"):
-        ask_ollama(lambda _: httpx.Response(429, text="slow down"), max_wait_s=1)
-
-
-def ollama_answer(message: dict[str, Any]) -> httpx.Response:
-    done = {"done": True, "done_reason": "stop", "prompt_eval_count": 7, "eval_count": 3}
-    return httpx.Response(200, json={"model": "m", "message": {"role": "assistant", "content": "", **message}, **done})
-
-
-@pytest.mark.parametrize(("key_env", "sent"), [("LOCAL_KEY", "Bearer l-key"), (None, None)])
-def test_ollama_sends_a_configured_key(ask_ollama: Ask, key_env: str | None, sent: str | None) -> None:
-    seen: list[str | None] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request.headers.get("authorization"))
-        return ollama_answer({"content": "ok"})
-
-    ask_ollama(handler, api_key_env=key_env)
-    assert seen == [sent]
-
-
-def test_ollama_waits_as_long_as_retry_after_says(ask_ollama: Ask, clock: Clock) -> None:
-    responses = iter([httpx.Response(429, headers={"Retry-After": "7"}), ollama_answer({"content": "ok"})])
-    assert ask_ollama(lambda _: next(responses)).content == "ok"
-    assert clock.sleeps == [7.0]

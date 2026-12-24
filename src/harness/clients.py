@@ -4,10 +4,9 @@
 import email.utils
 import json
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
-import httpx
 from langchain_anthropic import ChatAnthropic
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.exceptions import ModelConnectionError, ModelError, ModelTimeoutError
@@ -15,7 +14,6 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.messages.tool import invalid_tool_call
 from langchain_core.outputs import ChatResult
-from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 
 from harness.models import RateLimited
@@ -64,9 +62,7 @@ class Patient(BaseChatModel):
                 return super()._generate(messages, stop, run_manager, **kwargs)  # type: ignore[safe-super]
             except Exception as exc:  # the clients raise many types, also for an answer they cannot read
                 status = getattr(exc, "status_code", 0)
-                # Ollama's client raises its own error while it handles the one that has the response
-                response = getattr(exc, "response", getattr(exc.__context__, "response", None))
-                asked = retry_after(getattr(response, "headers", {}))
+                asked = retry_after(getattr(getattr(exc, "response", None), "headers", {}))
                 if status == 429:  # rate limited: wait as long as the provider asks, within limits
                     wait = asked or RATE_LIMIT_BACKOFF_S * 2**rate_limited
                     if wait > self.max_wait_s:
@@ -95,24 +91,17 @@ class Patient(BaseChatModel):
                 self.rate_limiter.acquire(blocking=True)
 
 
-UNREACHABLE = (ModelConnectionError, ModelTimeoutError, ConnectionError, httpx.TransportError)
+UNREACHABLE = (ModelConnectionError, ModelTimeoutError)
 
 
 class PatientAnthropic(Patient, ChatAnthropic):
     """Claude, through Anthropic's own API."""
 
 
-class PatientOllama(Patient, ChatOllama):
-    def _create_chat_stream(self, *args: Any, **kwargs: Any) -> Iterator[Any]:
-        """As one JSON text the arguments stay as they are; else text that holds JSON, such as a file, is parsed."""
-        part: Any
-        for part in super()._create_chat_stream(*args, **kwargs):
-            for call in part["message"].get("tool_calls") or []:
-                call["function"]["arguments"] = json.dumps(dict(call["function"]["arguments"]))
-            yield part
-
-
 class PatientOpenAI(Patient, ChatOpenAI):
+    """Every other provider. Ollama too: its own client drops defaults and limits from the tools it describes,
+    and a small model then calls them wrong."""
+
     def _create_chat_result(self, response: Any, generation_info: dict[str, Any] | None = None) -> ChatResult:
         """Arguments that are no JSON object end the run or get lost; as an invalid call the agent reads the error."""
         invalid = []
