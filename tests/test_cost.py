@@ -54,7 +54,7 @@ def test_a_reported_zero_is_free(monkeypatch: pytest.MonkeyPatch) -> None:
     assert record(monkeypatch, completion({**TOKENS, "cost": 0}), **OPENROUTER)["cost"] == 0
 
 
-@pytest.mark.parametrize("usage", [TOKENS, {**TOKENS, "cost": None}])
+@pytest.mark.parametrize("usage", [TOKENS, {**TOKENS, "cost": None}, {**TOKENS, "cost": {"total": 1}}])
 def test_without_a_reported_cost_the_table_counts(monkeypatch: pytest.MonkeyPatch, usage: dict[str, Any]) -> None:
     assert record(monkeypatch, completion(usage), **OPENAI)["cost"] == pytest.approx(0.003)
 
@@ -64,9 +64,21 @@ def test_a_model_missing_from_the_table_has_an_unknown_cost(monkeypatch: pytest.
     assert unknown["cost"] is None and unknown["prompt_tokens"] == 1000
 
 
-def test_a_reply_without_token_counts_has_an_unknown_cost(monkeypatch: pytest.MonkeyPatch) -> None:
+NO_COUNTS: list[dict[str, Any] | None] = [
+    None,
+    {},
+    {"total_tokens": 1100},
+    {"prompt_tokens": None, "completion_tokens": None},
+    {"prompt_tokens": 0, "completion_tokens": 0},
+]
+
+
+@pytest.mark.parametrize("usage", NO_COUNTS)
+def test_a_reply_without_token_counts_has_an_unknown_cost(
+    monkeypatch: pytest.MonkeyPatch, usage: dict[str, Any] | None
+) -> None:
     expected = {"model": "m", "prompt_tokens": None, "completion_tokens": None, "cost": None}
-    assert record(monkeypatch, completion(None), **OPENAI) == expected
+    assert record(monkeypatch, completion(usage), **OPENAI) == expected
 
 
 def test_ollama_is_free_also_with_a_price(monkeypatch: pytest.MonkeyPatch) -> None:

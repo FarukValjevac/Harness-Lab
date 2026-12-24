@@ -40,7 +40,8 @@ Pick the model id from the provider's model list, and choose one that supports t
 Every model call is recorded in the trace with its model, tokens and dollars, and `harness trace` shows the total.
 The dollars come from, in this order:
 
-1. what the provider reports for the call (OpenRouter does);
+1. what the provider reports for the call. OpenRouter does; if you use your own provider key there, this may be only
+   OpenRouter's fee;
 2. $0 for Ollama;
 3. the `[prices]` table in `harness.toml`, in dollars per million input and output tokens. The key is the model id
    from the model's table. You keep it current:
