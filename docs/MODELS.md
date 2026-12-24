@@ -72,7 +72,14 @@ cache and more for writing it, so there the table gives an estimate and the prov
 Ollama loads models with 4,096 tokens by default and silently drops the start of longer prompts, including the instructions. The harness hands off to a fresh session at 75% of `context_tokens`. To give the model more room, raise both:
 
 ```sh
+# Mac
 launchctl setenv OLLAMA_CONTEXT_LENGTH 8192 && brew services restart ollama
+
+# Linux with systemd
+sudo mkdir -p /etc/systemd/system/ollama.service.d
+printf '[Service]\nEnvironment="OLLAMA_CONTEXT_LENGTH=8192"\n' | sudo tee /etc/systemd/system/ollama.service.d/context.conf
+sudo systemctl daemon-reload && sudo systemctl restart ollama
+
 # and in harness.toml: context_tokens = 8192
 ```
 
