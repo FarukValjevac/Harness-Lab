@@ -99,10 +99,20 @@ def in_a_job(path: Path) -> bool:
         return False
     print(
         f"error: {path} is in {job}, where a job has run, so its commands could have changed it.\n"
-        "Keep settings, traces and results in a folder outside and run harness from there. If no job is open in "
-        f"{job} any more, check what is in it, links included, and delete {job / STATE_DIR}.",
+        "Keep settings, task suites, traces and results in a folder outside and run harness from there. If no job is "
+        f"open in {job} any more, check what is in it, links included, and delete {job / STATE_DIR}.",
         file=sys.stderr,
     )
+    return True
+
+
+def led_out_of_a_job(workspace: Path) -> bool:
+    """Whether a link in the folder of another job leads to a workspace outside it; prints an error if so."""
+    real = workspace.resolve()
+    job = next((p for p in folders_behind(workspace) if Job(p).exists() and not real.is_relative_to(p.resolve())), None)
+    if job is None:
+        return False
+    print(f"error: {workspace} leads out of {job}, where a job has run; if you mean {real}, name it", file=sys.stderr)
     return True
 
 
@@ -121,6 +131,8 @@ def misplaced(workspace: Path, runs: Path) -> str | None:
 
 
 def run(workspace: Path, tasks: list[Path], resume: bool, runs: Path = Path("runs")) -> int:
+    if led_out_of_a_job(workspace):
+        return 2
     job = Job(workspace.resolve())
     if resume and not job.exists():
         print(f"error: no job in {workspace}; start one with --task", file=sys.stderr)
@@ -195,7 +207,8 @@ def evaluate(args: argparse.Namespace) -> int:
     def split(value: str) -> list[str] | None:
         return [v.strip() for v in value.split(",") if v.strip()] or None
 
-    if (config := settings()) is None or in_a_job(args.runs) or in_a_job(args.results):
+    paths = (args.suite, args.configs, args.runs, args.results)
+    if (config := settings()) is None or any(in_a_job(path) for path in paths):
         return 2
     suite = load_suite(args.suite)
     configs = load_configs(args.configs, config.harness, split(args.only))
@@ -229,7 +242,7 @@ def evaluate(args: argparse.Namespace) -> int:
 
 
 def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
-    if in_a_job(runs):
+    if in_a_job(runs) or (workspace and led_out_of_a_job(workspace)):
         return 2
     # an eval keeps each run's workspace next to its trace; files in there are the agent's
     traces = sorted(p for p in runs.rglob("trace.jsonl") if "workspace" not in p.relative_to(runs).parts)

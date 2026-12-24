@@ -251,3 +251,36 @@ def test_settings_are_read_again_once_the_job_state_is_removed(ws: Path, monkeyp
     assert main(["ping"]) == 2
     shutil.rmtree(ws / ".harness")
     assert main(["ping"]) == 0
+
+
+@pytest.mark.parametrize(
+    "command", [["run", "ws/app", "--task", "task.toml"], ["lessons", "--workspace", "ws/app"]], ids=["run", "lessons"]
+)
+def test_a_workspace_inside_the_folder_of_a_job_has_to_be_a_real_folder(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    monkeypatch.setattr("harness.cli.create_model", lambda _config: FakeModel([]))
+    monkeypatch.setattr("harness.cli.run_job", lambda *args, **kwargs: JobSummary())
+    monkeypatch.chdir(ws.parent)
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    other = ws.parent / "other"
+    other.mkdir()
+    (ws / "app").symlink_to(other)
+    assert main(command) == 2
+    assert f"leads out of {ws}" in capsys.readouterr().err
+    assert list(other.iterdir()) == []
+
+    (ws / "app").unlink()
+    (ws / "app").mkdir()
+    main(command)
+    assert "leads out of" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("option", ["--suite", "--configs"])
+def test_eval_takes_no_tasks_or_configurations_from_the_folder_of_a_job(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], option: str
+) -> None:
+    monkeypatch.setattr("harness.cli.run_eval", lambda *args, **kwargs: None)
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    assert main([*EVAL, option, str(ws / "practice")]) == 2
+    assert f"is in {ws}, where a job has run" in capsys.readouterr().err
