@@ -3,12 +3,12 @@ from typing import Any
 
 import httpx
 import pytest
+from scripted import ScriptedModel, call, say
 
 from harness.citations import check_citations
 from harness.config import Config, HarnessConfig
 from harness.guides import TaskSpec
 from harness.job import Job
-from harness.model import FakeModel, call, say
 from harness.session import run_job, run_session
 from harness.tools.files import Workspace
 from harness.tools.web import Page, PageCache
@@ -75,7 +75,7 @@ def test_research_job_is_gated_by_citations_and_saved(tmp_path: Path, monkeypatc
     monkeypatch.setattr("socket.getaddrinfo", lambda *_: [(2, 1, 6, "", ("93.184.216.34", 0))])
     job = Job(tmp_path)
     job.start([TaskSpec(id="ada", kind="research", goal="Who was Ada Lovelace?", acceptance=["cited answer"])])
-    model = FakeModel(
+    model = ScriptedModel(
         [
             say("Ada was a programmer."),  # rejected: no sources
             call("fetch_page", url=ADA),
@@ -97,7 +97,7 @@ def test_research_job_is_gated_by_citations_and_saved(tmp_path: Path, monkeypatc
 
 def test_research_format_reaches_the_model_with_guides_off(tmp_path: Path) -> None:
     spec = TaskSpec(id="ada", kind="research", goal="Who was Ada Lovelace?", acceptance=["cited answer"])
-    model = FakeModel([say("Ada was a programmer.")])
+    model = ScriptedModel([say("Ada was a programmer.")])
     config = Config(harness=HarnessConfig(guides=False, checks=[], reviewer=False))
     run_session(spec, Workspace(tmp_path), config, model)
     system, task = model.calls[0]

@@ -8,12 +8,12 @@ from typing import Any
 import pytest
 from conftest import NestedRepo
 from langchain_core.messages import AIMessage
+from scripted import ScriptedModel, call, say
 
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.guides import TaskSpec
 from harness.job import Job, JobError, commit, discard_changes, git
-from harness.model import FakeModel, call, say
 from harness.models import RateLimited
 from harness.reviewer import workspace_diff
 from harness.session import memory_context, run_job, run_session
@@ -44,7 +44,7 @@ def log(job: Job) -> list[str]:
 
 
 def test_features_pass_get_committed_and_noted(job: Job) -> None:
-    model = FakeModel(
+    model = ScriptedModel(
         [
             call("write_file", path="one.py", content="x = 1\n"),
             say("created one.py"),
@@ -65,7 +65,7 @@ def test_features_pass_get_committed_and_noted(job: Job) -> None:
 
 
 def test_second_session_sees_notes_and_commits(job: Job) -> None:
-    model = FakeModel([call("write_file", path="one.py", content="x = 1\n"), say("did one"), say("did two")])
+    model = ScriptedModel([call("write_file", path="one.py", content="x = 1\n"), say("did one"), say("did two")])
     run_job(job, CONFIG, model, runner=LocalRunner())
     second_task = model.calls[2][1]["content"]
     assert "Notes from earlier sessions" in second_task and "did one" in second_task
@@ -74,7 +74,7 @@ def test_second_session_sees_notes_and_commits(job: Job) -> None:
 
 def test_memory_can_be_switched_off(job: Job) -> None:
     config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"memory": False})})
-    model = FakeModel([say("did one"), say("did two")])
+    model = ScriptedModel([say("did one"), say("did two")])
     run_job(job, config, model, runner=LocalRunner())
     assert "Notes from earlier sessions" not in model.calls[1][1]["content"]
 
@@ -84,12 +84,12 @@ def test_failed_feature_is_discarded_and_job_resumes(job: Job) -> None:
         (job.root / "half-done.py").write_text("oops")
         return RunResult("max_steps", reason="step limit")
 
-    summary = run_job(job, CONFIG, FakeModel([]), session=fails, runner=LocalRunner())
+    summary = run_job(job, CONFIG, ScriptedModel([]), session=fails, runner=LocalRunner())
     assert summary.failed == ["one"] and summary.remaining == ["two"]
     assert not (job.root / "half-done.py").exists()
     assert job.features()[0].attempts == 1 and not job.features()[0].passes
 
-    model = FakeModel([say("one"), say("two")])
+    model = ScriptedModel([say("one"), say("two")])
     assert run_job(job, CONFIG, model, runner=LocalRunner()).passed == ["one", "two"]
 
 
@@ -101,7 +101,7 @@ def test_job_state_survives_a_discard_whatever_gitignore_says(job: Job, statuses
         (job.root / ".gitignore").write_text("!.harness/\n")
         return RunResult(next(results), answer="worked on it")
 
-    run_job(job, CONFIG, FakeModel([]), session=session, runner=LocalRunner())
+    run_job(job, CONFIG, ScriptedModel([]), session=session, runner=LocalRunner())
     assert [f.attempts for f in job.features()][: len(statuses)] == [1] * len(statuses)
     assert job.progress_file.read_text().count("worked on it") == len(statuses)
     assert ".harness" not in git(job.root, "ls-files").stdout
@@ -118,7 +118,7 @@ def test_job_state_that_is_already_tracked_survives_a_discard(job: Job) -> None:
         workspace_diff(Workspace(job.root))
         return RunResult(next(results), answer="worked on it")  # type: ignore[arg-type]
 
-    run_job(job, CONFIG, FakeModel([]), session=session, runner=LocalRunner())
+    run_job(job, CONFIG, ScriptedModel([]), session=session, runner=LocalRunner())
     assert [(f.attempts, f.passes) for f in job.features()] == [(1, True), (1, False)]
     assert job.progress_file.read_text().count("worked on it") == 2
 
@@ -140,19 +140,19 @@ def test_rate_limit_pauses_the_job_without_failing_the_feature(job: Job) -> None
         (job.root / "half-done.py").write_text("oops")
         return RunResult("rate_limited", reason="rate limit: daily cap")
 
-    summary = run_job(job, CONFIG, FakeModel([]), session=limited, runner=LocalRunner())
+    summary = run_job(job, CONFIG, ScriptedModel([]), session=limited, runner=LocalRunner())
     assert summary.paused == "rate limit: daily cap"
     assert not summary.failed and summary.remaining == ["one", "two"]
     assert job.features()[0].attempts == 0
     assert not (job.root / "half-done.py").exists()
     assert "one · paused (rate limit)" in job.progress_file.read_text()
 
-    model = FakeModel([say("one"), say("two")])
+    model = ScriptedModel([say("one"), say("two")])
     assert run_job(job, CONFIG, model, runner=LocalRunner()).passed == ["one", "two"]
 
 
 def test_agent_cannot_touch_job_state_or_git(job: Job) -> None:
-    model = FakeModel(
+    model = ScriptedModel(
         [
             call("write_file", path=".harness/features.json", content="[]"),
             call("read_file", path=".git/config"),
@@ -172,7 +172,7 @@ def big(reply: AIMessage) -> AIMessage:
 
 def test_context_reset_hands_off_to_a_fresh_session(job: Job) -> None:
     write = call("write_file", path="one.py", content="x = 1\n")
-    model = FakeModel(
+    model = ScriptedModel(
         [
             big(write),
             say("Created one.py; still need to double-check it."),  # session 1: full context, handoff
@@ -195,7 +195,7 @@ def test_context_reset_hands_off_to_a_fresh_session(job: Job) -> None:
 
 def test_resets_are_limited(job: Job) -> None:
     config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"max_resets": 1})})
-    model = FakeModel([big(call("list_files")), say("note 1"), big(call("list_files")), say("note 2")])
+    model = ScriptedModel([big(call("list_files")), say("note 1"), big(call("list_files")), say("note 2")])
     summary = run_job(job, config, model, runner=LocalRunner())
     assert summary.failed == ["one"]
 
@@ -212,7 +212,10 @@ def test_workspace_inside_another_repo_gets_its_own_repo(tmp_path: Path) -> None
     job = Job(outer / "runs" / "ws")
     job.start([spec("one")])
     summary = run_job(
-        job, CONFIG, FakeModel([call("write_file", path="one.py", content="x = 1\n"), say("ok")]), runner=LocalRunner()
+        job,
+        CONFIG,
+        ScriptedModel([call("write_file", path="one.py", content="x = 1\n"), say("ok")]),
+        runner=LocalRunner(),
     )
     assert summary.passed == ["one"]
     assert git(outer, "log", "--format=%s").stdout.split("\n")[0] == "outer"
@@ -232,7 +235,7 @@ def test_broken_work_is_discarded_before_the_next_session(job: Job) -> None:
             return RunResult("reset", answer="Done!", last_feedback=f"{CHECKS_FAILED}\n## pytest failed")
         return RunResult("done", answer="fixed")
 
-    summary = run_job(job, CONFIG, FakeModel([]), session=session, runner=LocalRunner())
+    summary = run_job(job, CONFIG, ScriptedModel([]), session=session, runner=LocalRunner())
     assert summary.passed == ["one", "two"]
     assert calls[1] is False  # the second session did not inherit the broken file
     assert "were discarded" in job.progress_file.read_text()
@@ -371,7 +374,7 @@ def answers(*args: Any, **kwargs: Any) -> RunResult:
 
 def test_a_research_answer_is_saved_and_committed(tmp_path: Path) -> None:
     job = research_job(tmp_path)
-    assert run_job(job, CONFIG, FakeModel([]), session=answers).passed == ["ada"]
+    assert run_job(job, CONFIG, ScriptedModel([]), session=answers).passed == ["ada"]
     saved = git(tmp_path, "show", "HEAD:research/ada.md").stdout
     assert saved == "# Who was Ada Lovelace?\n\nShe was a mathematician.\n"
 
@@ -394,7 +397,7 @@ def test_a_research_answer_stays_in_the_open_part_of_the_workspace(tmp_path: Pat
     (root / link).parent.mkdir(exist_ok=True)
     (root / link).symlink_to(target)
     with pytest.raises(ToolError):
-        run_job(job, CONFIG, FakeModel([]), session=answers)
+        run_job(job, CONFIG, ScriptedModel([]), session=answers)
     assert (tmp_path / "outside.md").read_text() == "mine\n"
     assert job.progress_file.read_text() == "# Progress\n"
     assert not (tmp_path / "elsewhere" / "ada.md").exists() and not (root / ".git" / "ada.md").exists()
@@ -535,18 +538,15 @@ REVIEWED = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update
 
 
 def test_a_rate_limited_reviewer_pauses_the_job(job: Job) -> None:
-    def limited(_: Any) -> AIMessage:
-        raise RateLimited("daily cap")
-
-    worker = FakeModel([call("write_file", path="one.py", content="x = 1\n"), say("done")])
-    summary = run_job(job, REVIEWED, worker, reviewer=FakeModel([limited]), runner=LocalRunner())
+    worker = ScriptedModel([call("write_file", path="one.py", content="x = 1\n"), say("done")])
+    summary = run_job(job, REVIEWED, worker, reviewer=ScriptedModel([RateLimited("daily cap")]), runner=LocalRunner())
     assert summary.paused == "daily cap" and not summary.passed and not summary.failed
     assert job.features()[0].attempts == 0
 
 
 def test_the_reviewer_uses_its_own_model(job: Job) -> None:
     write = call("write_file", path="one.py", content="x = 1\n")
-    worker, reviewer = FakeModel([write, say("done")]), FakeModel([say('{"verdict": "approve"}')])
+    worker, reviewer = ScriptedModel([write, say("done")]), ScriptedModel([say('{"verdict": "approve"}')])
     run_job(job, REVIEWED, worker, reviewer=reviewer, runner=LocalRunner())
     assert "strict reviewer" in reviewer.calls[0][0]["content"]
     assert job.features()[0].passes
