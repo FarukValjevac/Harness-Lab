@@ -115,3 +115,24 @@ def test_loop_breaker_rescans_when_messages_were_removed() -> None:
     state: Any = {"messages": failing, "loop_scanned": 40, "loop_repeats": 0, "loop_last_failure": ""}
     update = LoopBreaker().before_model(state, None)  # type: ignore[arg-type]
     assert update is not None and "same failing call" in str(update["messages"][0].content)
+
+
+def test_loop_breaker_speaks_up_after_every_further_repeat() -> None:
+    def failing(call_id: str) -> list[Any]:
+        call = {"name": "count_words", "args": {}, "id": call_id}
+        return [AIMessage("", tool_calls=[call]), ToolMessage("error", tool_call_id=call_id, status="error")]
+
+    messages: list[Any] = []
+    state: dict[str, Any] = {}
+    said = []
+    for call_id in ("c-1", "c-2", "c-3"):
+        messages += failing(call_id)
+        update = LoopBreaker().before_model({**state, "messages": messages}, None)  # type: ignore[arg-type, typeddict-item]
+        assert update is not None
+        said.append([str(m.content)[:43] for m in update.pop("messages", [])])
+        state = update
+    assert said == [
+        [],
+        ["You made the same failing call 2 times in a"],
+        ["You made the same failing call 3 times in a"],
+    ]

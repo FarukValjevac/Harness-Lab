@@ -43,8 +43,8 @@ class LoopBreakerState(AgentState[Any]):
 class LoopBreaker(AgentMiddleware[LoopBreakerState, Any, Any]):
     """Stops repeats of the same failing tool call.
 
-    Counts consecutive identical tool calls whose result is an error; once the count reaches
-    `repeat_limit` the model is told to change its approach, and the counter resets.
+    Counts consecutive identical tool calls whose result is an error; from `repeat_limit` on, the
+    model is told after each one to change its approach.
     """
 
     state_schema = LoopBreakerState
@@ -63,18 +63,20 @@ class LoopBreaker(AgentMiddleware[LoopBreakerState, Any, Any]):
         signatures = _signatures(messages)
         repeats = state.get("loop_repeats", 0)
         last_failure = state.get("loop_last_failure", "")
-        stuck: dict[str, Any] = {}
-        for message in messages[scanned:]:
-            if not isinstance(message, ToolMessage):
-                continue
+        results = [message for message in messages[scanned:] if isinstance(message, ToolMessage)]
+        for message in results:
             failed = message.status == "error"
             signature = signatures.get(message.tool_call_id, "")
             repeats = repeats + 1 if failed and signature == last_failure else int(failed)
             last_failure = signature if failed else ""
-            if repeats >= self.repeat_limit and not stuck:
-                stuck = {"messages": [HumanMessage(content=STUCK.format(n=repeats))]}
-                repeats = 0
-        return {**stuck, "loop_repeats": repeats, "loop_last_failure": last_failure, "loop_scanned": len(messages)}
+        update: dict[str, Any] = {
+            "loop_repeats": repeats,
+            "loop_last_failure": last_failure,
+            "loop_scanned": len(messages),
+        }
+        if results and repeats >= self.repeat_limit:
+            return {**update, "messages": [HumanMessage(content=STUCK.format(n=repeats))]}
+        return update
 
 
 class BudgetState(AgentState[Any]):
