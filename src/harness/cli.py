@@ -7,7 +7,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import tool
 
@@ -32,7 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", metavar="<command>")
-    commands.add_parser("ping", help="check that the configured model answers and can call tools")
+    commands.add_parser("ping", help="check that each configured role's model answers and can call tools")
     run = commands.add_parser("run", help="run the agent on a workspace until its features pass")
     run.add_argument("workspace", type=Path, help="the directory the agent works in")
     run.add_argument("--task", type=Path, action="append", default=[], help="task spec (.toml); repeat for more")
@@ -188,7 +187,7 @@ def add(a: int, b: int) -> int:
 
 
 def tool_check(model: BaseChatModel) -> str | None:
-    """None if the model calls a tool when asked to, else what went wrong. The agent works only through tools."""
+    """None if the model calls a tool when asked to, else what went wrong."""
     reply = repaired(model.bind_tools([add]).invoke("Use the add tool to add 2 and 3."), {add.name})
     calls = [c for c in reply.tool_calls if c["name"] == add.name]
     if not calls:
@@ -203,21 +202,24 @@ def tool_check(model: BaseChatModel) -> str | None:
 def ping() -> int:
     if (config := settings()) is None:
         return 2
-    print(f"{config.model().provider} · {config.model().model} · {config.model().url()}")
-    try:
-        model = role_model(config, "worker")
-        reply = model.invoke("Reply with the word OK.")
-        print(f"model says: {reply.text.strip()[:200]}")
-        problem = tool_check(model)
-    except (MissingKeyError, ModelError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-    if problem:
-        print(f"tool calls: ✗ {problem}", file=sys.stderr)
+    failed = no_tool_call = False
+    for role, table in config.models.items():
+        try:
+            problem = tool_check(role_model(config, role))
+            no_tool_call |= problem is not None
+        except Exception as exc:  # whatever is wrong with one role, the others are still checked
+            problem = str(exc) or type(exc).__name__
+        line = f"{role} · {table.provider} · {table.model}"
+        if problem is None:
+            print(f"{line}: ✓")
+            continue
+        failed = True
+        if key := (table.api_key() or "").strip():  # a provider may quote the key it refused
+            problem = problem.replace(key, "[key]")
+        print(f"{line}: ✗ {' '.join(problem.split())}", file=sys.stderr)
+    if no_tool_call:
         print("The agent works only through tools: pick a model that supports tool calling.", file=sys.stderr)
-        return 1
-    print("tool calls: ✓")
-    return 0
+    return 1 if failed else 0
 
 
 def evaluate(args: argparse.Namespace) -> int:

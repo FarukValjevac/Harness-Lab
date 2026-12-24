@@ -69,7 +69,7 @@ git clone https://github.com/FarukValjevac/Harness-Lab.git
 cd harness-lab
 ollama create harness-coder -f Modelfile   # adds the 8192-token context window, see Modelfile
 uv sync
-uv run harness ping                   # checks the model answers
+uv run harness ping                   # checks the model answers and can call tools
 ```
 
 Run the agent on a copy of the practice project:
@@ -86,7 +86,7 @@ The first command in the sandbox builds a small Docker image with pytest, ruff a
 
 | Command | What it does |
 |---|---|
-| `harness ping` | Checks that the configured model answers and can call tools (the agent works only through tools). |
+| `harness ping` | Checks that the model of each role in `harness.toml` answers and can call tools, one line per role (the agent works only through tools). |
 | `harness run WORKSPACE --task T.toml [--task …]` | Starts a job and works through the tasks feature by feature. Stops if the workspace has uncommitted changes, or an unfinished job (`--start-over` replaces it). |
 | `harness run WORKSPACE --resume` | Continues an interrupted job. |
 | `harness eval [--only bare,full] [--tasks …] [--repeat N]` | Runs the task suite for the configurations in [`evals.toml`](evals.toml) and writes a results table to `results/`. |

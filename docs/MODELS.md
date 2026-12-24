@@ -21,6 +21,14 @@ HARNESS_MODEL=qwen2.5-coder:7b uv run harness ping                              
 HARNESS_PROVIDER=openrouter HARNESS_MODEL=<model id> OPENROUTER_API_KEY=... uv run harness ping
 ```
 
+`harness ping` asks the worker's model, and that of every other role with its own table, to call a small tool. It
+prints one line per role and fails if any of them fails:
+
+```
+worker · ollama · harness-coder: ✓
+reviewer · anthropic · <model id>: ✗ anthropic model '<model id>' needs an API key: set ANTHROPIC_API_KEY
+```
+
 | Provider | `provider` | API key variable | Notes |
 |---|---|---|---|
 | [Ollama](https://ollama.com) (local) | `ollama` | none | Free, on your machine |
