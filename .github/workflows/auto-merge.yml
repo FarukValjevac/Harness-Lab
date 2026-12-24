@@ -14,6 +14,7 @@ permissions:
   pull-requests: write
   issues: write # close the linked issue
   checks: read
+  statuses: read
   actions: write # start release-please and CI on main
 
 concurrency:
@@ -47,10 +48,16 @@ jobs:
             [ "$REVIEW" = "APPROVED" ] || { echo "#$NUMBER waits for the maintainer's approval of $SHA"; exit 0; }
           fi
 
-          # The approval can come while CI still runs.
+          # The approval can come while CI still runs. On the release pull request only the commit status that ci.yml
+          # reports counts, and it comes a little after the check itself.
           for _ in {1..60}; do
-            CI=$(gh api "repos/$GH_REPO/commits/$SHA/check-runs?check_name=check&per_page=100" --jq '[.check_runs[]
-              | select(.app.slug == "github-actions") | .conclusion // "pending"] | unique | join(" ")')
+            if [ "$AUTHOR" = "github-actions[bot]" ]; then
+              CI=$(gh api "repos/$GH_REPO/commits/$SHA/status?per_page=100" --jq '.statuses[]
+                | select(.context == "check") | .state')
+            else
+              CI=$(gh api "repos/$GH_REPO/commits/$SHA/check-runs?check_name=check&per_page=100" --jq '[.check_runs[]
+                | select(.app.slug == "github-actions") | .conclusion // "pending"] | unique | join(" ")')
+            fi
             case "$CI" in "" | *pending*) sleep 15 ;; *) break ;; esac
           done
           [ "$CI" = "success" ] || { echo "#$NUMBER waits for green CI (now: ${CI:-none})"; exit 0; }
