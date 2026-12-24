@@ -1,16 +1,9 @@
-"""Harness parts as LangChain middleware, reusable in any `create_agent`.
+"""Stops an agent that repeats the same failing tool call."""
 
-Nothing in this module imports from the rest of harness-lab, so another project can depend on
-`harness.parts` alone. Each part is a middleware in the list, so the evals can measure it by
-dropping it. See `examples/drop_in.py` for the smallest possible use.
-"""
-
-from collections.abc import Callable
 from typing import Any, NotRequired
 
-from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langgraph.errors import GraphBubbleUp
+from langchain.agents.middleware import AgentMiddleware, AgentState
+from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.runtime import Runtime
 
 REPEAT_LIMIT = 2
@@ -19,8 +12,6 @@ STUCK = (
     "You made the same failing call {n} times in a row. It will not work. Stop and change your approach: "
     "read the relevant file first, look at the error message, or use a different tool."
 )
-
-OUT_OF_BUDGET = "The budget of {calls} model calls is used up. Stop here."
 
 
 def _signatures(messages: list[Any]) -> dict[str, str]:
@@ -77,59 +68,3 @@ class LoopBreaker(AgentMiddleware[LoopBreakerState, Any, Any]):
         if results and repeats >= self.repeat_limit:
             return {**update, "messages": [HumanMessage(content=STUCK.format(n=repeats))]}
         return update
-
-
-class BudgetState(AgentState[Any]):
-    """Agent state with the number of model calls made in this run."""
-
-    budget_calls: NotRequired[int]
-
-
-class Budget(AgentMiddleware[BudgetState, Any, Any]):
-    """Caps the model calls in one run; when they run out the run ends cleanly."""
-
-    state_schema = BudgetState
-
-    def __init__(self, max_calls: int = 20) -> None:
-        super().__init__()
-        self.max_calls = max_calls
-
-    def before_agent(self, state: BudgetState, runtime: Runtime[Any]) -> dict[str, Any] | None:
-        return {"budget_calls": 0}
-
-    @hook_config(can_jump_to=["end"])
-    def before_model(self, state: BudgetState, runtime: Runtime[Any]) -> dict[str, Any] | None:
-        if state.get("budget_calls", 0) >= self.max_calls:
-            return {"jump_to": "end", "messages": [AIMessage(content=OUT_OF_BUDGET.format(calls=self.max_calls))]}
-        return None
-
-    def after_model(self, state: BudgetState, runtime: Runtime[Any]) -> dict[str, Any] | None:
-        return {"budget_calls": state.get("budget_calls", 0) + 1}
-
-
-class ToolErrors(AgentMiddleware[AgentState[Any], Any, Any]):
-    """Returns a tool's error to the model as the tool's result instead of crashing the run."""
-
-    def wrap_tool_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
-        try:
-            return handler(request)
-        except GraphBubbleUp:
-            raise
-        except Exception as exc:
-            return self._error_message(request, exc)
-
-    async def awrap_tool_call(self, request: Any, handler: Callable[[Any], Any]) -> Any:
-        try:
-            return await handler(request)
-        except GraphBubbleUp:
-            raise
-        except Exception as exc:
-            return self._error_message(request, exc)
-
-    def _error_message(self, request: Any, exc: Exception) -> ToolMessage:
-        return ToolMessage(
-            content=f"{request.tool_call['name']} failed with {type(exc).__name__}: {exc}",
-            tool_call_id=request.tool_call["id"],
-            name=request.tool_call["name"],
-            status="error",
-        )

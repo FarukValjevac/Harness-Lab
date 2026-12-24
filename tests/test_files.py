@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from conftest import call_tool
 
-from harness.tools.base import MAX_OUTPUT_CHARS
+from harness.parts.tools import MAX_OUTPUT_CHARS
 from harness.tools.files import Workspace, file_tools
 
 

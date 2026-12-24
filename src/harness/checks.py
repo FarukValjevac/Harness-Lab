@@ -1,43 +1,17 @@
-"""Sensors: checks that run on the agent's work and feed problems back before it may finish.
+"""The checks of a code task: ruff, mypy, pytest and import rules, run in the workspace.
 
-Computational checks (ruff, mypy, pytest, import rules) are fast and deterministic. The reviewer
-agent in `reviewer.py` is the inferential counterpart.
+`CheckGate` in `parts/` decides when they run and what the agent reads about them.
 """
 
 import ast
 import tomllib
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
 
-from langchain_core.tools import StructuredTool
-
-from harness.tools.base import truncate
+from harness.parts.check_gate import MAX_REPORT_LINES, Check, CheckResult, first_lines
 from harness.tools.files import Workspace
 from harness.tools.shell import Runner
-
-MAX_REPORT_LINES = 25
-
-
-@dataclass(frozen=True)
-class CheckResult:
-    name: str
-    ok: bool
-    report: str = ""
-
-
-class Check(Protocol):
-    name: str
-    fast: bool
-
-    def run(self) -> CheckResult: ...
-
-
-def first_lines(text: str, limit: int = MAX_REPORT_LINES) -> str:
-    lines = [line for line in text.strip().splitlines() if line.strip()]
-    extra = f"\n… {len(lines) - limit} more lines" if len(lines) > limit else ""
-    return "\n".join(lines[:limit]) + extra
 
 
 @dataclass
@@ -145,59 +119,3 @@ def standard_checks(names: Iterable[str], ws: Workspace, runner: Runner) -> list
         "imports": lambda: ImportRuleCheck(ws),
     }
     return [available[n]() for n in names]
-
-
-def run_checks(checks: Sequence[Check]) -> list[CheckResult]:
-    return [c.run() for c in checks]
-
-
-CHECKS_FAILED = "Your work is not done yet: these checks fail."
-
-
-def failure_report(results: Sequence[CheckResult]) -> str:
-    failed = [r for r in results if not r.ok]
-    sections = [f"## {r.name} failed\n{r.report}" for r in failed]
-    return (
-        f"{CHECKS_FAILED}\n\n" + "\n\n".join(sections) + "\n\n"
-        "Fix the problems, run the checks again, then give your final answer."
-    )
-
-
-def checks_gate(
-    checks: Sequence[Check],
-    on_result: Callable[[list[CheckResult]], None] = lambda _: None,
-) -> Callable[[str], str | None]:
-    """A finish gate: the agent may only finish when every check passes."""
-
-    def gate(answer: str) -> str | None:
-        results = run_checks(checks)
-        on_result(results)
-        return None if all(r.ok for r in results) else failure_report(results)
-
-    return gate
-
-
-def check_after_edit(tools: Sequence[StructuredTool], checks: Sequence[Check]) -> list[StructuredTool]:
-    """Append the result of the fast checks to the output of every file-changing tool."""
-    fast = [c for c in checks if c.fast]
-    if not fast:
-        return list(tools)
-
-    def wrap(tool: StructuredTool) -> StructuredTool:
-        edit = tool.func
-        assert edit is not None
-
-        def run(**arguments: Any) -> str:
-            output = edit(**arguments)
-            failed = [r for r in run_checks(fast) if not r.ok]
-            if not failed:
-                return truncate(f"{output}\n(checks after edit: {', '.join(c.name for c in fast)} ok)")
-            return truncate(
-                output
-                + "\n\nChecks after this edit found problems:\n"
-                + "\n".join(f"## {r.name}\n{r.report}" for r in failed)
-            )
-
-        return tool.model_copy(update={"func": run})
-
-    return [wrap(t) if t.name in {"write_file", "edit_file"} else t for t in tools]

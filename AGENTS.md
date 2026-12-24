@@ -31,10 +31,11 @@ Read these before you plan or change anything; open the others when the work tou
 ## Layout
 
 - `src/harness/agent.py`, `session.py`: the agent on `create_agent`, its middleware, and context reset with handoff
-  notes. `repair.py`: tool calls small models write wrong. `parts.py`: middleware for any LangChain agent.
+  notes. `repair.py`: tool calls small models write wrong.
+- `src/harness/parts/`: middleware for any LangChain agent, one module per part: guides, check gate, reviewer,
+  citations, loop breaker, budget, tool errors. Imports nothing else from harness-lab.
 - `src/harness/tools/`: file tools (workspace only), `shell.py` (allowlist, Docker sandbox), `web.py` (public addresses only).
-- `src/harness/guides.py`, `checks.py`, `citations.py`, `reviewer.py`, `job.py`: guides, checks, citation check,
-  reviewer, job memory.
+- `src/harness/task.py`, `checks.py`, `job.py`: task specs and prompts, the checks run in the workspace, job memory.
 - `src/harness/trace.py`, `evals.py`, `grading.py`, `lessons.py`: traces, eval runner, hidden graders, lessons.
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,
   a chat model per role, the providers' clients, what each call cost, commands.
@@ -45,7 +46,8 @@ Read these before you plan or change anything; open the others when the work tou
 - `docs/`: how the harness works (`HARNESS.md`), models (`MODELS.md`), v2 (`V2_SPEC.md`, `PLAN_V2.md`), code standards
   and process.
 - `.github/`: CI, Dependabot, issue forms, and release-please's config and manifest.
-- `tests/`: one `test_<module>.py` per module; `ScriptedModel` (`tests/scripted.py`) replays a script.
+- `tests/`: one `test_<module>.py` per module, those of the parts in `tests/parts/`; `ScriptedModel`
+  (`tests/scripted.py`) replays a script.
 
 ## Tech stack
 

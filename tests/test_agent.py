@@ -1,5 +1,6 @@
 import signal
 import time
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -10,6 +11,8 @@ from scripted import ScriptedModel, call, say
 
 from harness.agent import Limits, run_agent
 from harness.models import RateLimited
+from harness.parts import AnswerGate
+from harness.parts.answer_gate import GateState
 from harness.tools import ToolError, make_tool
 
 
@@ -25,6 +28,18 @@ def add(a: int, b: int) -> str:
 
 
 TOOLS = [make_tool("add", "Add two numbers", AddArgs, add)]
+
+
+class Judge(AnswerGate[GateState]):
+    """A gate with a verdict of one line: None accepts, text is the feedback."""
+
+    def __init__(self, verdict: Callable[[str], str | None]) -> None:
+        super().__init__()
+        self.verdict = verdict
+
+    def judge(self, answer: str, state: GateState) -> dict[str, Any] | None:
+        feedback = self.verdict(answer)
+        return None if feedback is None else {"last_feedback": feedback}
 
 
 def run(script: list[Any], **kwargs: Any) -> Any:
@@ -82,9 +97,15 @@ def test_empty_reply_gets_a_nudge() -> None:
     assert result.ok and "You replied with nothing" in model.calls[1][-1]["content"]
 
 
+def test_an_empty_reply_is_not_judged() -> None:
+    judged: list[str] = []
+    result, _ = run([say(" "), say("5")], parts=[Judge(judged.append)])
+    assert result.ok and judged == ["5"]
+
+
 def test_gate_can_send_the_agent_back_to_work() -> None:
     verdicts = iter(["tests fail: fix them", None])
-    result, model = run([say("done?"), call("add", a=2, b=3), say("5")], gate=lambda _: next(verdicts))
+    result, model = run([say("done?"), call("add", a=2, b=3), say("5")], parts=[Judge(lambda _: next(verdicts))])
     assert result.ok and result.answer == "5"
     assert model.calls[1][-1] == {"role": "user", "content": "tests fail: fix them"}
 
@@ -103,7 +124,7 @@ def test_repeating_a_failing_call_triggers_a_change_of_approach() -> None:
 
 
 def test_giving_the_same_rejected_answer_again_is_called_out() -> None:
-    result, model = run([say("5?"), say("5?"), say("5")], gate=lambda a: None if a == "5" else "wrong")
+    result, model = run([say("5?"), say("5?"), say("5")], parts=[Judge(lambda a: None if a == "5" else "wrong")])
     assert result.ok
     assert "same answer again" not in model.calls[1][-1]["content"]
     assert "same answer again" in model.calls[2][-1]["content"]
@@ -114,7 +135,7 @@ def test_long_replies_are_cut_in_the_history() -> None:
     from harness.agent import MAX_HISTORY_CHARS
 
     long = "its " * 2000
-    result, model = run([say(long), say("5")], gate=lambda a: None if a == "5" else "no")
+    result, model = run([say(long), say("5")], parts=[Judge(lambda a: None if a == "5" else "no")])
     assert result.ok
     kept = model.calls[1][2]["content"]
     assert len(kept) < MAX_HISTORY_CHARS + 100 and "of your reply cut" in kept
@@ -163,6 +184,18 @@ def test_ctrl_c_stops_the_tool_and_the_calls_after_it() -> None:
     assert log == ["1 starts"]
 
 
+def test_ctrl_c_stops_a_gate() -> None:
+    log: list[str] = []
+
+    def interrupted(answer: str) -> None:
+        signal.raise_signal(signal.SIGINT)
+        log.append("the check ends")
+
+    with pytest.raises(KeyboardInterrupt):
+        run([say("5")], parts=[Judge(interrupted)])
+    assert log == []
+
+
 def test_calls_that_cannot_run_are_traced_as_failed() -> None:
     seen: list[Any] = []
     wrong = AIMessage("", invalid_tool_calls=[invalid_tool_call(name="add", args='"src"', id="c")])
@@ -203,7 +236,7 @@ def test_trace_events_keep_their_fields() -> None:
     run(
         [call("add", a=2, b=3), last, say("note")],
         limits=Limits(max_steps=2, reset_at_tokens=80),
-        gate=lambda _: "wrong",
+        parts=[Judge(lambda _: "wrong")],
         emit=lambda name, data: events.append((name, data)),
     )
     no_usage = {"model": "fake", "prompt_tokens": None, "completion_tokens": None, "cost": None}

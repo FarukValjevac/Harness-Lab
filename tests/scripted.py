@@ -42,6 +42,6 @@ def say(text: str) -> AIMessage:
     return AIMessage(text)
 
 
-def call(name: str, **arguments: Any) -> AIMessage:
+def call(name: str, /, **arguments: Any) -> AIMessage:
     """A reply with a single tool call."""
     return AIMessage("", tool_calls=[tool_call(name=name, args=arguments, id=f"call_{name}")])

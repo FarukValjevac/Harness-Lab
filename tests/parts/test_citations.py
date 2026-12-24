@@ -1,0 +1,90 @@
+from langchain.agents import create_agent
+from langchain_core.messages import HumanMessage
+from scripted import ScriptedModel, say
+
+from harness.parts import CitationGuard
+from harness.parts.citations import check_citations, clean_url
+from harness.tools.web import Page, PageCache
+
+ADA = "https://en.wikipedia.org/wiki/Ada_Lovelace"
+BABBAGE = "https://example.org/babbage"
+
+
+def cache() -> PageCache:
+    c = PageCache()
+    c.add(Page(ADA, "Ada Lovelace", "She is often regarded as the first computer programmer. Born in 1815."))
+    c.add(Page(BABBAGE, "Babbage", "Charles Babbage designed the Analytical Engine."))
+    return c
+
+
+GOOD = f"""Ada Lovelace is "often regarded as the first computer programmer" [1].
+
+She wrote about the Analytical Engine, designed by Babbage [2][1].
+
+Sources:
+[1] {ADA}
+[2] Babbage biography — {BABBAGE}
+"""
+
+
+def problems(answer: str) -> list[str]:
+    return check_citations(answer, cache().texts()).report.splitlines()
+
+
+def test_a_well_sourced_answer_passes() -> None:
+    assert check_citations(GOOD, cache().texts()).ok
+
+
+def test_uncited_paragraph() -> None:
+    answer = GOOD.replace("designed by Babbage [2][1].", "designed by Babbage.")
+    assert problems(answer) == [
+        "Paragraph 2 has no citation: 'She wrote about the Analytical Engine, designed by Babbage.'"
+    ]
+
+
+def test_unknown_and_unfetched_sources() -> None:
+    answer = GOOD.replace("[2][1]", "[3]").replace(BABBAGE, "https://example.org/never-read")
+    assert problems(answer) == [
+        "Source [2] (https://example.org/never-read) was never fetched in this run. Fetch it or remove it.",
+        "Paragraph 2 cites [3], which is not in the sources list.",
+    ]
+
+
+def test_invented_quote() -> None:
+    answer = GOOD.replace("often regarded as the first computer programmer", "the very first programmer in history")
+    assert problems(answer)[0].startswith('Quote "the very first programmer in history" does not appear')
+
+
+def test_missing_sources_section() -> None:
+    assert "no 'Sources:' section" in problems("Ada was a programmer [1].")[0]
+
+
+def test_urls_keep_balanced_brackets() -> None:
+    assert clean_url("https://en.wikipedia.org/wiki/Python_(programming_language)") == (
+        "https://en.wikipedia.org/wiki/Python_(programming_language)"
+    )
+    assert clean_url("https://example.org/a).") == "https://example.org/a"
+    assert clean_url("https://example.org/a),") == "https://example.org/a"
+
+
+def test_the_guard_sends_an_answer_back_until_its_citations_hold() -> None:
+    pages: dict[str, str] = {}
+
+    def fetched() -> dict[str, str]:
+        """Two pages arrive after the first answer."""
+        seen = dict(pages)
+        pages.update(cache().texts())
+        return seen
+
+    model = ScriptedModel([say("Ada was a programmer."), say("Ada was a programmer [1]."), say(GOOD)])
+    result = create_agent(model, middleware=[CitationGuard(fetched)]).invoke({"messages": [HumanMessage("go")]})
+    assert result["messages"][-1].text == GOOD
+    assert "you have not read any source yet" in model.calls[1][-1]["content"]
+    assert model.calls[2][-1]["content"].startswith(
+        "Your answer is not ready: the citation check failed.\n\nThe answer"
+    )
+
+
+def test_pages_match_with_or_without_a_fragment() -> None:
+    pages = {f"{ADA}/#Life": "She is often regarded as the first computer programmer.", BABBAGE: "An engine."}
+    assert check_citations(GOOD, pages).ok

@@ -1,20 +1,12 @@
-"""Guides steer the agent *before* it acts: its role, the workspace map (AGENTS.md) and the task spec.
-
-Long documentation stays out of the prompt; the agent pulls it in with `read_doc` when it needs it.
-Small models have small context windows, so a short map beats a long manual.
-"""
+"""What the agent is asked to do: the role for each kind of task, the task spec and its prompt."""
 
 import tomllib
 from pathlib import Path
-from typing import Literal
 
-from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from harness.tools.base import ToolError, make_tool
-from harness.tools.files import Workspace
-
-Kind = Literal["code", "research"]
+from harness.parts.citations import FORMAT_HELP
+from harness.parts.reviewer import Kind
 
 ROLES: dict[Kind, str] = {
     "code": (
@@ -33,8 +25,6 @@ ROLES: dict[Kind, str] = {
         "- When you are done, reply with the final answer only, without a tool call."
     ),
 }
-
-FORMAT_HELP = "End the answer with a 'Sources:' section listing each source as '[n] URL'."
 
 
 class TaskSpec(BaseModel):
@@ -70,46 +60,9 @@ def task_prompt(spec: TaskSpec) -> str:
     return "\n".join(lines)
 
 
-def docs_dir(ws: Workspace) -> Path:
-    return ws.root / "docs"
-
-
-def available_docs(ws: Workspace) -> list[str]:
-    folder = docs_dir(ws)
-    if not (ws.contains(folder) and folder.is_dir()):
-        return []
-    return sorted(p.stem for p in folder.glob("*.md") if ws.contains(p))
-
-
 RESEARCH_FORMAT = (
     "# Answer format\n"
     "Write short paragraphs. End every paragraph with citations like [1] or [1][2].\n"
     "Finish with a sources section, one fetched URL per line:\n\n"
     "Sources:\n[1] https://en.wikipedia.org/wiki/Example\n[2] https://example.org/page"
 )
-
-
-def system_prompt(ws: Workspace, kind: Kind, guides: bool = True) -> str:
-    parts = [ROLES[kind]]
-    if kind == "research":  # the workspace map is about code; the research guide is the answer format
-        return "\n\n".join([*parts, RESEARCH_FORMAT] if guides else parts)
-    agents_md = ws.root / "AGENTS.md"
-    if guides and ws.contains(agents_md) and agents_md.is_file():
-        parts.append(f"# Workspace guide (AGENTS.md)\n{agents_md.read_text().strip()}")
-    if guides and (docs := available_docs(ws)):
-        parts.append(f"More documentation is available with read_doc: {', '.join(docs)}.")
-    return "\n\n".join(parts)
-
-
-class DocArgs(BaseModel):
-    name: str = Field(description="Document name, as listed in the system prompt")
-
-
-def doc_tool(ws: Workspace) -> StructuredTool:
-    def read_doc(name: str) -> str:
-        docs = available_docs(ws)
-        if name.removesuffix(".md") not in docs:
-            raise ToolError(f"no document '{name}'. Available: {', '.join(docs) or 'none'}")
-        return (docs_dir(ws) / f"{name.removesuffix('.md')}.md").read_text()
-
-    return make_tool("read_doc", "Read a project document from docs/ by name.", DocArgs, read_doc)

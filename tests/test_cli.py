@@ -15,9 +15,9 @@ from scripted import ScriptedModel, Step, call, say
 from harness import __version__
 from harness.cli import main
 from harness.config import Config
-from harness.guides import load_task
 from harness.job import Job, JobSummary
 from harness.models import RateLimited
+from harness.task import load_task
 
 ROOT = Path(__file__).parent.parent
 EVAL = ["eval", "--suite", str(ROOT / "practice"), "--configs", str(ROOT / "evals.toml")]

@@ -3,7 +3,7 @@
 import os
 from collections.abc import Mapping
 
-from langchain_core.exceptions import ModelError
+from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from pydantic import SecretStr
@@ -20,7 +20,7 @@ class MissingKeyError(RuntimeError):
     """A hosted provider's API key is not set."""
 
 
-class RateLimited(ModelError):
+class RateLimited(ModelRateLimitError):
     """The provider's rate limit needs a longer wait than allowed (a daily cap): pause and resume later."""
 
 

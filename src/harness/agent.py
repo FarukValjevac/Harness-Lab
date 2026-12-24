@@ -1,7 +1,7 @@
 """The agent loop: LangChain's `create_agent`, with one middleware per behaviour of the harness.
 
-Everything that makes the agent *reliable* plugs in here: through a middleware, through `gate`
-(may the agent finish?) and through `emit` (what happened?).
+Everything that makes the agent *reliable* plugs in here: through the middleware in `parts` and through `emit`
+(what happened?).
 """
 
 import time
@@ -20,9 +20,11 @@ from langchain.agents.middleware import (
 )
 from langchain.agents.middleware.types import ToolCallRequest
 from langchain.tools import ToolRuntime
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.config import get_config
 from langgraph.runtime import Runtime
@@ -30,24 +32,20 @@ from langgraph.runtime import Runtime
 from harness.config import Price
 from harness.cost import call_record
 from harness.models import RateLimited
-from harness.parts import LoopBreaker, LoopBreakerState
+from harness.parts import Guides, LoopBreaker
+from harness.parts.answer_gate import steps
+from harness.parts.loop_breaker import LoopBreakerState
 from harness.repair import ToolRepair
 
 Status = Literal["done", "max_steps", "timeout", "model_error", "rate_limited", "reset"]
 
 Emit = Callable[[str, dict[str, Any]], None]
-Gate = Callable[[str], str | None]
-"""Called with the agent's final answer. Return None to accept it, or feedback to send it back to work."""
 
 NUDGE = "You replied with nothing. Call a tool, or give your final answer as plain text."
 HANDOFF = (
     "Your context is almost full, so this session ends now and a fresh one continues your work. "
     "Write a short handoff note for it: what is done, what is left, and anything you learned "
     "(file names, errors, decisions). Reply with the note only, no tool calls."
-)
-SAME_ANSWER = (
-    "You gave the same answer again, so it will be rejected again for the same reason. "
-    "Do something different first: use a tool to get what is missing, then answer."
 )
 
 
@@ -75,13 +73,11 @@ class RunResult:
 
 
 class RunState(AgentState[Any]):
-    """The conversation, plus why the run ended and what the gate last said."""
+    """The conversation, plus why the run ended."""
 
     status: NotRequired[Status]
     reason: NotRequired[str]
     answer: NotRequired[str]
-    last_feedback: NotRequired[str]
-    rejected_answer: NotRequired[str]
 
 
 Hook = dict[str, Any] | None
@@ -90,11 +86,6 @@ Hook = dict[str, Any] | None
 
 def ending(status: Status, reason: str, answer: str = "") -> dict[str, Any]:
     return {"jump_to": "end", "status": status, "reason": reason, "answer": answer}
-
-
-def steps(messages: Sequence[Any]) -> int:
-    """Model calls so far: each one adds one message."""
-    return sum(isinstance(m, AIMessage) for m in messages)
 
 
 def prompt_tokens(message: AIMessage) -> int:
@@ -153,6 +144,22 @@ class Trace(AgentMiddleware[Any, Any, Any]):
             },
         )
         return result
+
+
+class PartEvents(BaseCallbackHandler):
+    """Passes on what the parts report.
+
+    They use LangChain's custom events and not LangGraph's `custom` stream: with that one LangGraph runs every
+    step in a worker thread, which Ctrl-C does not stop.
+    """
+
+    raise_error = True
+
+    def __init__(self, emit: Emit) -> None:
+        self.emit = emit
+
+    def on_custom_event(self, name: str, data: Any, **kwargs: Any) -> None:
+        self.emit(name, data)
 
 
 class TracedLoopBreaker(LoopBreaker):
@@ -221,39 +228,15 @@ class RunLimits(AgentMiddleware[RunState, Any, Any]):
         return None
 
 
-class FinishGate(AgentMiddleware[RunState, Any, Any]):
-    """Lets the agent finish only with an answer the gate accepts; otherwise sends it back to work."""
+class EmptyReply(AgentMiddleware[Any, Any, Any]):
+    """Asks again when the model says nothing."""
 
-    state_schema = RunState
-
-    def __init__(self, gate: Gate | None, emit: Emit) -> None:
-        super().__init__()
-        self.gate = gate
-        self.emit = emit
-
-    @hook_config(can_jump_to=["model", "end"])
-    def after_model(self, state: RunState, runtime: Runtime[Any]) -> Hook:
+    @hook_config(can_jump_to=["model"])
+    def after_model(self, state: Any, runtime: Runtime[Any]) -> Hook:
         reply = state["messages"][-1]
-        assert isinstance(reply, AIMessage)
-        if reply.tool_calls:
+        if reply.tool_calls or reply.text.strip():
             return None
-        answer = str(reply.text)
-        if not answer.strip():
-            return {"jump_to": "model", "messages": [HumanMessage(NUDGE)]}
-        feedback = self.gate(answer) if self.gate else None
-        if feedback is None:
-            return ending("done", "final answer accepted", answer)
-        step = steps(state["messages"])
-        self.emit("gate", {"step": step, "feedback": feedback})
-        if answer.strip() == state.get("rejected_answer"):  # same answer, same rejection: break the loop
-            self.emit("stuck", {"step": step, "repeats": 2})
-            feedback = f"{feedback}\n\n{SAME_ANSWER}"
-        return {
-            "jump_to": "model",
-            "messages": [HumanMessage(feedback)],
-            "last_feedback": feedback,
-            "rejected_answer": answer.strip(),
-        }
+        return {"jump_to": "model", "messages": [HumanMessage(NUDGE)]}
 
 
 class TrimHistory(AgentMiddleware[Any, Any, Any]):
@@ -274,7 +257,8 @@ class ToolsInOrder(AgentMiddleware[Any, Any, Any]):
 
     def __init__(self, tools: Sequence[BaseTool], middleware: Sequence[AgentMiddleware[Any, Any, Any]]) -> None:
         super().__init__()
-        self.available = list(tools)  # as `tools` the agent would register them a second time
+        self.tools = tools  # the agent offers the model these first, then those of the parts
+        self.available = [*tools, *(tool for part in middleware for tool in getattr(part, "tools", []))]
         self.run: Callable[[ToolCallRequest], Any] = call_tool
         for part in reversed(middleware):
             if type(part).wrap_tool_call is not AgentMiddleware.wrap_tool_call:
@@ -312,29 +296,37 @@ def run_agent(
     tools: Sequence[BaseTool],
     system: str,
     limits: Limits = Limits(),
-    gate: Gate | None = None,
+    parts: Sequence[AgentMiddleware[Any, Any, Any]] = (),
     emit: Emit = _ignore,
     prices: Mapping[str, Price] = {},
     clock: Callable[[], float] = time.monotonic,
 ) -> RunResult:
-    # `before_model` runs in this order; around a model or tool call, the first one is the outermost
+    """Run the agent until it gives a final answer that every one of the `parts` accepts, or until a limit."""
+    guides = [part.prompt for part in parts if isinstance(part, Guides) and part.prompt]
+    full_system = "\n\n".join([system, *guides])
+    # `before_model` runs in this order and `after_model` in reverse; around a model or tool call, the first one is
+    # the outermost
     middleware: list[AgentMiddleware[Any, Any, Any]] = [Trace(emit, prices), TracedLoopBreaker(emit)]
     if limits.reset_at_tokens:
-        middleware.append(ContextReset(model, system, limits.reset_at_tokens, emit, prices))
+        middleware.append(ContextReset(model, full_system, limits.reset_at_tokens, emit, prices))
     middleware += [
         RunLimits(limits, clock),
-        FinishGate(gate, emit),
         TrimHistory(),
         ToolErrorMiddleware(tool_failure),
+        *parts,
         ToolRepair(),
+        EmptyReply(),
     ]
-    middleware.insert(0, ToolsInOrder(tools, middleware))  # `after_model` runs in reverse: after the finish gate
-    agent = create_agent(model, tools, system_prompt=system, middleware=middleware)
-    emit("start", {"system": system, "task": task, "model": model.name})
+    middleware.insert(0, ToolsInOrder(tools, middleware))  # the tools run once every part has seen the reply
+    agent = create_agent(model, system_prompt=system, middleware=middleware)
+    emit("start", {"system": full_system, "task": task, "model": model.name})
     state: dict[str, Any] = {}
     try:
-        for update in agent.stream({"messages": [HumanMessage(task)]}, stream_mode="values"):
+        config: RunnableConfig = {"callbacks": [PartEvents(emit)]}
+        for update in agent.stream({"messages": [HumanMessage(task)]}, config, stream_mode="values"):
             state = update
+        if "status" not in state:  # no limit ended the run, so the last message is an answer that was accepted
+            state |= ending("done", "final answer accepted", str(state["messages"][-1].text))
     except RateLimited as exc:
         state |= ending("rate_limited", str(exc))
     except ModelError as exc:

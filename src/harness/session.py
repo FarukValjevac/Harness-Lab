@@ -1,19 +1,31 @@
 """Assemble one agent session from the configured harness parts, and run a job feature by feature."""
 
 from collections.abc import Callable
+from functools import partial
+from typing import Any
 
 import httpx
+from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import StructuredTool
 
-from harness.agent import Emit, Gate, Limits, RunResult, run_agent
-from harness.checks import CHECKS_FAILED, CheckResult, check_after_edit, checks_gate, standard_checks
-from harness.citations import citation_gate
+from harness.agent import Emit, Limits, RunResult, run_agent
+from harness.checks import standard_checks
 from harness.config import Config
 from harness.cost import call_record
-from harness.guides import TaskSpec, doc_tool, system_prompt, task_prompt
-from harness.job import KEEP_OUT_OF_NESTED, Job, JobSummary, commit, discard_changes, git, recent_commits
-from harness.reviewer import Review, all_gates, reviewer_gate, workspace_diff
+from harness.job import (
+    KEEP_OUT_OF_NESTED,
+    Job,
+    JobSummary,
+    commit,
+    discard_changes,
+    git,
+    recent_commits,
+    workspace_diff,
+)
+from harness.parts import CheckGate, CitationGuard, Guides, Reviewer
+from harness.parts.check_gate import CHECKS_FAILED, EDIT_TOOLS
+from harness.task import RESEARCH_FORMAT, ROLES, TaskSpec, task_prompt
 from harness.tools.files import Workspace, file_tools
 from harness.tools.shell import Runner, command_tool, make_runner
 from harness.tools.web import PageCache, web_tools
@@ -45,60 +57,47 @@ def run_session(
     emit: Emit = lambda *_: None,
 ) -> RunResult:
     h = config.harness
-
-    def on_checks(results: list[CheckResult]) -> None:
-        emit("checks", {"results": [{"name": r.name, "ok": r.ok, "report": r.report} for r in results]})
-
     tools: list[StructuredTool]
-    check_gate: Gate | None
-    work: Callable[[str], str]
+    parts: list[AgentMiddleware[Any, Any, Any]] = []
+    if h.guides:
+        research = spec.kind == "research"  # AGENTS.md is about code; the research guide is the answer format
+        parts.append(Guides(text=RESEARCH_FORMAT) if research else Guides(ws.root, may_read=ws.contains))
+    if h.reviewer:
+        review_model = reviewer or model
+        parts.append(
+            Reviewer(
+                review_model,
+                task_prompt(spec),
+                kind=spec.kind,
+                work=lambda answer: answer if spec.kind == "research" else workspace_diff(ws),
+                rounds=h.review_rounds,
+                call_record=partial(call_record, review_model, prices=config.prices),
+            )
+        )
+    # the last part judges an answer first: the cheap, deterministic checks before the reviewer
     if spec.kind == "research":
         cache = PageCache()
         tools = web_tools(cache, web_client)
-        check_gate = citation_gate(cache, on_checks) if "citations" in h.checks else None
-
-        def work(answer: str) -> str:
-            return answer  # the reviewer reads the answer itself
+        if "citations" in h.checks:
+            parts.append(CitationGuard(cache.texts))
     else:
         runner = runner or make_runner(config.sandbox)
-        checks = standard_checks([c for c in h.checks if c != "citations"], ws, runner)
         tools = [*file_tools(ws), command_tool(ws, runner, config.sandbox)]
-        if h.check_after_edit:
-            tools = check_after_edit(tools, checks)
-        check_gate = checks_gate(checks, on_checks) if checks else None
+        if checks := standard_checks([c for c in h.checks if c != "citations"], ws, runner):
+            parts.append(CheckGate(checks, edit_tools=EDIT_TOOLS if h.check_after_edit else ()))
 
-        def work(answer: str) -> str:
-            return workspace_diff(ws)
-
-    if h.guides and spec.kind == "code":
-        tools.append(doc_tool(ws))
-
-    review_model = reviewer or model
-
-    def on_review(review: Review) -> None:
-        call = call_record(review_model, review.reply, config.prices) if review.reply else None
-        emit("review", {"verdict": review.verdict, "reasons": review.reasons, "call": call})
-
-    def on_passthrough() -> None:
-        emit("review_passthrough", {"rounds": h.review_rounds})
-
-    review_gate = (
-        reviewer_gate(review_model, spec.kind, task_prompt(spec), work, h.review_rounds, on_review, on_passthrough)
-        if h.reviewer
-        else None
-    )
     task = task_prompt(spec) + (f"\n\n{extra_context}" if extra_context else "")
     return run_agent(
         task,
         model=model,
         tools=tools,
-        system=system_prompt(ws, spec.kind, h.guides),
+        system=ROLES[spec.kind],
         limits=Limits(
             max_steps=h.max_steps,
             max_seconds=h.max_minutes * 60,
             reset_at_tokens=int(h.context_tokens * h.reset_at) if h.context_reset else None,
         ),
-        gate=all_gates(check_gate, review_gate),  # cheap, deterministic checks first
+        parts=parts,
         emit=emit,
         prices=config.prices,
     )

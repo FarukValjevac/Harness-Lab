@@ -12,7 +12,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, TypeAdapter
 
-from harness.guides import TaskSpec
+from harness.task import TaskSpec
+from harness.tools.files import Workspace
 
 STATE_DIR = ".harness"
 ALL_BUT_STATE = (".", f":(exclude,literal){STATE_DIR}")
@@ -186,6 +187,15 @@ def discard_changes(root: Path) -> None:
         raise RuntimeError(f"refusing to reset {root}: it is not the top of its own git repository")
     git(root, "restore", "-q", "--source=HEAD", "--staged", "--worktree", "--", *ALL_BUT_STATE)
     git(root, "clean", "-q", "-fd", "-e", f"/{STATE_DIR}/")
+
+
+def workspace_diff(ws: Workspace) -> str:
+    """All changes since the last commit, including new files. The harness owns git, not the agent."""
+    if not owns_repo(ws.root):
+        return ""
+    stage(ws.root, "--intent-to-add")
+    diff = git(ws.root, "diff", "HEAD", KEEP_OUT_OF_NESTED, "--").stdout
+    return os.fsencode(diff).decode(errors="replace")  # a model only takes valid text
 
 
 def recent_commits(root: Path, count: int = 5) -> str:
