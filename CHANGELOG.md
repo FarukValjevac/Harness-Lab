@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.6.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.5.1...v1.6.0) (2026-12-24)
+
+
+### Features
+
+* record when the reviewer lets work through ([#196](https://github.com/FarukValjevac/Harness-Lab/issues/196)) ([96f3303](https://github.com/FarukValjevac/Harness-Lab/commit/96f33031ae5eaeea9715a15ac9b4b6110b11c8f4))
+
+
+### Bug Fixes
+
+* keep git metadata and job state read-only in the sandbox ([#190](https://github.com/FarukValjevac/Harness-Lab/issues/190)) ([d48994c](https://github.com/FarukValjevac/Harness-Lab/commit/d48994ca7852b136295682075a3bc5f472d308da))
+* keep the harness's own file access inside the workspace ([#192](https://github.com/FarukValjevac/Harness-Lab/issues/192)) ([ae3af03](https://github.com/FarukValjevac/Harness-Lab/commit/ae3af037ecc41c27f42854b003484a06e16d1edf))
+* refuse to start a job over uncommitted work or an unfinished job ([#193](https://github.com/FarukValjevac/Harness-Lab/issues/193)) ([1061eb9](https://github.com/FarukValjevac/Harness-Lab/commit/1061eb98dfd1ced63b0f9d7bee480364e2cf95e2))
+* tell every configuration the research answer format ([#197](https://github.com/FarukValjevac/Harness-Lab/issues/197)) ([978d7d0](https://github.com/FarukValjevac/Harness-Lab/commit/978d7d0618f3672e8d62e5c0fe04234cbd9e7746))
+
+
+### Documentation
+
+* add a Quickstart for Linux ([#199](https://github.com/FarukValjevac/Harness-Lab/issues/199)) ([3014c39](https://github.com/FarukValjevac/Harness-Lab/commit/3014c39da884c5eabfcac9ea6032aedcc15d75fd))
+* describe v2 and the models as the code has them ([#195](https://github.com/FarukValjevac/Harness-Lab/issues/195)) ([e1895df](https://github.com/FarukValjevac/Harness-Lab/commit/e1895dfd31e83488b0c8743e8ff76e78c60d5405)), closes [#182](https://github.com/FarukValjevac/Harness-Lab/issues/182)
+
 ## [1.5.1](https://github.com/FarukValjevac/Harness-Lab/compare/v1.5.0...v1.5.1) (2026-12-24)
 
 
