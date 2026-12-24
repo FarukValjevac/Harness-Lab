@@ -457,7 +457,7 @@ def test_edits_inside_a_submodule_survive(tmp_path: Path) -> None:
     file.write_text("shared\n")
     git(tmp_path / "sub", "add", "-A")
     git(tmp_path / "sub", "commit", "-qm", "lib")
-    (tmp_path / ".gitmodules").write_text('[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n')
+    (tmp_path / ".gitmodules").write_text('[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n')
     git(tmp_path, "config", "submodule.recurse", "true")
     git(tmp_path, "add", "-A")
     git(tmp_path, "submodule", "init")

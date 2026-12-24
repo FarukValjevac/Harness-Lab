@@ -150,7 +150,7 @@ def refuse_uncommitted_work(root: Path) -> None:
         return
     status = git(root, "status", "--porcelain", "--untracked-files=normal", KEEP_OUT_OF_NESTED, "--", *ALL_BUT_STATE)
     if or_refuse(status).stdout:
-        raise JobError(f"{root} has uncommitted changes a job could discard; commit or stash them first")
+        raise JobError(f"{root} has uncommitted changes a job could discard; commit or stash them (git stash -u) first")
 
 
 def ensure_repo(root: Path) -> None:
