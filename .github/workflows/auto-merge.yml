@@ -1,0 +1,63 @@
+# Squash-merge a pull request to main once CI has passed on its latest commit and it is approved:
+# - Dependabot's and the maintainer's own need no approval (GitHub lets nobody approve their own); a draft never merges.
+# - Every other one, the release pull request included, needs the maintainer's approval of that exact commit.
+# This runs the version on main and never checks out the pull request's code.
+name: Auto-merge
+
+on:
+  workflow_run:
+    workflows: ["CI", "Merge signal"]
+    types: [completed]
+
+permissions:
+  contents: write # merge, delete the branch
+  pull-requests: write
+  issues: write # close the linked issue
+  checks: read
+  actions: write # start release-please and CI on main
+
+concurrency:
+  group: auto-merge-${{ github.event.workflow_run.head_sha }}
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Merge if approved and green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          PR=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&base=main&per_page=100" \
+            | jq -rs --arg sha "$SHA" '[add[] | select(.head.sha == $sha and (.draft | not))][0] // empty
+              | "\(.number) \(.user.login)"')
+          [ -n "$PR" ] || { echo "no open pull request that is ready at $SHA"; exit 0; }
+          read -r NUMBER AUTHOR <<< "$PR"
+
+          if [ "$AUTHOR" != "$OWNER" ] && [ "$AUTHOR" != "dependabot[bot]" ]; then
+            REVIEW=$(gh api --paginate "repos/$GH_REPO/pulls/$NUMBER/reviews?per_page=100" \
+              | jq -rs --arg owner "$OWNER" --arg sha "$SHA" '[add[] | select(.user.login == $owner
+                and .state != "COMMENTED")] | last | select(.commit_id == $sha) | .state')
+            [ "$REVIEW" = "APPROVED" ] || { echo "#$NUMBER waits for the maintainer's approval of $SHA"; exit 0; }
+          fi
+
+          # The approval can come while CI still runs.
+          for _ in {1..60}; do
+            CI=$(gh api "repos/$GH_REPO/commits/$SHA/check-runs?check_name=check&per_page=100" --jq '[.check_runs[]
+              | select(.app.slug == "github-actions") | .conclusion // "pending"] | unique | join(" ")')
+            case "$CI" in "" | *pending*) sleep 15 ;; *) break ;; esac
+          done
+          [ "$CI" = "success" ] || { echo "#$NUMBER waits for green CI (now: ${CI:-none})"; exit 0; }
+
+          gh pr merge "$NUMBER" --squash --delete-branch --match-head-commit "$SHA"
+
+          # A merge with the built-in token starts no push workflows (a GitHub rule), but a workflow_dispatch does.
+          # release-please updates the release pull request or, when that was just merged, publishes the release.
+          gh workflow run release-please.yml --ref main
+          gh workflow run ci.yml --ref main
