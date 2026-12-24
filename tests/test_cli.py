@@ -12,6 +12,7 @@ from harness.job import Job, JobSummary
 from harness.model import FakeModel, Reply, ToolCall, call, say
 
 ROOT = Path(__file__).parent.parent
+EVAL = ["eval", "--suite", str(ROOT / "practice"), "--configs", str(ROOT / "evals.toml")]
 
 
 def test_help_runs(capsys: pytest.CaptureFixture[str]) -> None:
@@ -146,11 +147,33 @@ def test_run_refuses_a_traces_folder_inside_the_workspace(
     assert main(["run", ".", "--task", "../task.toml"]) == 2
     assert not (ws / ".harness").exists()
     assert main(["run", ".", "--task", "../task.toml", "--runs", "../runs"]) == 0
+    assert main(["run", ".", "--task", "../task.toml", "--runs", "../ws/../runs"]) == 0
+
+
+@pytest.mark.parametrize("target", ["ws/out", "ws/loop"])
+def test_run_follows_every_link_on_the_way_to_the_traces(
+    ws: Path, capsys: pytest.CaptureFixture[str], target: str
+) -> None:
+    (ws.parent / "elsewhere").mkdir()
+    (ws / "out").symlink_to("../elsewhere")
+    (ws / "loop").symlink_to("loop")
+    (ws.parent / "runs").symlink_to(target)
+    assert main(["run", "ws", "--task", "task.toml"]) == 2
+    assert "the traces folder runs is inside the workspace" in capsys.readouterr().err
+    assert not list((ws.parent / "elsewhere").iterdir())
+
+
+def test_run_follows_every_link_on_the_way_to_the_settings(ws: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (ws.parent / "kept.toml").touch()
+    (ws / "settings.toml").symlink_to("../kept.toml")
+    (ws.parent / "harness.toml").symlink_to("ws/settings.toml")
+    assert main(["run", "ws", "--task", "task.toml"]) == 2
+    assert "harness.toml is inside the workspace" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
     "command",
-    [["ping"], ["eval", "--suite", str(ROOT / "practice"), "--configs", str(ROOT / "evals.toml")], ["run"]],
+    [["ping"], EVAL, ["run"]],
     ids=lambda command: command[0],
 )
 def test_settings_in_the_folder_of_a_job_are_refused(
@@ -177,6 +200,45 @@ def test_settings_in_the_folder_of_a_job_are_refused(
         assert main(command) == 2, folder
         assert f"harness.toml is in {ws}, where a job has run" in capsys.readouterr().err
     assert not (ws.parent / "ws2" / ".harness").exists()
+
+
+@pytest.mark.parametrize(
+    ("command", "folder"),
+    [
+        (["run", "../ws2", "--task", "../task.toml"], "runs"),
+        ([*EVAL, "--results", "../results"], "runs"),
+        ([*EVAL, "--runs", "../runs"], "results"),
+        (["lessons"], "runs"),
+        (["trace", "runs/a"], "runs/a/trace.jsonl"),
+        (["trace", "../alias/a"], "../alias/a/trace.jsonl"),
+    ],
+    ids=["run", "eval runs", "eval results", "lessons", "trace", "trace through a link"],
+)
+def test_nothing_is_written_to_the_folder_of_a_job(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str], folder: str
+) -> None:
+    monkeypatch.setattr("harness.cli.create_model", lambda _config: FakeModel([]))
+    monkeypatch.setattr("harness.cli.run_eval", lambda *args, **kwargs: None)
+    kept, elsewhere = ws.parent / "notes.md", ws.parent / "elsewhere"
+    kept.write_text("notes")
+    elsewhere.mkdir()
+    (ws.parent / "ws2").mkdir()
+    (ws.parent / "alias").symlink_to("ws/runs")
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    if command[0] in ("lessons", "trace"):
+        (ws / "runs" / "a").mkdir(parents=True)
+        (ws / "runs" / "a" / "trace.jsonl").write_text(
+            '{"event": "stop", "status": "max_steps", "reason": "limit", "steps": 1, "elapsed_s": 2, "tokens": 3}\n'
+        )
+        (ws / "runs" / "failures.md").symlink_to(kept)
+        (ws / "runs" / "a" / "trace.html").symlink_to(kept)
+    else:
+        (ws / folder).symlink_to(elsewhere)
+    monkeypatch.chdir(ws)
+    assert main(command) == 2
+    assert f"{folder} is in {ws}, where a job has run" in capsys.readouterr().err
+    assert kept.read_text() == "notes"
+    assert not list(elsewhere.iterdir())
 
 
 def test_settings_are_read_again_once_the_job_state_is_removed(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:

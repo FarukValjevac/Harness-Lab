@@ -118,3 +118,22 @@ def test_links_into_a_closed_folder_are_left_out(ws: Workspace, no_entry: Path) 
     (ws.root / "closed").symlink_to(no_entry.parent)
     assert run(ws, "list_files") == "pkg/app.py"
     assert run(ws, "search", pattern="return") == "pkg/app.py:2: return 'hi'"
+
+
+def test_links_that_cannot_be_followed_are_left_out(ws: Workspace) -> None:
+    (ws.root / "long.py").symlink_to("x" * 300)
+    (ws.root / "long").symlink_to("x" * 300 + "/file.py")
+    assert run(ws, "read_file", path="long.py").startswith("error: 'long.py' cannot be used")
+    assert run(ws, "list_files") == "pkg/app.py"
+    assert run(ws, "search", pattern="return") == "pkg/app.py:2: return 'hi'"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may enter every folder")
+def test_a_link_into_a_closed_folder_of_the_workspace_is_left_out(ws: Workspace) -> None:
+    (ws.root / "closed").mkdir()
+    (ws.root / "link.py").symlink_to("closed/file.py")
+    (ws.root / "closed").chmod(0)
+    try:
+        assert run(ws, "list_files") == "pkg/app.py"
+    finally:
+        (ws.root / "closed").chmod(0o700)

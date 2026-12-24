@@ -71,10 +71,20 @@ def console(event: str, data: dict[str, Any]) -> None:
         print(f"  ■ {data['status']} after {data['steps']} steps ({data['reason']})")
 
 
+MAX_LINKS = 40
+"""Links followed for one path: Linux opens nothing behind more."""
+
+
 def folders_behind(path: Path) -> list[Path]:
-    """Every folder a path lies in, also those it is reached through by a link."""
-    steps = [path, *Path(os.path.abspath(path)).parents]
-    real = [Path(os.path.realpath(step)) for step in steps]
+    """Every folder a path lies in once links are followed, and every folder that holds a link on the way."""
+    path, places = path.absolute(), []
+    for _ in range(MAX_LINKS):
+        link = next((step for step in (*reversed(path.parents), path) if os.path.islink(step)), None)
+        if link is None:
+            break
+        places.append(link.parent)
+        path = link.parent / link.readlink() / path.relative_to(link)
+    real = [Path(os.path.normpath(place)) for place in (*places, path)]
     return [p for r in real for p in (r, *r.parents)]
 
 
@@ -82,18 +92,23 @@ def depends_on(path: Path, workspace: Path) -> bool:
     return any(p.exists() and p.samefile(workspace) for p in folders_behind(path))
 
 
-def settings() -> Config | None:
-    """The settings to use, or None after an error message: those in the folder of a job are the agent's to change."""
-    job = next((p for p in folders_behind(CONFIG_FILE) if Job(p).exists()), None) if CONFIG_FILE.exists() else None
+def in_a_job(path: Path) -> bool:
+    """Whether a job's commands could have changed what is at a path; prints an error if so."""
+    job = next((p for p in folders_behind(path) if Job(p).exists()), None)
     if job is None:
-        return load_config()
+        return False
     print(
-        f"error: {CONFIG_FILE} is in {job}, where a job has run, so its commands could have changed it.\n"
-        f"Keep it in a folder outside and run harness from there. If no job is open in {job} any more, "
-        f"check {CONFIG_FILE} and delete {job / STATE_DIR}.",
+        f"error: {path} is in {job}, where a job has run, so its commands could have changed it.\n"
+        "Keep settings, traces and results in a folder outside and run harness from there. If no job is open in "
+        f"{job} any more, check what is in it, links included, and delete {job / STATE_DIR}.",
         file=sys.stderr,
     )
-    return None
+    return True
+
+
+def settings() -> Config | None:
+    """The settings to use, or None after an error message."""
+    return None if CONFIG_FILE.exists() and in_a_job(CONFIG_FILE) else load_config()
 
 
 def misplaced(workspace: Path, runs: Path) -> str | None:
@@ -116,7 +131,7 @@ def run(workspace: Path, tasks: list[Path], resume: bool, runs: Path = Path("run
     if problem := misplaced(job.root, runs):
         print(f"error: {problem}", file=sys.stderr)
         return 2
-    if (config := settings()) is None:
+    if (config := settings()) is None or in_a_job(runs):
         return 2
     if not resume:
         try:
@@ -180,7 +195,7 @@ def evaluate(args: argparse.Namespace) -> int:
     def split(value: str) -> list[str] | None:
         return [v.strip() for v in value.split(",") if v.strip()] or None
 
-    if (config := settings()) is None:
+    if (config := settings()) is None or in_a_job(args.runs) or in_a_job(args.results):
         return 2
     suite = load_suite(args.suite)
     configs = load_configs(args.configs, config.harness, split(args.only))
@@ -214,6 +229,8 @@ def evaluate(args: argparse.Namespace) -> int:
 
 
 def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
+    if in_a_job(runs):
+        return 2
     # an eval keeps each run's workspace next to its trace; files in there are the agent's
     traces = sorted(p for p in runs.rglob("trace.jsonl") if "workspace" not in p.relative_to(runs).parts)
     if not traces:
@@ -257,6 +274,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         path = args.path / "trace.jsonl" if args.path.is_dir() else args.path
         if not path.is_file():
             print(f"error: no trace at {path}", file=sys.stderr)
+            return 2
+        if in_a_job(path):
             return 2
         records = read_trace(path)
         summary = summarize_trace(records)

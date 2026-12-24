@@ -35,7 +35,7 @@ class Workspace:
         if target != self.root and target.relative_to(self.root).parts[0].casefold() in PROTECTED:
             raise ToolError(f"'{path}' is managed by the harness and cannot be accessed")
         # only a completely resolved path counts; with a loop of links there is none
-        if target.is_symlink() or os.path.realpath(target) != str(target):
+        if os.path.islink(target) or os.path.realpath(target) != str(target):
             raise ToolError(f"'{path}' is a loop of links")
         try:
             mode = target.stat().st_mode
