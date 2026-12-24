@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
-  workflow_dispatch: # release-please starts CI on its release pull request
+  workflow_dispatch: # started on the release pull request, and on main after an automatic merge
 
 jobs:
   check:

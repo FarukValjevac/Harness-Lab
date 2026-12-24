@@ -1,0 +1,18 @@
+# Wakes "Auto-merge" when a pull request is approved or leaves draft. A review on a pull request from a fork gets a
+# read-only token, so this workflow only succeeds; "Auto-merge" does the work from main with write access.
+name: Merge signal
+
+on:
+  pull_request_review:
+    types: [submitted]
+  pull_request:
+    types: [ready_for_review]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: github.event_name == 'pull_request' || github.event.review.state == 'approved'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "ready to merge once CI passes"
