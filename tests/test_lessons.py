@@ -1,7 +1,11 @@
+import io
 import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from harness.cli import main
 from harness.lessons import accept_lessons, add_lessons, analyse, failures_markdown, proposals
 from harness.trace import Tracer
 
@@ -80,3 +84,24 @@ def test_only_confirmed_lessons_are_added_and_committed(tmp_path: Path) -> None:
     assert added and "Read a file with read_file before editing it" in (ws / "AGENTS.md").read_text()
     log = subprocess.run(["git", "-C", str(ws), "log", "--format=%s", "-1"], capture_output=True, text=True).stdout
     assert log.strip() == "docs: add 1 lesson(s) learned from failed runs to AGENTS.md"
+
+
+def test_lessons_are_written_only_inside_the_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO("y\n"))
+    runs(tmp_path / "runs")
+    ws, outside = tmp_path / "ws", tmp_path / "outside.md"
+    ws.mkdir()
+    outside.write_text("# Map\n")
+    (ws / "AGENTS.md").symlink_to(outside)
+    assert main(["lessons", str(tmp_path / "runs"), "--workspace", str(ws)]) == 2
+    assert "error: 'AGENTS.md' is outside the workspace" in capsys.readouterr().err
+    assert outside.read_text() == "# Map\n"
+
+
+def test_only_the_harness_own_traces_are_analysed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    runs(tmp_path)
+    trace(tmp_path / "one", "workspace", [MISS])  # a file of that name in the workspace of an eval run
+    assert main(["lessons", str(tmp_path)]) == 0
+    assert "2 runs, 1 did not finish" in capsys.readouterr().out

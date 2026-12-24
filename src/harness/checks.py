@@ -77,7 +77,7 @@ def load_import_rules(ws: Workspace) -> list[ImportRule]:
     must_not_import = ["shop.web", "httpx"]
     """
     path = ws.root / "harness-rules.toml"
-    if not path.is_file():
+    if not (path.is_file() and ws.contains(path)):
         return []
     data = tomllib.loads(path.read_text())
     return [ImportRule(r["module"], list(r["must_not_import"])) for r in data.get("imports", [])]

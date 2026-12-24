@@ -76,3 +76,17 @@ def test_list_and_search_skip_tool_directories(ws: Workspace) -> None:
 def test_large_output_is_truncated(ws: Workspace) -> None:
     (ws.root / "big.txt").write_text("x" * (MAX_OUTPUT_CHARS * 2))
     assert "[truncated" in run(ws, "read_file", path="big.txt")
+
+
+def test_list_and_search_keep_only_links_that_stay_in_the_workspace(ws: Workspace) -> None:
+    (ws.root / "outside.txt").symlink_to(ws.root.parent / "outside.txt")
+    (ws.root / "config").symlink_to(".git/config")
+    (ws.root / "app_link.py").symlink_to("pkg/app.py")
+    assert run(ws, "list_files").splitlines() == ["app_link.py", "pkg/app.py"]
+    assert run(ws, "search", pattern="private|secret") == "no matches"
+    assert "app_link.py:2: return 'hi'" in run(ws, "search", pattern="return")
+
+
+def test_a_link_to_itself_is_refused(ws: Workspace) -> None:
+    (ws.root / "loop").symlink_to("loop")
+    assert run(ws, "read_file", path="loop") == "error: 'loop' is a loop of links"

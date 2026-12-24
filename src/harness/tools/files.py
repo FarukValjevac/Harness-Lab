@@ -26,7 +26,10 @@ class Workspace:
     def resolve(self, path: str) -> Path:
         if Path(path).is_absolute():
             raise ToolError(f"use a path relative to the workspace, not '{path}'")
-        target = (self.root / path).resolve()  # follows symlinks, so links pointing outside are caught too
+        try:
+            target = (self.root / path).resolve()  # follows symlinks, so links pointing outside are caught too
+        except RuntimeError:
+            raise ToolError(f"'{path}' is a loop of links") from None
         if target != self.root and not target.is_relative_to(self.root):
             raise ToolError(f"'{path}' is outside the workspace")
         if target != self.root and target.relative_to(self.root).parts[0].casefold() in PROTECTED:
@@ -36,11 +39,21 @@ class Workspace:
     def relative(self, path: Path) -> str:
         return path.relative_to(self.root).as_posix()
 
+    def contains(self, path: Path) -> bool:
+        """Whether a path in the workspace still leads to a place the agent may use once links are followed."""
+        try:
+            self.resolve(self.relative(path))
+        except ToolError:
+            return False
+        return True
+
     def files(self, under: Path) -> list[Path]:
         if under.is_file():
             return [under]
         return sorted(
-            p for p in under.rglob("*") if p.is_file() and not SKIP_DIRS.intersection(p.relative_to(self.root).parts)
+            p
+            for p in under.rglob("*")
+            if p.is_file() and not SKIP_DIRS.intersection(p.relative_to(self.root).parts) and self.contains(p)
         )
 
 

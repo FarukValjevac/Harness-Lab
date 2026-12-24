@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.guides import SpecError, doc_tool, load_task, system_prompt, task_prompt
+from harness.guides import SpecError, available_docs, doc_tool, load_task, system_prompt, task_prompt
 from harness.model import ToolCall
 from harness.tools import Toolbox
 from harness.tools.files import Workspace
@@ -65,3 +65,31 @@ def test_research_guide_is_the_answer_format_not_the_code_map(ws: Workspace) -> 
     prompt = system_prompt(ws, "research")
     assert "Sources:\n[1]" in prompt and "- src/: code" not in prompt
     assert "Sources:" not in system_prompt(ws, "research", guides=False)
+
+
+def test_guides_are_read_only_from_inside_the_workspace(tmp_path: Path) -> None:
+    root, outside = tmp_path / "ws", tmp_path / "outside"
+    (root / "notes").mkdir(parents=True)
+    outside.mkdir()
+    for folder in (root / "notes", outside):
+        (folder / "guide.md").write_text(f"from {folder.name}")
+    ws = Workspace(root)
+    box = Toolbox([doc_tool(ws)])
+
+    def link(name: str, target: Path) -> None:
+        (root / name).unlink(missing_ok=True)
+        (root / name).symlink_to(target)
+
+    link("AGENTS.md", root / "notes" / "guide.md")
+    link("docs", root / "notes")
+    assert "from notes" in system_prompt(ws, "code") and "read_doc: guide" in system_prompt(ws, "code")
+    assert box.execute(ToolCall("c", "read_doc", {"name": "guide"})).text == "from notes"
+
+    link("notes/loop.md", root / "notes" / "loop.md")
+    link("notes/other.md", outside / "guide.md")
+    assert available_docs(ws) == ["guide"]
+
+    link("AGENTS.md", outside / "guide.md")
+    link("docs", outside)
+    assert system_prompt(ws, "code") == system_prompt(ws, "code", guides=False)
+    assert "Available: none" in box.execute(ToolCall("c", "read_doc", {"name": "guide"})).text

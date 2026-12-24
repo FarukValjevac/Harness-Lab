@@ -9,6 +9,7 @@ from harness.checks import (
     ImportRuleCheck,
     check_after_edit,
     checks_gate,
+    load_import_rules,
     standard_checks,
 )
 from harness.model import FakeModel, ToolCall, call, say
@@ -87,3 +88,22 @@ def test_standard_checks_by_name(ws: Workspace) -> None:
     assert [c.name for c in checks] == ["ruff", "imports"]
     assert all(c.fast for c in checks)
     assert all(r.ok for r in (c.run() for c in checks))  # real ruff on a clean workspace
+
+
+def test_import_check_reads_only_files_inside_the_workspace(
+    ws: Workspace, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "client.py").write_text("import httpx\n")
+    (ws.root / "src/shop/domain/client.py").symlink_to(outside / "client.py")
+    assert ImportRuleCheck(ws).run().ok
+
+
+def test_import_rules_outside_the_workspace_are_not_read(
+    ws: Workspace, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    rules = ws.root / "harness-rules.toml"
+    assert load_import_rules(ws)
+    rules.rename(outside := tmp_path_factory.mktemp("outside") / "rules.toml")
+    rules.symlink_to(outside)
+    assert load_import_rules(ws) == []
