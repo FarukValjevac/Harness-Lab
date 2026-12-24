@@ -100,6 +100,33 @@ def test_trace_prints_summary_line_and_html_path(tmp_path: Path, capsys: pytest.
     assert "<span>8s</span>" in page
 
 
+def test_run_replaces_an_unfinished_job_only_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ping_with(monkeypatch)
+    monkeypatch.setattr("harness.cli.run_job", lambda *_args, **_kwargs: JobSummary())
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    task = tmp_path / "task.toml"
+    command = ["run", str(workspace), "--task", str(task), "--runs", str(tmp_path / "runs")]
+    for id in ("first", "second"):
+        task.write_text(f'id = "{id}"\ngoal = "Create a file"\nacceptance = ["a"]\n')
+        assert main(command) == (0 if id == "first" else 2)
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and "--resume" in err and "--start-over" in err
+    assert Job(workspace).features()[0].id == "first"
+
+    assert main([*command, "--start-over"]) == 0
+    assert Job(workspace).features()[0].id == "second"
+
+
+def test_run_rejects_start_over_with_resume(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(["run", str(tmp_path), "--resume", "--start-over"])
+    assert stopped.value.code == 2
+    assert "not allowed with" in capsys.readouterr().err
+
+
 @pytest.fixture
 def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A workspace next to the current directory, and a task in task.toml."""
@@ -147,7 +174,7 @@ def test_run_refuses_a_traces_folder_inside_the_workspace(
     assert main(["run", ".", "--task", "../task.toml"]) == 2
     assert not (ws / ".harness").exists()
     assert main(["run", ".", "--task", "../task.toml", "--runs", "../runs"]) == 0
-    assert main(["run", ".", "--task", "../task.toml", "--runs", "../ws/../runs"]) == 0
+    assert main(["run", ".", "--task", "../task.toml", "--start-over", "--runs", "../ws/../runs"]) == 0
 
 
 @pytest.mark.parametrize("target", ["ws/out", "ws/loop"])

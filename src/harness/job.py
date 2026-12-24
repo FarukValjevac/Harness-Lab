@@ -15,6 +15,7 @@ from pydantic import BaseModel, TypeAdapter
 from harness.guides import TaskSpec
 
 STATE_DIR = ".harness"
+ALL_BUT_STATE = (".", f":(exclude,literal){STATE_DIR}")
 GIT_IDENTITY = ["-c", "user.name=harness-lab", "-c", "user.email=harness@localhost"]
 GIT_SAFETY = [
     *("-c", "core.hooksPath=/dev/null"),
@@ -27,6 +28,10 @@ GIT_SAFETY = [
 uses a repository in a `.git` folder."""
 KEEP_OUT_OF_NESTED = "--ignore-submodules=dirty"
 """For `status` and `diff`: report a nested repository's commit without looking inside it."""
+
+
+class JobError(Exception):
+    """A job that must not start, because that would destroy work."""
 
 
 class Feature(TaskSpec):
@@ -56,11 +61,14 @@ class Job:
     def exists(self) -> bool:
         return self.features_file.is_file()
 
-    def start(self, specs: list[TaskSpec]) -> None:
+    def start(self, specs: list[TaskSpec], *, start_over: bool = False) -> None:
+        if not start_over and self.exists() and self.next_open():
+            raise JobError(f"{self.root} has an unfinished job; continue with --resume or replace it with --start-over")
+        refuse_uncommitted_work(self.root)
+        ensure_repo(self.root)
         self.state.mkdir(exist_ok=True)
         self.save([Feature(**s.model_dump()) for s in specs])
         self.progress_file.write_text("# Progress\n")
-        ensure_repo(self.root)
 
     def features(self) -> list[Feature]:
         return FEATURES.validate_json(self.features_file.read_text())
@@ -99,12 +107,23 @@ def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(command, done.returncode, os.fsdecode(done.stdout), os.fsdecode(done.stderr))
 
 
-def stage(root: Path, *options: str) -> None:
-    """Stage all but the job state. Of a nested repository only its commit: `git add` would enter it."""
+def stage(root: Path, *options: str) -> subprocess.CompletedProcess[str]:
+    """Stage all but the job state. Of a nested repository only its commit: `git add` would enter it.
+
+    Returns the result of `git add`, which fails when it could not stage every file.
+    """
     entries = git(root, "ls-files", "--stage", "-z").stdout.split("\0")
     nested = [entry.split("\t", 1)[1] for entry in entries if entry.startswith("160000 ")]
-    git(root, "add", *options, "--", ".", *(f":(exclude,literal){path}" for path in (STATE_DIR, *nested)))
+    added = git(root, "add", *options, "--", ".", *(f":(exclude,literal){path}" for path in (STATE_DIR, *nested)))
     git(root, "update-index", "--add", "--remove", "--", *nested)
+    return added
+
+
+def or_refuse(done: subprocess.CompletedProcess[str]) -> subprocess.CompletedProcess[str]:
+    """For git calls that a safe start depends on."""
+    if done.returncode != 0:
+        raise JobError(f"the job did not start, because git failed: {done.stderr.strip()[-500:]}")
+    return done
 
 
 def owns_repo(root: Path) -> bool:
@@ -116,6 +135,24 @@ def owns_repo(root: Path) -> bool:
     return is_top and Path(git_dir.stdout.strip()).resolve() != root  # git before 2.38 accepts root as a git folder
 
 
+def refuse_uncommitted_work(root: Path) -> None:
+    """Without a commit yet, only edits git is told to skip count: the rest goes into the starting commit."""
+    if not owns_repo(root):
+        return
+    tracked = or_refuse(git(root, "ls-files", "-v", "-z")).stdout.split("\0")
+    skipped = [entry[2:] for entry in tracked if entry[:1].islower()]  # lowercase: marked assume-unchanged
+    if skipped:
+        raise JobError(
+            f"git does not report edits to {skipped[0]} in {root}, so a job could discard them; "
+            "run git update-index --no-assume-unchanged on it first"
+        )
+    if git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
+        return
+    status = git(root, "status", "--porcelain", "--untracked-files=normal", KEEP_OUT_OF_NESTED, "--", *ALL_BUT_STATE)
+    if or_refuse(status).stdout:
+        raise JobError(f"{root} has uncommitted changes a job could discard; commit or stash them (git stash -u) first")
+
+
 def ensure_repo(root: Path) -> None:
     """Version control is part of the harness: every finished feature becomes one commit.
 
@@ -123,15 +160,15 @@ def ensure_repo(root: Path) -> None:
     harness commit, reset and clean files that have nothing to do with the job.
     """
     if not owns_repo(root):
-        git(root, "init", "-q")
+        or_refuse(git(root, "init", "-q"))
     exclude = root / ".git" / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)
     current = exclude.read_text() if exclude.exists() else ""
     if f"{STATE_DIR}/" not in current:
         exclude.write_text(f"{current}\n{STATE_DIR}/\n")
-    message = "chore: starting point for the harness"
-    if git(root, "rev-parse", "--verify", "HEAD").returncode != 0 and not commit(root, message):
-        git(root, "commit", "-q", "--allow-empty", "-m", message)
+    if git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
+        or_refuse(stage(root))  # a file missing from this commit would be lost with the first failed attempt
+        or_refuse(git(root, "commit", "-q", "--allow-empty", "-m", "chore: starting point for the harness"))
 
 
 def commit(root: Path, message: str) -> bool:
@@ -147,8 +184,7 @@ def discard_changes(root: Path) -> None:
     """Throw away a failed attempt so the next one starts clean."""
     if not owns_repo(root):
         raise RuntimeError(f"refusing to reset {root}: it is not the top of its own git repository")
-    all_but_state = (".", f":(exclude,literal){STATE_DIR}")
-    git(root, "restore", "-q", "--source=HEAD", "--staged", "--worktree", "--", *all_but_state)
+    git(root, "restore", "-q", "--source=HEAD", "--staged", "--worktree", "--", *ALL_BUT_STATE)
     git(root, "clean", "-q", "-fd", "-e", f"/{STATE_DIR}/")
 
 

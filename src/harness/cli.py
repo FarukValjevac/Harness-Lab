@@ -12,7 +12,7 @@ from harness.config import CONFIG_FILE, Config, load_config
 from harness.evals import Outcome, eval_dir, load_configs, run_eval, write_results
 from harness.grading import load_suite
 from harness.guides import SpecError, load_task
-from harness.job import STATE_DIR, Job
+from harness.job import STATE_DIR, Job, JobError
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.model import Model, ModelError, RateLimited, ToolSpec, create_model
 from harness.session import run_job
@@ -31,7 +31,9 @@ def build_parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="run the agent on a workspace until its features pass")
     run.add_argument("workspace", type=Path, help="the directory the agent works in")
     run.add_argument("--task", type=Path, action="append", default=[], help="task spec (.toml); repeat for more")
-    run.add_argument("--resume", action="store_true", help="continue the job already in the workspace")
+    existing = run.add_mutually_exclusive_group()
+    existing.add_argument("--resume", action="store_true", help="continue the job already in the workspace")
+    existing.add_argument("--start-over", action="store_true", help="replace an unfinished job in the workspace")
     run.add_argument(
         "--runs",
         type=Path,
@@ -130,7 +132,7 @@ def misplaced(workspace: Path, runs: Path) -> str | None:
     return None
 
 
-def run(workspace: Path, tasks: list[Path], resume: bool, runs: Path = Path("runs")) -> int:
+def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs: Path = Path("runs")) -> int:
     if led_out_of_a_job(workspace):
         return 2
     job = Job(workspace.resolve())
@@ -147,8 +149,8 @@ def run(workspace: Path, tasks: list[Path], resume: bool, runs: Path = Path("run
         return 2
     if not resume:
         try:
-            job.start([load_task(t) for t in tasks])
-        except SpecError as exc:
+            job.start([load_task(t) for t in tasks], start_over=start_over)
+        except (SpecError, JobError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
     tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model()))
@@ -278,7 +280,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "ping":
         return ping()
     if args.command == "run":
-        return run(args.workspace, args.task, args.resume, args.runs)
+        return run(args.workspace, args.task, args.resume, args.start_over, args.runs)
     if args.command == "eval":
         return evaluate(args)
     if args.command == "lessons":

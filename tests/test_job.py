@@ -11,7 +11,7 @@ from conftest import NestedRepo
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.guides import TaskSpec
-from harness.job import Job, commit, discard_changes, git
+from harness.job import Job, JobError, commit, discard_changes, git
 from harness.model import FakeModel, Reply, ToolCall, Usage, call, say
 from harness.reviewer import workspace_diff
 from harness.session import memory_context, run_job, run_session
@@ -396,3 +396,133 @@ def test_a_research_answer_stays_in_the_open_part_of_the_workspace(tmp_path: Pat
     assert job.progress_file.read_text() == "# Progress\n"
     assert not (tmp_path / "elsewhere" / "ada.md").exists() and not (root / ".git" / "ada.md").exists()
     assert job.next_open() is not None  # the answer was not saved, so the feature is still open
+
+
+def committed(root: Path) -> Job:
+    """A workspace that is the user's own repository, with everything committed."""
+    (root / "app.py").write_text("x = 1\n")
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "mine")
+    return Job(root)
+
+
+@pytest.mark.parametrize("name", ["app.py", "new.py"])  # tracked, untracked
+def test_start_refuses_uncommitted_work(tmp_path: Path, name: str) -> None:
+    job = committed(tmp_path)
+    git(tmp_path, "config", "status.showUntrackedFiles", "no")
+    (tmp_path / name).write_text("my work\n")
+    for start_over in (False, True):
+        with pytest.raises(JobError, match="commit or stash"):
+            job.start([spec("one")], start_over=start_over)
+    assert (tmp_path / name).read_text() == "my work\n"
+    assert not job.state.exists()
+
+
+def start_and_discard(job: Job) -> None:
+    """A refused start is as good as one whose first failed attempt leaves the user's files alone."""
+    try:
+        job.start([spec("one")])
+    except JobError:
+        return
+    discard_changes(job.root)
+
+
+@pytest.mark.parametrize("has_commit", [True, False])
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_edits_that_git_status_leaves_out_survive(tmp_path: Path, flag: str, has_commit: bool) -> None:
+    settings = tmp_path / "settings.py"
+    settings.write_text("shared\n")
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", "-A")
+    if has_commit:
+        git(tmp_path, "commit", "-qm", "mine")
+    git(tmp_path, "update-index", flag, "settings.py")
+    settings.write_text("my own\n")
+    start_and_discard(Job(tmp_path))
+    assert settings.read_text() == "my own\n"
+
+
+def test_edits_survive_when_git_status_fails(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    git(tmp_path, "config", "status.showUntrackedFiles", "unknown-to-this-git")
+    (tmp_path / "app.py").write_text("my work\n")
+    start_and_discard(job)
+    assert (tmp_path / "app.py").read_text() == "my work\n"
+
+
+def test_edits_inside_a_submodule_survive(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    file = add_repo(tmp_path / "sub") / "lib.py"
+    file.write_text("shared\n")
+    git(tmp_path / "sub", "add", "-A")
+    git(tmp_path / "sub", "commit", "-qm", "lib")
+    (tmp_path / ".gitmodules").write_text('[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n')
+    git(tmp_path, "config", "submodule.recurse", "true")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "submodule", "init")
+    git(tmp_path, "submodule", "absorbgitdirs")
+    git(tmp_path, "commit", "-qm", "add sub")
+    file.write_text("my work\n")
+    job.start([spec("one")])
+    (tmp_path / "app.py").write_text("failed attempt\n")
+    discard_changes(tmp_path)
+    assert (tmp_path / "app.py").read_text() == "x = 1\n"
+    assert file.read_text() == "my work\n"
+
+
+def test_start_ignores_ignored_files_and_job_state(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("*.log\n")
+    job = committed(tmp_path)
+    (tmp_path / "debug.log").write_text("noise")
+    job.state.mkdir()
+    (job.state / "leftover.md").write_text("old state")
+    job.start([spec("one")])
+    assert job.exists()
+
+
+def test_start_commits_the_files_of_a_repository_without_commits(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / "app.py").write_text("x = 1\n")
+    Job(tmp_path).start([spec("one")])
+    assert "app.py" in git(tmp_path, "ls-files").stdout
+
+
+def test_start_refuses_to_replace_an_unfinished_job(job: Job) -> None:
+    job.update("one", passed=True)
+    job.note("one", "passed", "keep this note")
+    (job.root / "half-done.py").write_text("interrupted")  # resuming, not committing, is what helps here
+    with pytest.raises(JobError, match="--resume"):
+        job.start([spec("three")])
+    assert [f.id for f in job.features()] == ["one", "two"]
+    assert "keep this note" in job.progress_file.read_text()
+
+
+def test_start_over_replaces_an_unfinished_job(job: Job) -> None:
+    job.start([spec("three")], start_over=True)
+    assert [f.id for f in job.features()] == ["three"]
+
+
+def test_start_replaces_a_finished_job(job: Job) -> None:
+    for feature in job.features():
+        job.update(feature.id, passed=True)
+    job.start([spec("three")])
+    assert [f.id for f in job.features()] == ["three"]
+
+
+@pytest.mark.parametrize("blocker", ["failing signature", "nested repository without commits"])
+def test_start_refuses_when_the_files_cannot_be_committed(tmp_path: Path, blocker: str) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / "app.py").write_text("x = 1\n")
+    if blocker == "failing signature":
+        git(tmp_path, "config", "commit.gpgsign", "true")
+        git(tmp_path, "config", "gpg.format", "openpgp")
+        git(tmp_path, "config", "gpg.program", "false")
+    else:
+        git(tmp_path, "init", "-q", "nested")
+    job = Job(tmp_path)
+    with pytest.raises(JobError, match="did not start"):
+        job.start([spec("one")])
+    assert (tmp_path / "app.py").read_text() == "x = 1\n"
+    assert not job.state.exists()
+    assert log(job) == []
