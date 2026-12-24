@@ -94,11 +94,13 @@ A result from one run per task is a signal, not a finding. Say how many repeats 
   less code, prefer less code.
 - Every part of the harness stays switchable in `harness.toml`, so the evals can measure it.
 - Update the README when the change is visible to users; it describes only what works today.
-- Every pull request needs green CI and the maintainer's approval before it can be merged. A push after the
-  approval needs a new approval.
+- Every pull request needs green CI and a review before it is merged. The maintainer or one of the maintainer's agents
+  merges it; the maintainer's approval also merges it by itself (`.github/workflows/auto-merge.yml`). A push after the
+  review needs a new look.
 - Releases: release-please keeps one release pull request (`chore: release x.y.z`) up to date with the merged
-  `feat:` and `fix:` commits, which is why pull request titles need their prefix. Merging it is the maintainer's
-  go and creates the tag and the GitHub release.
+  `feat:` and `fix:` commits, which is why pull request titles need their prefix. The
+  maintainer's agents merge it once it has been reviewed (the version and the changelog match what was merged) and CI
+  is green. The merge creates the tag and the GitHub release; nobody pushes a tag by hand.
 - Dependabot's monthly pull requests are squash merged automatically once CI passes
   (`.github/workflows/dependabot-auto-merge.yml`).
 - Pull requests are squash merged: your commits become one commit on `main`, titled with the pull request's title,
