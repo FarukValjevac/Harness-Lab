@@ -13,16 +13,17 @@ from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
+from harness.clients import retry_after
 from harness.config import Config, ModelConfig
 from harness.models import (
     CACHE_SYSTEM_PROMPT,
     MissingKeyError,
     RateLimited,
     chat_model,
-    retry_after,
     role_model,
     worker_and_reviewer,
 )
+from harness.repair import argument_error, repaired
 from harness.tools.files import WriteArgs
 
 KEYS = {"ANTHROPIC_API_KEY": "a-key", "OPENROUTER_API_KEY": "o-key", "LOCAL_KEY": "l-key"}
@@ -96,10 +97,15 @@ def test_a_role_without_a_table_falls_back_to_the_worker() -> None:
 
 
 def test_a_reviewer_without_a_table_shares_the_workers_client() -> None:
-    worker, reviewer = worker_and_reviewer(Config())
-    assert reviewer is worker
+    worker, reviewer = worker_and_reviewer(Config(), reviewed=True)
+    assert worker.name == "harness-coder" and reviewer is None  # `run_job` then reviews with the worker's
+
+
+def test_a_reviewer_with_a_table_gets_its_own_client_only_when_work_is_reviewed() -> None:
     own = Config(models={"worker": ModelConfig(), "reviewer": ModelConfig(model="other")})
-    assert [m.name for m in worker_and_reviewer(own)] == ["harness-coder", "other"]
+    _, reviewer = worker_and_reviewer(own, reviewed=True)
+    assert reviewer is not None and reviewer.name == "other"
+    assert worker_and_reviewer(own, reviewed=False)[1] is None
 
 
 # What goes over the wire. The clients are real; only the transport under them is replaced.
@@ -163,11 +169,19 @@ def test_parses_tool_calls_and_usage(ask: Ask) -> None:
 
 @pytest.mark.parametrize(
     ("arguments", "read"),
-    [({"path": "a"}, {"path": "a"}), ('"a.py"', {"arguments": "a.py"}), ("[1]", {"arguments": [1]}), ("", {})],
+    [({"path": "a"}, {"path": "a"}), ("", {}), (None, {})],
 )
-def test_arguments_that_are_no_json_text_of_an_object_do_not_end_the_run(ask: Ask, arguments: Any, read: Any) -> None:
+def test_arguments_that_are_no_json_text_are_read(ask: Ask, arguments: Any, read: Any) -> None:
     reply = ask(lambda _: completion({"content": None, "tool_calls": [tool_call("read_file", arguments)]}))
     assert reply.tool_calls[0]["args"] == read
+
+
+@pytest.mark.parametrize("arguments", ['"src"', "[1]", "[]", "null", "0", ["src"]])
+def test_json_arguments_that_are_no_object_become_an_error(ask: Ask, arguments: Any) -> None:
+    good, bad = tool_call("read_file", '{"path": "a"}'), {**tool_call("list_files", arguments), "id": "c2"}
+    reply = repaired(ask(lambda _: completion({"content": None, "tool_calls": [good, bad]})), set())
+    assert [c["name"] for c in reply.tool_calls] == ["read_file", "list_files"]
+    assert [argument_error(reply, c) for c in reply.tool_calls] == [None, "arguments must be a JSON object"]
 
 
 @pytest.mark.parametrize("body", [{"error": "boom"}, {"choices": None}, []])
@@ -236,9 +250,11 @@ def test_requests_are_spaced_to_the_per_minute_limit(monkeypatch: pytest.MonkeyP
     assert min(later - earlier for earlier, later in pairwise(sent)) >= 1.99
 
 
-def test_no_spacing_without_a_per_minute_limit(ask: Ask, clock: Clock) -> None:
-    ask(ok)
-    ask(ok)
+def test_no_spacing_without_a_per_minute_limit(monkeypatch: pytest.MonkeyPatch, clock: Clock) -> None:
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", lambda _, request: ok(request))
+    model = chat_model(ModelConfig(**OPENAI), {})
+    model.invoke("x")
+    model.invoke("x")
     assert clock.sleeps == []
 
 
@@ -283,7 +299,7 @@ def test_retry_after_accepts_seconds_and_http_dates() -> None:
 def ask_ollama(monkeypatch: pytest.MonkeyPatch, clock: Clock) -> Callable[..., AIMessage]:
     def ask(handler: Callable[[httpx.Request], httpx.Response], **config: Any) -> AIMessage:
         monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda _, request: handler(request))
-        return chat_model(ModelConfig(**config), {}).invoke("x")
+        return chat_model(ModelConfig(**config), KEYS).invoke("x")
 
     return ask
 
@@ -295,9 +311,7 @@ def test_ollama_keeps_text_arguments_that_hold_json(ask_ollama: Ask, base_url: s
     def handler(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == "http://localhost:11434/api/chat"
         calls = [{"function": {"name": "write_file", "arguments": arguments}}]
-        message = {"role": "assistant", "content": "", "tool_calls": calls}
-        done = {"done": True, "done_reason": "stop", "prompt_eval_count": 7, "eval_count": 3}
-        return httpx.Response(200, json={"model": "m", "message": message, **done})
+        return ollama_answer({"tool_calls": calls})
 
     reply = ask_ollama(handler, base_url=base_url)
     assert reply.tool_calls[0]["args"] == arguments
@@ -315,3 +329,26 @@ def test_ollama_failures_are_model_errors(ask_ollama: Ask, clock: Clock) -> None
         ask_ollama(lambda _: httpx.Response(404, text="model not found"))
     with pytest.raises(RateLimited, match="over max_wait_s"):
         ask_ollama(lambda _: httpx.Response(429, text="slow down"), max_wait_s=1)
+
+
+def ollama_answer(message: dict[str, Any]) -> httpx.Response:
+    done = {"done": True, "done_reason": "stop", "prompt_eval_count": 7, "eval_count": 3}
+    return httpx.Response(200, json={"model": "m", "message": {"role": "assistant", "content": "", **message}, **done})
+
+
+@pytest.mark.parametrize(("key_env", "sent"), [("LOCAL_KEY", "Bearer l-key"), (None, None)])
+def test_ollama_sends_a_configured_key(ask_ollama: Ask, key_env: str | None, sent: str | None) -> None:
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("authorization"))
+        return ollama_answer({"content": "ok"})
+
+    ask_ollama(handler, api_key_env=key_env)
+    assert seen == [sent]
+
+
+def test_ollama_waits_as_long_as_retry_after_says(ask_ollama: Ask, clock: Clock) -> None:
+    responses = iter([httpx.Response(429, headers={"Retry-After": "7"}), ollama_answer({"content": "ok"})])
+    assert ask_ollama(lambda _: next(responses)).content == "ok"
+    assert clock.sleeps == [7.0]

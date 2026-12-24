@@ -17,6 +17,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from harness.guides import Kind
 from harness.job import KEEP_OUT_OF_NESTED, git, owns_repo, stage
+from harness.models import RateLimited
 from harness.tools.files import Workspace
 
 RUBRICS: dict[Kind, list[str]] = {
@@ -81,6 +82,8 @@ def review(model: BaseChatModel, kind: Kind, task: str, work: str) -> Review:
     ]
     try:
         return parse_review(model.invoke(messages).text)
+    except RateLimited:
+        raise  # pauses the job; as a rejection the work would pass unreviewed in the end
     except ModelError as exc:
         return Review("reject", [f"The reviewer could not be reached ({exc})."])
 

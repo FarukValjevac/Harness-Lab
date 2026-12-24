@@ -14,6 +14,7 @@ from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.guides import TaskSpec
 from harness.job import Job, JobError, commit, discard_changes, git
 from harness.model import FakeModel, call, say
+from harness.models import RateLimited
 from harness.reviewer import workspace_diff
 from harness.session import memory_context, run_job, run_session
 from harness.tools.base import ToolError
@@ -530,10 +531,22 @@ def test_start_refuses_when_the_files_cannot_be_committed(tmp_path: Path, blocke
     assert log(job) == []
 
 
+REVIEWED = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"reviewer": True})})
+
+
+def test_a_rate_limited_reviewer_pauses_the_job(job: Job) -> None:
+    def limited(_: Any) -> AIMessage:
+        raise RateLimited("daily cap")
+
+    worker = FakeModel([call("write_file", path="one.py", content="x = 1\n"), say("done")])
+    summary = run_job(job, REVIEWED, worker, reviewer=FakeModel([limited]), runner=LocalRunner())
+    assert summary.paused == "daily cap" and not summary.passed and not summary.failed
+    assert job.features()[0].attempts == 0
+
+
 def test_the_reviewer_uses_its_own_model(job: Job) -> None:
-    config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"reviewer": True})})
     write = call("write_file", path="one.py", content="x = 1\n")
     worker, reviewer = FakeModel([write, say("done")]), FakeModel([say('{"verdict": "approve"}')])
-    run_job(job, config, worker, reviewer=reviewer, runner=LocalRunner())
+    run_job(job, REVIEWED, worker, reviewer=reviewer, runner=LocalRunner())
     assert "strict reviewer" in reviewer.calls[0][0]["content"]
     assert job.features()[0].passes

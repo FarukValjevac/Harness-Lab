@@ -1,0 +1,140 @@
+"""LangChain's client of each provider, made patient. Importing this loads every provider's SDK, so only
+`models.chat_model` does, when it builds a model."""
+
+import email.utils
+import json
+import time
+from collections.abc import Callable, Iterator, Mapping
+from typing import Any
+
+import httpx
+from langchain_anthropic import ChatAnthropic
+from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.exceptions import ModelConnectionError, ModelError, ModelTimeoutError
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages.tool import invalid_tool_call
+from langchain_core.outputs import ChatResult
+from langchain_ollama import ChatOllama
+from langchain_openai import ChatOpenAI
+
+from harness.models import RateLimited
+
+RETRIES = 2
+RATE_LIMIT_RETRIES = 5
+RATE_LIMIT_BACKOFF_S = 5.0
+"""Without a Retry-After header, a 429 waits 5, 10, 20, 40, 80 seconds before giving up."""
+
+
+def retry_after(headers: Mapping[str, str], now: Callable[[], float] = time.time) -> float | None:
+    """Seconds the server asks to wait, from a Retry-After header in seconds or as an HTTP date."""
+    value = headers.get("retry-after", "").strip()
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, when.timestamp() - now())
+
+
+class Patient(BaseChatModel):
+    """Waits out rate limits and short failures; every other failure is raised as a `ModelError`.
+
+    It sits in the model and not in the agent, because the reviewer, handoff notes and `harness ping` need it too.
+    """
+
+    endpoint: str
+    max_wait_s: float
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        attempt = rate_limited = 0
+        while True:
+            try:
+                return super()._generate(messages, stop, run_manager, **kwargs)  # type: ignore[safe-super]
+            except Exception as exc:  # the clients raise many types, also for an answer they cannot read
+                status = getattr(exc, "status_code", 0)
+                # Ollama's client raises its own error while it handles the one that has the response
+                response = getattr(exc, "response", getattr(exc.__context__, "response", None))
+                asked = retry_after(getattr(response, "headers", {}))
+                if status == 429:  # rate limited: wait as long as the provider asks, within limits
+                    wait = asked or RATE_LIMIT_BACKOFF_S * 2**rate_limited
+                    if wait > self.max_wait_s:
+                        raise RateLimited(
+                            f"rate limit: asked to wait {wait:.0f}s, over max_wait_s ({self.max_wait_s:.0f})"
+                        ) from exc
+                    if rate_limited >= RATE_LIMIT_RETRIES:
+                        raise RateLimited(
+                            f"rate limit: still limited after {rate_limited} retries ({str(exc)[:300]})"
+                        ) from exc
+                    rate_limited += 1
+                else:
+                    if status >= 500:
+                        error, wait = f"HTTP {status}: {str(exc)[:300]}", min(asked or 2.0**attempt, self.max_wait_s)
+                    elif isinstance(exc, UNREACHABLE):
+                        error, wait = f"cannot reach {self.endpoint}: {exc}", 2.0**attempt
+                    elif status >= 400:
+                        raise ModelError(f"HTTP {status}: {str(exc)[:300]}") from exc
+                    else:
+                        raise ModelError(f"unexpected response: {type(exc).__name__}: {str(exc)[:300]}") from exc
+                    if attempt >= RETRIES:
+                        raise ModelError(error) from exc
+                    attempt += 1
+            time.sleep(wait)
+            if self.rate_limiter:
+                self.rate_limiter.acquire(blocking=True)
+
+
+UNREACHABLE = (ModelConnectionError, ModelTimeoutError, ConnectionError, httpx.TransportError)
+
+
+class PatientAnthropic(Patient, ChatAnthropic):
+    """Claude, through Anthropic's own API."""
+
+
+class PatientOllama(Patient, ChatOllama):
+    def _create_chat_stream(self, *args: Any, **kwargs: Any) -> Iterator[Any]:
+        """As one JSON text the arguments stay as they are; else text that holds JSON, such as a file, is parsed."""
+        part: Any
+        for part in super()._create_chat_stream(*args, **kwargs):
+            for call in part["message"].get("tool_calls") or []:
+                call["function"]["arguments"] = json.dumps(dict(call["function"]["arguments"]))
+            yield part
+
+
+class PatientOpenAI(Patient, ChatOpenAI):
+    def _create_chat_result(self, response: Any, generation_info: dict[str, Any] | None = None) -> ChatResult:
+        """Arguments that are no JSON object end the run or get lost; as an invalid call the agent reads the error."""
+        invalid = []
+        for choice in getattr(response, "choices", None) or []:
+            for call in list(choice.message.tool_calls or []):
+                function = call.function
+                if function.arguments and not isinstance(function.arguments, str):
+                    function.arguments = json.dumps(function.arguments)
+                if _is_no_object(function.arguments):
+                    choice.message.tool_calls.remove(call)
+                    invalid.append(invalid_tool_call(name=function.name, args=function.arguments, id=call.id))
+        result = super()._create_chat_result(response, generation_info)
+        if invalid:
+            message = result.generations[0].message
+            assert isinstance(message, AIMessage)
+            message.invalid_tool_calls += invalid
+        return result
+
+
+def _is_no_object(arguments: str | None) -> bool:
+    """Whether arguments are JSON, but not of an object. Text that is no JSON is left to LangChain."""
+    try:
+        return bool(arguments) and not isinstance(json.loads(arguments or "", strict=False), dict)
+    except json.JSONDecodeError:
+        return False

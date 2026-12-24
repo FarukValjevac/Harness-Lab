@@ -130,10 +130,10 @@ def settings() -> Config | None:
     return None if CONFIG_FILE.exists() and in_a_job(CONFIG_FILE) else load_config()
 
 
-def chat_models(config: Config) -> tuple[BaseChatModel, BaseChatModel] | None:
+def chat_models(config: Config, *, reviewed: bool) -> tuple[BaseChatModel, BaseChatModel | None] | None:
     """The worker's and the reviewer's model, or None after an error message."""
     try:
-        return worker_and_reviewer(config)
+        return worker_and_reviewer(config, reviewed=reviewed)
     except MissingKeyError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return None
@@ -161,7 +161,9 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
     if problem := misplaced(job.root, runs):
         print(f"error: {problem}", file=sys.stderr)
         return 2
-    if (config := settings()) is None or in_a_job(runs) or (models := chat_models(config)) is None:
+    if (config := settings()) is None or in_a_job(runs):
+        return 2
+    if (models := chat_models(config, reviewed=config.harness.reviewer)) is None:
         return 2
     model, reviewer = models
     if not resume:
@@ -225,11 +227,11 @@ def evaluate(args: argparse.Namespace) -> int:
     paths = (args.suite, args.configs, args.runs, args.results)
     if (config := settings()) is None or any(in_a_job(path) for path in paths):
         return 2
-    if (models := chat_models(config)) is None:
-        return 2
-    model, reviewer = models
     suite = load_suite(args.suite)
     configs = load_configs(args.configs, config.harness, split(args.only))
+    if (models := chat_models(config, reviewed=any(c.harness.reviewer for c in configs))) is None:
+        return 2
+    model, reviewer = models
     out = eval_dir(args.runs, config.model().model)
     print(f"{len(configs)} configs × {len(suite.tasks(split(args.tasks)))} tasks × {args.repeat} · traces in {out}")
 

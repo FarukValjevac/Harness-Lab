@@ -27,6 +27,11 @@ def test_tool_call_written_as_json_text_is_recovered() -> None:
     assert reply.content == ""
 
 
+def test_a_call_written_as_text_needs_an_object_as_arguments() -> None:
+    reply = repair(AIMessage('{"name": "read_file", "arguments": ["a.py"]}'))
+    assert argument_error(reply, reply.tool_calls[0]) == "arguments must be a JSON object"
+
+
 def test_plain_json_answer_is_not_mistaken_for_a_tool_call() -> None:
     reply = repair(AIMessage('{"name": "Ada"}'))
     assert reply.tool_calls == [] and reply.content == '{"name": "Ada"}'

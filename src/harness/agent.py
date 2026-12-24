@@ -7,6 +7,7 @@ Everything that makes the agent *reliable* plugs in here: through a middleware, 
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Literal, NotRequired
 
 from langchain.agents import AgentState, create_agent
@@ -18,10 +19,12 @@ from langchain.agents.middleware import (
     hook_config,
 )
 from langchain.agents.middleware.types import ToolCallRequest
+from langchain.tools import ToolRuntime
 from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
+from langgraph.config import get_config
 from langgraph.runtime import Runtime
 
 from harness.models import RateLimited
@@ -253,6 +256,37 @@ class TrimHistory(AgentMiddleware[Any, Any, Any]):
         return handler(request.override(messages=[trimmed(m) for m in request.messages]))
 
 
+class ToolsInOrder(AgentMiddleware[Any, Any, Any]):
+    """Runs the calls of a reply one by one, in the order the model asked: later ones may build on earlier ones.
+
+    LangGraph's own tool node uses worker threads, which Ctrl-C does not stop. Here the tools run in the calling
+    thread, inside the `wrap_tool_call` of every middleware as usual; the tool node finds each call answered.
+    """
+
+    def __init__(self, tools: Sequence[BaseTool], middleware: Sequence[AgentMiddleware[Any, Any, Any]]) -> None:
+        super().__init__()
+        self.available = list(tools)  # as `tools` the agent would register them a second time
+        self.run: Callable[[ToolCallRequest], Any] = call_tool
+        for part in reversed(middleware):
+            if type(part).wrap_tool_call is not AgentMiddleware.wrap_tool_call:
+                self.run = partial(part.wrap_tool_call, handler=self.run)
+
+    def after_model(self, state: Any, runtime: Runtime[Any]) -> Hook:
+        by_name = {tool.name: tool for tool in self.available}
+        results = []
+        for call in state["messages"][-1].tool_calls:
+            context = ToolRuntime(
+                state, runtime.context, get_config(), runtime.stream_writer, call["id"], runtime.store, self.available
+            )
+            results.append(self.run(ToolCallRequest(call, by_name.get(call["name"]), state, context)))
+        return {"messages": results}
+
+
+def call_tool(request: ToolCallRequest) -> Any:
+    assert request.tool is not None  # `ToolRepair` answers unknown tools
+    return request.tool.invoke(request.tool_call)
+
+
 def tool_failure(exc: Exception, request: ToolCallRequest) -> str:
     """A bug in a tool must not end the run."""
     return f"error: {request.tool_call['name']} failed unexpectedly: {type(exc).__name__}: {exc}"
@@ -284,13 +318,12 @@ def run_agent(
         ToolErrorMiddleware(tool_failure),
         ToolRepair(),
     ]
+    middleware.insert(0, ToolsInOrder(tools, middleware))  # `after_model` runs in reverse: after the finish gate
     agent = create_agent(model, tools, system_prompt=system, middleware=middleware)
     emit("start", {"system": system, "task": task, "model": model.name})
     state: dict[str, Any] = {}
-    # one tool at a time, in the order the model asked: later calls may build on earlier ones
-    run = agent.stream({"messages": [HumanMessage(task)]}, {"max_concurrency": 1}, stream_mode="values")
     try:
-        for update in run:
+        for update in agent.stream({"messages": [HumanMessage(task)]}, stream_mode="values"):
             state = update
     except RateLimited as exc:
         state |= ending("rate_limited", str(exc))

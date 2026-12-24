@@ -1,7 +1,10 @@
 import json
 import shutil
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -13,6 +16,7 @@ from harness.config import Config
 from harness.guides import load_task
 from harness.job import Job, JobSummary
 from harness.model import FakeModel, call, say
+from harness.models import RateLimited
 
 ROOT = Path(__file__).parent.parent
 EVAL = ["eval", "--suite", str(ROOT / "practice"), "--configs", str(ROOT / "evals.toml")]
@@ -80,6 +84,48 @@ def test_a_missing_key_is_named_before_anything_starts(
     assert main(command) != 0
     assert "set ANTHROPIC_API_KEY" in capsys.readouterr().err
     assert not Job(ws).exists()
+
+
+REVIEWER = '[models.reviewer]\nprovider = "anthropic"\nmodel = "claude-x"\n'
+
+
+@pytest.mark.parametrize(
+    ("command", "runs"),
+    [(["run", "ws", "--task", "task.toml"], "run_job"), ([*EVAL, "--only", "bare,full"], "run_eval")],
+    ids=["run", "eval"],
+)
+def test_the_reviewers_table_names_its_model(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, command: list[str], runs: str
+) -> None:
+    class Started(Exception):
+        pass
+
+    def start(*_: Any, reviewer: FakeModel, **__: Any) -> None:
+        raise Started(reviewer.name)
+
+    (ws.parent / "harness.toml").write_text(REVIEWER)
+    monkeypatch.setattr("harness.models.chat_model", lambda config, _: FakeModel([], name=config.model))
+    monkeypatch.setattr(f"harness.cli.{runs}", start)
+    with pytest.raises(Started, match="claude-x"):
+        main(command)
+
+
+@pytest.mark.parametrize("command", [["run", "ws", "--task", "task.toml"], [*EVAL, "--only", "bare"]])
+def test_a_reviewer_that_is_off_needs_no_key(ws: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]) -> None:
+    def rate_limited(*_: Any, **__: Any) -> None:
+        raise RateLimited("started")
+
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr("harness.cli.run_eval", rate_limited)
+    (ws.parent / "harness.toml").write_text(f"{REVIEWER}\n[harness]\nreviewer = false\n")
+    assert main(command) == (0 if command[0] == "run" else 1)
+
+
+def test_the_command_line_starts_without_a_provider_sdk() -> None:
+    sdks = {"anthropic", "openai", "ollama", "langchain_anthropic", "langchain_openai", "langchain_ollama"}
+    code = f"import sys, harness.cli; print(sorted({sdks} & sys.modules.keys()))"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "[]"
 
 
 def test_trace_prints_summary_line_and_html_path(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

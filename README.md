@@ -128,6 +128,7 @@ The ablations (one part switched off at a time), what the runs show and what the
 - Web tools only fetch public http(s) addresses, and check every redirect again, so the agent cannot reach your machine or local network.
 - Every workspace gets its own git repository; the harness never commits to or resets a repository it does not own. Its automatic commits do not run your git hooks, and it does not look inside repositories nested in the workspace.
 - Traces never contain tokens or keys.
+- LangChain uploads every run to LangSmith, including the task and the workspace text the agent reads, when LangSmith tracing is switched on in the environment (such as `LANGSMITH_TRACING=true`). The harness's removal of tokens and keys covers only its own traces, not these uploads. Leave those variables unset to keep runs on your machine.
 - With a hosted provider, everything the agent sends leaves your machine: the task, the files it reads and command output. Some free tiers may use that data to train their models. Use hosted providers only for code you are allowed to share, and check the provider's terms.
 
 `sandbox.kind = "local"` runs commands directly on your machine without isolation. Only use it with models you trust.

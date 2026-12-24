@@ -36,7 +36,8 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/guides.py`, `checks.py`, `citations.py`, `reviewer.py`, `job.py`: guides, checks, citation check,
   reviewer, job memory.
 - `src/harness/trace.py`, `evals.py`, `grading.py`, `lessons.py`: traces, eval runner, hidden graders, lessons.
-- `src/harness/config.py`, `models.py`, `cli.py`: settings from `harness.toml` and env, a chat model per role, commands.
+- `src/harness/config.py`, `models.py`, `clients.py`, `cli.py`: settings from `harness.toml` and env, a chat model per
+  role, the providers' clients, commands.
 - `practice/`: the eval suite: `workspace/` project, `tasks/`, hidden `graders/`, reference `solutions/`.
 - `harness.toml`: settings, every part switchable. `evals.toml`: the configurations an eval compares.
 - `results/`: eval results, written by `harness eval`, with `results/README.md` explaining them. `runs/`: traces,

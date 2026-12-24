@@ -1,6 +1,8 @@
+import signal
 import time
 from typing import Any
 
+import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.messages.tool import invalid_tool_call, tool_call
 from pydantic import BaseModel
@@ -146,6 +148,29 @@ def test_calls_in_one_reply_run_one_after_the_other() -> None:
     assert log == ["first starts", "first ends", "second starts", "second ends"]
     assert [m["content"] for m in model.calls[1][-2:]] == ["first", "second"]
     assert events[2:4] == [("tool", "first"), ("tool", "second")]
+
+
+def test_ctrl_c_stops_the_tool_and_the_calls_after_it() -> None:
+    log: list[str] = []
+
+    def interrupted(a: int, b: int) -> str:
+        log.append(f"{a} starts")
+        signal.raise_signal(signal.SIGINT)
+        log.append(f"{a} ends")
+        return ""
+
+    calls = [tool_call(name="add", args={"a": a, "b": 0}, id=str(a)) for a in (1, 2)]
+    tools = [make_tool("add", "Add", AddArgs, interrupted)]
+    with pytest.raises(KeyboardInterrupt):
+        run_agent("t", model=FakeModel([AIMessage("", tool_calls=calls)]), tools=tools, system="s")
+    assert log == ["1 starts"]
+
+
+def test_calls_that_cannot_run_are_traced_as_failed() -> None:
+    seen: list[Any] = []
+    wrong = AIMessage("", invalid_tool_calls=[invalid_tool_call(name="add", args='"src"', id="c")])
+    run([call("multiply", a=1), wrong, say("5")], emit=lambda name, data: seen.append(data.get("ok")))
+    assert [ok for ok in seen if ok is not None] == [False, False]
 
 
 def test_a_bug_in_a_tool_does_not_end_the_run() -> None:

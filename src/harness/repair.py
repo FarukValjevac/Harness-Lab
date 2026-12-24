@@ -16,12 +16,10 @@ ARGUMENT_ERRORS = "argument_errors"
 
 
 def _parse_arguments(raw: object) -> tuple[dict[str, Any], str | None]:
-    if isinstance(raw, dict):
-        return raw, None
-    if not isinstance(raw, str) or not raw.strip():
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
         return {}, None
     try:
-        value = json.loads(raw)
+        value = json.loads(raw) if isinstance(raw, str) else raw
     except json.JSONDecodeError as exc:
         return {}, f"arguments are not valid JSON ({exc.msg})"
     return (value, None) if isinstance(value, dict) else ({}, "arguments must be a JSON object")
