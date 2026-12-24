@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from harness.citations import check_citations
 from harness.config import Config, HarnessConfig
@@ -69,7 +70,8 @@ def handler(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"query": {"pages": {"1": page}}})
 
 
-def test_research_job_is_gated_by_citations_and_saved(tmp_path: Path) -> None:
+def test_research_job_is_gated_by_citations_and_saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("socket.getaddrinfo", lambda *_: [(2, 1, 6, "", ("93.184.216.34", 0))])
     job = Job(tmp_path)
     job.start([TaskSpec(id="ada", kind="research", goal="Who was Ada Lovelace?", acceptance=["cited answer"])])
     model = FakeModel(
