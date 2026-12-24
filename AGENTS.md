@@ -50,7 +50,7 @@ Read these before you plan or change anything; open the others when the work tou
 ## Tech stack
 
 - Python 3.12, uv, ruff, mypy strict, pytest. Runtime today: `httpx`, `pydantic`, LangChain.
-- v2 adds LangChain 1.x (`langchain`, `langchain-anthropic`, `langchain-openai`, `langchain-ollama`), LangGraph with
+- v2 adds LangChain 1.x (`langchain`, `langchain-anthropic`, `langchain-openai`), LangGraph with
   a SQLite checkpointer, optional Langfuse, and Hypothesis for graders. Nothing else without maintainer sign-off.
 - Models: Ollama locally by default; Anthropic, OpenRouter and any OpenAI-compatible server when configured.
 - Sandbox: Docker, without network.
