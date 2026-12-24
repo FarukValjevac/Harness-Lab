@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -95,6 +96,20 @@ def test_an_agent_that_runs_async_is_checked_too() -> None:
     asyncio.run(agent(model, gate).ainvoke({"messages": [HumanMessage("go")]}))
     assert model.calls[1][-1]["content"].endswith("(checks after edit: imports ok)")
     assert "## imports failed\nbad import" in model.calls[2][-1]["content"]
+
+
+def test_checks_after_an_edit_do_not_run_on_the_event_loop() -> None:
+    threads: list[threading.Thread] = []
+
+    class Noted(Scripted):
+        def run(self) -> CheckResult:
+            threads.append(threading.current_thread())
+            return super().run()
+
+    model = ScriptedModel([call("write_file", path="a.py"), say("done")])
+    gate = CheckGate([Noted("imports", "", "", fast=True)])
+    asyncio.run(agent(model, gate).ainvoke({"messages": [HumanMessage("go")]}))
+    assert len(threads) == 2 and threading.main_thread() not in threads
 
 
 def test_other_projects_can_read_the_events() -> None:
