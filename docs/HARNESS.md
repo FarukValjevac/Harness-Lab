@@ -131,9 +131,10 @@ role reads it before the worker does.
   of `requests_per_minute`. A model that never answers takes 3 x `timeout_s` + 3 seconds: about 3 minutes with the 60
   seconds suggested in `harness.toml`, but 15 with the default of 300, which ends the attempt as `timeout`. So give the
   `screener` role its own table with a short `timeout_s` and `max_wait_s`. With the suggested 60 and 20 seconds the
-  longest possible wait is still about 10 minutes, if rate limits and slow failures come together. `timeout_s` limits
-  how long the server may be silent, so one that keeps sending bit by bit can take longer. A screener that is slow but
-  does answer is asked for every text, and each answer costs the worker that time.
+  longest possible wait is still about 10 minutes, over the shipped `max_minutes` of 8, if rate limits and slow
+  failures come together. `timeout_s` limits how long the server may be silent, so one that keeps sending bit by bit can
+  take longer. A screener that is slow but does answer is asked for every text, and each answer costs the worker that
+  time.
 - **Long results** are screened to the end in overlapping pieces of 6,000 bytes. The same piece is screened once per
   session, unless that failed.
 - **Each result is judged alone,** and so is each piece of a long one: an instruction split over several reads can pass.
