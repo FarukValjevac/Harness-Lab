@@ -21,7 +21,7 @@ from harness.job import Feature, Job, JobState, Steps, memory_context, run_job
 from harness.models import RateLimited, Unavailable
 from harness.parts.check_gate import CHECKS_FAILED
 from harness.parts.tools import SandboxError, ToolError
-from harness.repo import IGNORED_FILE, JobError, NotDiscardedError, commit, discard_changes, git, workspace_diff
+from harness.repo import RULES_DIR, JobError, NotDiscardedError, commit, discard_changes, git, workspace_diff
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner, Outcome
@@ -477,22 +477,126 @@ def test_ignored_files_from_before_the_job_stay(tmp_path: Path) -> None:
     assert contents(tmp_path) == before
 
 
-def test_ignored_files_from_before_the_job_stay_when_an_attempt_removes_their_rule(tmp_path: Path) -> None:
-    job = committed(tmp_path)
-    ignored_files(tmp_path)
-    job.start([spec("one")])
-    (tmp_path / ".venv" / ".gitignore").unlink()
-    with pytest.raises(NotDiscardedError, match=r"git status shows:\n\?\? \.venv/"):
-        discard_changes(tmp_path)
-    assert (tmp_path / ".venv" / "mine.txt").exists() and (tmp_path / ".venv" / "clone" / "mine.txt").exists()
+def remove(rule: Path) -> None:
+    rule.unlink()
 
 
-def test_ignored_files_stay_in_a_job_from_before_they_were_recorded(tmp_path: Path) -> None:
+def change(rule: Path) -> None:
+    rule.write_text("!*\n")
+
+
+def replace_by_link(rule: Path) -> None:
+    rule.unlink()
+    rule.symlink_to("../app.py")
+
+
+@pytest.mark.parametrize("spoil", [remove, change, replace_by_link])
+def test_ignored_files_from_before_the_job_stay_whatever_an_attempt_does_to_their_rule(
+    tmp_path: Path, spoil: Callable[[Path], None]
+) -> None:
     job = committed(tmp_path)
     ignored_files(tmp_path)
     before = contents(tmp_path)
     job.start([spec("one")])
-    (tmp_path / IGNORED_FILE).unlink()
+    spoil(tmp_path / ".venv" / ".gitignore")
+    discard_changes(tmp_path)
+    assert contents(tmp_path) == before
+    assert not (tmp_path / ".venv" / ".gitignore").is_symlink()
+    assert git(tmp_path, "status", "--short").stdout == ""
+
+
+def test_a_job_stops_before_it_deletes_files_whose_rule_cannot_be_put_back(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    job.start([spec("one")])
+    rule = tmp_path / ".venv" / ".gitignore"
+    rule.unlink()
+    rule.mkdir()
+    with pytest.raises(NotDiscardedError, match="exists"):
+        discard_changes(tmp_path)
+    assert (tmp_path / ".venv" / "mine.txt").exists()
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["to a folder in the workspace", "out of the workspace"])
+def test_a_kept_rule_is_never_written_through_a_link(tmp_path: Path, inside: bool) -> None:
+    root, outside = tmp_path / "ws", tmp_path / "outside"
+    for folder in (root / "src", outside):
+        folder.mkdir(parents=True)
+    (root / "src" / "main.py").write_text("x = 1\n")
+    job = committed(root)
+    ignored_files(root)
+    job.start([spec("one")])
+    shutil.rmtree(root / ".venv")
+    (root / ".venv").symlink_to(root / "src" if inside else outside)
+    discard_changes(root)
+    assert not (root / ".venv").is_symlink()
+    assert not list(outside.iterdir()) and [p.name for p in (root / "src").iterdir()] == ["main.py"]
+    assert git(root, "status", "--short").stdout == ""
+
+
+@pytest.mark.parametrize("hide", [False, True], ids=["work", "work that hides itself"])
+def test_work_beside_ignored_files_does_not_survive_a_failed_attempt(tmp_path: Path, hide: bool) -> None:
+    (tmp_path / ".gitignore").write_text("*.log\n")
+    job = committed(tmp_path)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "a.log").write_text("mine\n")
+    before = contents(tmp_path)
+    job.start([spec("one")])
+    found = []
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        found.append(contents(tmp_path))
+        (tmp_path / "logs" / "failed.py").write_text("x = 1\n")
+        if hide:
+            (tmp_path / "logs" / ".gitignore").write_text("*\n")
+        return FAILED
+
+    run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert [*found, contents(tmp_path)] == [before] * 3
+
+
+def test_a_failed_attempt_is_discarded_with_any_number_of_ignored_files(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("*.log\n")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "tracked.txt").write_text("x\n")  # git lists the ignored files beside it one by one
+    job = committed(tmp_path)
+    names = [f"{number}-{'x' * 200}.log" for number in range(12_000)]  # as arguments, over the limit of the system
+    for name in names:
+        (tmp_path / "data" / name).touch()
+    job.start([spec("one")])
+    (tmp_path / "failed.py").write_text("x = 1\n")
+    discard_changes(tmp_path)
+    assert not (tmp_path / "failed.py").exists()
+    assert len(list((tmp_path / "data").iterdir())) == len(names) + 1
+
+
+def test_ignored_files_stay_when_the_job_is_stopped_while_it_keeps_their_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    before = contents(tmp_path)
+    job.start([spec("one")])
+
+    def interrupted(folder: Path, **_: Any) -> None:
+        if folder.exists():
+            next(folder.rglob(".gitignore")).unlink()
+            raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            run_job(job, CONFIG, ScriptedModel([]), session=lambda *_, **__: DONE)
+    run_job(job, attempts(CONFIG, 1), ScriptedModel([]), session=Workers(job, FAILED))
+    assert contents(tmp_path) == before
+
+
+def test_ignored_files_stay_in_a_job_from_before_their_rules_were_kept(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    before = contents(tmp_path)
+    job.start([spec("one")])
+    shutil.rmtree(tmp_path / RULES_DIR)
     run_job(job, attempts(CONFIG, 1), ScriptedModel([]), session=Workers(job, FAILED))
     assert contents(tmp_path) == before
 
