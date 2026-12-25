@@ -2,7 +2,9 @@
 
 import argparse
 import os
+import signal
 import sys
+import traceback
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,7 @@ from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import SandboxError, ToolError, problems
 from harness.repo import STATE_DIR, JobError, NotDiscardedError
 from harness.task import SpecError, load_task
+from harness.tools.shell import STOP_SIGNALS, undisturbed
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
 
 
@@ -291,6 +294,18 @@ def evaluate(args: argparse.Namespace) -> int:
         print(f"  {mark} {o.config:<12} {o.task:<20} {o.steps:>3} steps {o.seconds:>6.0f}s  {o.detail}")
 
     finished: list[Outcome] = []
+
+    def report(ending: str = "", nothing_finished: int = 0) -> int:
+        worker, results = config.model(), None
+        if finished or not ending:  # written before anything is printed: the terminal may be gone
+            results = write_results(finished, worker.model, args.results, worker.provider, args.workers)
+        if ending:
+            print(f"\n{ending}")
+        if results is None:
+            return nothing_finished
+        print(f"\nresults: {results}")
+        return 0
+
     try:
         run_eval(
             suite,
@@ -306,16 +321,21 @@ def evaluate(args: argparse.Namespace) -> int:
             outcomes=finished,
         )
     except KeyboardInterrupt:
-        print(f"\nstopped after {len(finished)} runs")
-        if not finished:
-            return 130
+        ending = f"stopped after {len(finished)} runs"
+        if args.workers == 1:
+            return report(ending, 130)
+        status = 1
+        try:
+            with undisturbed():
+                status = report(ending, 130)
+                sys.stdout.flush()
+        except Exception:
+            traceback.print_exc()
+        finally:
+            os._exit(status)  # Python itself would wait for the threads that are still in a model call
     except EvalStopped as exc:
-        print(f"\npaused after {len(finished)} runs: {exc}")
-        if not finished:
-            return 1
-    worker = config.model()
-    print(f"\nresults: {write_results(finished, worker.model, args.results, worker.provider, args.workers)}")
-    return 0
+        return report(f"paused after {len(finished)} runs: {exc}", 1)
+    return report()
 
 
 def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
@@ -351,6 +371,9 @@ def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)  # show progress live, also when piped to a file
+    for number in STOP_SIGNALS:  # each ends the harness like Ctrl-C, or its commands would go on without it
+        if signal.getsignal(number) is signal.SIG_DFL:  # `nohup` ignores one
+            signal.signal(number, signal.default_int_handler)
     args = build_parser().parse_args(argv)
     if args.command == "ping":
         return ping()

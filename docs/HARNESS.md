@@ -103,7 +103,8 @@ once:
 - **The results keep the order of the runs,** whichever finishes first, and are saved after each one.
 - **A run that crashes counts as failed** and stops no other. A rate limit, a model that is not available or a sandbox
   that does not build stops new runs; those at work go on to their end.
-- **Ctrl-C ends the runs at work,** with their model calls and containers, and writes the results of the finished ones.
+- **Ctrl-C ends the runs at work,** with their commands and containers, writes the results of the finished ones and
+  ends the process without waiting for a model to answer. `kill` and a closed terminal do the same.
 
 When to use it:
 

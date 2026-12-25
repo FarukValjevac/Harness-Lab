@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -24,9 +24,10 @@ from harness.dispatch import dispatch
 from harness.evals import EvalConfig, EvalStopped, Outcome, run_eval
 from harness.grading import load_suite
 from harness.models import chat_model
+from harness.repo import git
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
-from harness.tools.shell import LocalRunner
+from harness.tools.shell import LocalRunner, StoppableRunner
 from harness.tools.shell import Outcome as Output
 from harness.trace import read_trace
 
@@ -42,10 +43,10 @@ SOON = 10
 Work = Callable[[str], None]
 
 
-class QuickRunner:
+class QuickRunner(StoppableRunner):
     """Every command passes at once."""
 
-    def run(self, argv: list[str], cwd: Path, timeout: float) -> Output:
+    def _run(self, argv: list[str], cwd: Path, timeout: float) -> Output:
         return Output(0, "1 passed")
 
 
@@ -166,17 +167,43 @@ def test_a_failure_of_the_work_stops_what_has_not_started() -> None:
     assert len(done) < 199
 
 
-def test_ctrl_c_in_a_terminal_does_not_reach_the_programs_of_a_worker() -> None:
-    """Else a git command that it ends would count as a failure of the run."""
-    blocked = "import signal; print(signal.SIGINT in signal.pthread_sigmask(signal.SIG_BLOCK, []))"
-    seen: list[str] = []
+def test_ctrl_c_in_a_terminal_does_not_reach_the_git_commands_of_a_worker(tmp_path: Path) -> None:
+    """Else one that it ends would count as a failure of the run."""
+    alias = f"alias.group=!'{sys.executable}' -c 'import os; print(os.getpgrp())'"
+    seen: list[int] = []
 
     def work(_: int) -> None:
-        seen.append(subprocess.run([sys.executable, "-c", blocked], capture_output=True, text=True).stdout.strip())
+        seen.append(int(git(tmp_path, "-c", alias, "group").stdout))
 
+    git(tmp_path, "init", "-q")
     dispatch(range(4), work, 2, interrupt=lambda: None)
-    assert seen == ["True"] * 4
-    assert signal.SIGINT not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
+    assert len(seen) == 4 and os.getpgrp() not in seen
+
+
+def test_ctrl_c_while_the_workers_start_stops_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    start, interrupted, done = threading.Thread.start, threading.Event(), []
+
+    def start_and_ctrl_c(thread: threading.Thread) -> None:
+        monkeypatch.undo()
+        start(thread)
+        signal.raise_signal(signal.SIGINT)
+
+    def work(item: int) -> None:
+        assert_set(interrupted)
+        done.append(item)
+
+    monkeypatch.setattr(threading.Thread, "start", start_and_ctrl_c)
+    with pytest.raises(KeyboardInterrupt):
+        dispatch(range(200), work, 2, interrupted.set)
+    assert interrupted.is_set() and len(done) <= 2
+
+
+def test_threads_share_one_rate_limit() -> None:
+    limiter = chat_model(ModelConfig(requests_per_minute=0.01), {}).rate_limiter
+    assert limiter is not None
+    got: list[bool] = []
+    dispatch(range(8), lambda _: got.append(limiter.acquire(blocking=False)), 8, interrupt=lambda: None)
+    assert got.count(True) == 1
 
 
 def test_nothing_to_do_is_no_error() -> None:
@@ -249,7 +276,7 @@ def test_what_the_parts_report_reaches_the_trace_of_their_own_run(tmp_path: Path
 
 
 class Provider(ThreadingHTTPServer):
-    """A model server that answers some tasks and leaves the others waiting."""
+    """A model server that answers some tasks at once and the others when it is over."""
 
     daemon_threads = True
 
@@ -272,13 +299,14 @@ class Handler(BaseHTTPRequestHandler):
         if message is None:
             self.server.waiting.release()
             self.server.over.wait()
-            return
+            message = {"content": "done"}
         body = json.dumps({"choices": [{"message": {"role": "assistant", **message}}]}).encode()
-        self.send_response(200)
-        self.send_header("content-type", "application/json")
-        self.send_header("content-length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        with suppress(ConnectionError):  # whoever asked may have ended
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
     def log_message(self, *_: Any) -> None:
         pass
@@ -306,8 +334,8 @@ def run_command(command: str) -> dict[str, Any]:
     return {"content": None, "tool_calls": [{"id": "c1", "type": "function", "function": function}]}
 
 
-def test_ctrl_c_ends_every_worker_and_keeps_the_finished_runs(tmp_path: Path) -> None:
-    """One run has finished, two wait for a command and for the model, and two have not started."""
+def test_ctrl_c_ends_the_commands_and_records_nothing_after_it(tmp_path: Path) -> None:
+    """One run has finished, one waits for a command, two for the model, and two have not started."""
     one_done, sleeping = threading.Event(), tmp_path / "sleeping"
     program = f"import pathlib, time; pathlib.Path({str(sleeping)!r}).touch(); time.sleep(600)"
 
@@ -317,12 +345,11 @@ def test_ctrl_c_ends_every_worker_and_keeps_the_finished_runs(tmp_path: Path) ->
         return run_command(f'python -c "{program}"') if about(SIX[1], request) else None
 
     def ctrl_c() -> None:
-        ready = one_done.wait(SOON) and server.waiting.acquire(timeout=SOON)
+        ready = one_done.wait(SOON) and all(server.waiting.acquire(timeout=SOON) for _ in range(2))
         while ready and not sleeping.exists():
             time.sleep(0.01)
         os.kill(os.getpid(), signal.SIGINT)
 
-    before = set(threading.enumerate())
     finished: list[Outcome] = []
     with provider(reply) as server:
         model = chat_model(ModelConfig(provider="openai-compatible", base_url=server.url), {})
@@ -341,12 +368,16 @@ def test_ctrl_c_ends_every_worker_and_keeps_the_finished_runs(tmp_path: Path) ->
                 workers=3,
                 outcomes=finished,
             )
-        stopped = time.monotonic()
+        assert subprocess.run(["pgrep", "-f", str(sleeping)], capture_output=True).stdout == b""
+        assert not server.over.is_set()  # it did not wait for the model
         timer.join()
-    assert time.monotonic() - stopped < SOON
-    assert set(threading.enumerate()) <= before
+        server.over.set()  # now the model answers, and the run that waited for it goes on to its end
+        for thread in threading.enumerate():
+            if thread.name.startswith("ThreadPoolExecutor"):
+                thread.join(SOON)
+                assert not thread.is_alive()
     assert [o.task for o in finished] == saved(tmp_path / "out") == SIX[:1]
-    assert subprocess.run(["pgrep", "-f", str(sleeping)], capture_output=True).stdout == b""
+    assert {folder.name for folder in (tmp_path / "out" / "bare").iterdir()} == set(SIX[:4])
 
 
 class Graded(LocalRunner):
@@ -360,13 +391,47 @@ DOCKER = """#!/bin/sh
 case "$1 $*" in
     run*" --no-header"*) ;;
     run*) echo "$4" >> "$CONTAINERS"; exec sleep 600 ;;
-    rm*) echo "$3" >> "$REMOVED" ;;
+    rm*) touch "$REMOVED"; sleep 0.3; echo "$3" >> "$REMOVED" ;;
 esac
 """
 
 
+def wait_until(ready: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 60
+    while not ready():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+
+
+@contextmanager
+def command_line(folder: Path, server: Provider, workers: int, **env: str) -> Iterator[subprocess.Popen[str]]:
+    """`harness eval` of six tasks, in a process group of its own as in a terminal."""
+    with (folder / "harness.toml").open("a") as settings:
+        settings.write(f'[models.worker]\nprovider = "openai-compatible"\nmodel = "m"\nbase_url = "{server.url}"\n')
+    command = ["eval", "--suite", str(ROOT / "practice/easy"), "--configs", str(ROOT / "evals.toml")]
+    command += ["--only", "bare", "--tasks", ",".join(SIX), "--workers", str(workers)]
+    with subprocess.Popen(
+        [sys.executable, "-c", "import sys; from harness.cli import main; sys.exit(main())", *command],
+        cwd=folder,
+        env={key: value for key, value in os.environ.items() if not key.startswith("HARNESS_")} | env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        process_group=0,
+    ) as process:
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize("workers", [1, 3])
 @pytest.mark.parametrize("to_the_whole_group", [True, False], ids=["in a terminal", "with kill"])
-def test_ctrl_c_on_the_command_line_leaves_no_container(tmp_path: Path, to_the_whole_group: bool) -> None:
+def test_ctrl_c_twice_on_the_command_line_leaves_no_container(
+    tmp_path: Path, to_the_whole_group: bool, workers: int
+) -> None:
+    """With three workers, two have a container and the third waits for the model."""
     started, removed = tmp_path / "started", tmp_path / "removed"
     docker = tmp_path / "bin" / "docker"
     docker.parent.mkdir()
@@ -374,37 +439,45 @@ def test_ctrl_c_on_the_command_line_leaves_no_container(tmp_path: Path, to_the_w
     docker.chmod(0o755)
 
     def reply(request: str) -> dict[str, Any] | None:
-        return {"content": "done"} if about(SIX[0], request) else run_command("python work.py")
+        if about(SIX[0], request):
+            return {"content": "done"}
+        return None if about(SIX[2], request) else run_command("python work.py")
 
-    with provider(reply) as server:
-        (tmp_path / "harness.toml").write_text(
-            f'[models.worker]\nprovider = "openai-compatible"\nmodel = "m"\nbase_url = "{server.url}"\n'
-        )
-        command = ["eval", "--suite", str(ROOT / "practice/easy"), "--configs", str(ROOT / "evals.toml")]
-        command += ["--only", "bare", "--tasks", ",".join(SIX), "--workers", "3"]
-        env = {key: value for key, value in os.environ.items() if not key.startswith("HARNESS_")}
-        env |= {"PATH": f"{docker.parent}:{env['PATH']}", "CONTAINERS": str(started), "REMOVED": str(removed)}
-        with subprocess.Popen(
-            [sys.executable, "-c", "import sys; from harness.cli import main; sys.exit(main())", *command],
-            cwd=tmp_path,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            process_group=0,
-        ) as process:
-            try:
-                deadline = time.monotonic() + 60
-                while not started.exists() or len(started.read_text().splitlines()) < 3:
-                    assert process.poll() is None and time.monotonic() < deadline
-                    time.sleep(0.02)
-                (os.killpg if to_the_whole_group else os.kill)(process.pid, signal.SIGINT)
-                output, _ = process.communicate(timeout=SOON)
-            finally:
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
+    containers = min(workers, 2)
+    env = {"PATH": f"{docker.parent}:{os.environ['PATH']}", "CONTAINERS": str(started), "REMOVED": str(removed)}
+    stop = os.killpg if to_the_whole_group else os.kill
+    with provider(reply) as server, command_line(tmp_path, server, workers, **env) as process:
+        wait_until(lambda: started.exists() and len(started.read_text().split()) == containers)
+        assert workers == 1 or server.waiting.acquire(timeout=SOON)
+        stop(process.pid, signal.SIGINT)
+        wait_until(removed.exists)
+        stop(process.pid, signal.SIGINT)
+        output, _ = process.communicate(timeout=SOON)
     assert process.returncode == 0, output
     assert "stopped after 1 runs" in output and "Traceback" not in output
     assert sorted(removed.read_text().split()) == sorted(started.read_text().split())
     [results] = (tmp_path / "results").iterdir()
-    assert "3 runs at once" in results.read_text() and f"| {SIX[0]} | ✓ |" in results.read_text()
+    assert ("3 runs at once" in results.read_text()) == (workers == 3)
+    assert f"| {SIX[0]} | ✓ |" in results.read_text()
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
+def test_the_end_of_the_harness_ends_its_local_commands(tmp_path: Path, number: signal.Signals, workers: int) -> None:
+    """Also when nobody reads what it prints any more, as after a closed terminal."""
+    (tmp_path / "harness.toml").write_text('[sandbox]\nkind = "local"\n')
+    sleeping = tmp_path / "sleeping"
+    program = f"import pathlib, time; pathlib.Path({str(sleeping)!r}).touch(); time.sleep(600)"
+
+    def reply(request: str) -> dict[str, Any] | None:
+        return {"content": "done"} if about(SIX[0], request) else run_command(f'python -c "{program}"')
+
+    with provider(reply) as server, command_line(tmp_path, server, workers) as process:
+        assert process.stdout is not None
+        wait_until(lambda: sleeping.exists() and SIX[0] in "".join(map(Path.read_text, tmp_path.rglob("results.json"))))
+        process.stdout.close()
+        process.send_signal(number)
+        process.wait(SOON)
+    assert subprocess.run(["pgrep", "-f", str(sleeping)], capture_output=True).stdout == b""
+    [results] = (tmp_path / "results").iterdir()
+    assert f"| {SIX[0]} |" in results.read_text()

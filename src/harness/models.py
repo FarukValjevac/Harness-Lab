@@ -9,7 +9,6 @@ from langchain_core.rate_limiters import InMemoryRateLimiter
 from pydantic import SecretStr
 
 from harness.config import Config, ModelConfig, Role
-from harness.stop import Stop
 
 CACHE_SYSTEM_PROMPT = {"cache_control": {"type": "ephemeral"}}
 """Anthropic caches the prompt up to its last block, so the system prompt and guides are read from cache."""
@@ -32,42 +31,23 @@ class Unavailable(ModelConnectionError):
     """
 
 
-class RateLimiter(InMemoryRateLimiter):
-    """LangChain's, shared by every thread that uses the model, with a wait that can be ended."""
-
-    def __init__(self, requests_per_minute: float, stopped: Stop) -> None:
-        super().__init__(requests_per_second=requests_per_minute / 60, max_bucket_size=1)
-        self.available_tokens = 1  # the first request does not wait
-        self.stopped = stopped
-
-    def acquire(self, *, blocking: bool = True) -> bool:
-        while not super().acquire(blocking=False):
-            if not blocking:
-                return False
-            self.stopped.wait(self.check_every_n_seconds)
-        return True
-
-
 def chat_model(config: ModelConfig, env: Mapping[str, str] = os.environ) -> BaseChatModel:
     """The LangChain chat model for one model table. Keys come from the environment only."""
     key, key_env = config.api_key(env), config.key_env()
     if key_env and not key:
         raise MissingKeyError(f"{config.provider} model '{config.model}' needs an API key: set {key_env}")
-    from harness.clients import PatientAnthropic, PatientOpenAI, http_client  # slow: loads the providers' SDKs
+    from harness.clients import PatientAnthropic, PatientOpenAI  # slow: loads the providers' SDKs
 
-    stopped = Stop()
-    client = http_client(config.timeout_s)
-    stopped.watch(client)
     rpm = config.requests_per_minute
-    limiter = RateLimiter(rpm, stopped) if rpm else None
+    limiter = InMemoryRateLimiter(requests_per_second=rpm / 60, max_bucket_size=1) if rpm else None
+    if limiter:
+        limiter.available_tokens = 1  # the first request does not wait
     if config.provider == "anthropic":
         return PatientAnthropic(
             name=config.model,
             endpoint=config.url(),
             key=SecretStr((key or "").strip()),
             max_wait_s=config.max_wait_s,
-            stopped=stopped,
-            http_client=client,
             max_retries=0,  # `Patient` retries
             model_name=config.model,
             api_key=SecretStr(key or ""),
@@ -84,8 +64,6 @@ def chat_model(config: ModelConfig, env: Mapping[str, str] = os.environ) -> Base
         endpoint=config.url(),
         key=SecretStr((key or "").strip()),
         max_wait_s=config.max_wait_s,
-        stopped=stopped,
-        http_client=client,
         free=config.provider == "ollama",
         max_retries=0,  # `Patient` retries
         model=config.model,

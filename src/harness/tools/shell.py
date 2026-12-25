@@ -8,7 +8,9 @@ import subprocess
 import threading
 import time
 import uuid
-from contextlib import suppress
+from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -18,7 +20,6 @@ from pydantic import BaseModel, Field
 
 from harness.config import SandboxConfig
 from harness.parts.tools import MAX_OUTPUT_CHARS, SandboxError, ToolError, make_tool
-from harness.stop import Stop
 from harness.tools.files import PROTECTED, Workspace
 
 SANDBOX_DOCKERFILE = """\
@@ -40,6 +41,24 @@ class Runner(Protocol):
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome: ...
 
 
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+"""Ctrl-C, `kill` or `timeout`, and a closed terminal."""
+
+
+@contextmanager
+def undisturbed() -> Iterator[None]:
+    """For cleaning up after a stop: a second one is ignored meanwhile. Python tells only the main thread of either."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    handlers = {number: signal.signal(number, signal.SIG_IGN) for number in STOP_SIGNALS}
+    try:
+        yield
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
+
+
 def _completed(proc: subprocess.CompletedProcess[str]) -> Outcome:
     return Outcome(proc.returncode, proc.stdout + proc.stderr)
 
@@ -48,11 +67,12 @@ STOP_CHECK_S = 0.1
 
 
 def run_program(
-    argv: list[str], stop: Stop, timeout: float = float("inf"), input: str | None = None, **options: Any
+    argv: list[str], stopped: threading.Event, timeout: float = float("inf"), input: str | None = None, **options: Any
 ) -> subprocess.CompletedProcess[str]:
-    """`subprocess.run` that `stop` can end from another thread. Stopped, by Ctrl-C or by the timeout, the program ends
-    with all it has started."""
-    stop.check()
+    """`subprocess.run` that ends the program with all it has started: on a stop, which another thread tells it of with
+    `stopped`, and after the timeout."""
+    if stopped.is_set():
+        raise KeyboardInterrupt
     pipes: dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
     if input is not None:
         pipes["stdin"] = subprocess.PIPE
@@ -65,7 +85,8 @@ def run_program(
                     return subprocess.CompletedProcess(argv, process.returncode, out, err)
                 except subprocess.TimeoutExpired:
                     input = None  # the first call keeps what is left to send
-                    stop.check()
+                    if stopped.is_set():
+                        raise KeyboardInterrupt from None
                     if time.monotonic() >= deadline:
                         raise
         except BaseException:
@@ -74,18 +95,40 @@ def run_program(
             raise
 
 
-class LocalRunner:
-    """No isolation at all. For tests and for machines without Docker, on explicit opt-in."""
+class StoppableRunner(ABC):
+    """A runner whose commands another thread can end."""
 
     def __init__(self) -> None:
-        self._stop = Stop()
-
-    def interrupt(self) -> None:
-        self._stop.set()
+        self._stopped = threading.Event()
+        self._at_work = 0
+        self._changed = threading.Condition()
 
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+        with self._changed:
+            self._at_work += 1
         try:
-            return _completed(run_program(argv, self._stop, timeout, cwd=cwd))
+            return self._run(argv, cwd, timeout)
+        finally:
+            with self._changed:
+                self._at_work -= 1
+                self._changed.notify_all()
+
+    @abstractmethod
+    def _run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome: ...
+
+    def interrupt(self) -> None:
+        """Ends the commands of other threads, now and later, and waits until none is left."""
+        self._stopped.set()
+        with self._changed:
+            self._changed.wait_for(lambda: self._at_work == 0)
+
+
+class LocalRunner(StoppableRunner):
+    """No isolation at all. For tests and for machines without Docker, on explicit opt-in."""
+
+    def _run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+        try:
+            return _completed(run_program(argv, self._stopped, timeout, cwd=cwd))
         except subprocess.TimeoutExpired:
             return Outcome(-1, "", timed_out=True)
         except FileNotFoundError:
@@ -118,18 +161,15 @@ def read_only_mounts(root: Path) -> list[str]:
     return options
 
 
-class DockerRunner:
+class DockerRunner(StoppableRunner):
     """One throwaway container per command: workspace mounted, no network, CPU and memory capped."""
 
     def __init__(self, config: SandboxConfig) -> None:
+        super().__init__()
         self.config = config
-        self._stop = Stop()
         self._image_lock = threading.Lock()
         self._image_ready = False
         self._image_problem = ""
-
-    def interrupt(self) -> None:
-        self._stop.set()
 
     def ensure_image(self) -> None:
         """Builds the image if it is missing: once, however many threads need it."""
@@ -141,19 +181,20 @@ class DockerRunner:
 
     def _build_image(self) -> None:
         try:
-            present = run_program(["docker", "image", "inspect", self.config.image], self._stop)
+            present = run_program(["docker", "image", "inspect", self.config.image], self._stopped)
         except FileNotFoundError:
             raise SandboxError(
                 "the sandbox needs the program 'docker', which is not installed or not on the PATH"
             ) from None
         if present.returncode != 0:
-            build = run_program(["docker", "build", "-t", self.config.image, "-"], self._stop, input=SANDBOX_DOCKERFILE)
+            command = ["docker", "build", "-t", self.config.image, "-"]
+            build = run_program(command, self._stopped, input=SANDBOX_DOCKERFILE)
             if build.returncode != 0:
                 self._image_problem = f"could not build the sandbox image: {build.stderr[-500:]}"
                 raise SandboxError(self._image_problem)
         self._image_ready = True
 
-    def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+    def _run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
         self.ensure_image()
         root = cwd.resolve()
         name = f"harness-{uuid.uuid4().hex[:12]}"
@@ -182,15 +223,16 @@ class DockerRunner:
             *argv,
         ]
         try:
-            return _completed(run_program(docker, self._stop, timeout))
+            return _completed(run_program(docker, self._stopped, timeout))
         except BaseException as exc:  # the container does not end with the program that started it
-            subprocess.run(["docker", "rm", "--force", name], capture_output=True)
+            with undisturbed():  # nor does a second Ctrl-C reach `docker rm`, which has a process group of its own
+                subprocess.run(["docker", "rm", "--force", name], capture_output=True, process_group=0)
             if isinstance(exc, subprocess.TimeoutExpired):
                 return Outcome(-1, "", timed_out=True)
             raise
 
 
-def make_runner(config: SandboxConfig) -> Runner:
+def make_runner(config: SandboxConfig) -> StoppableRunner:
     return DockerRunner(config) if config.kind == "docker" else LocalRunner()
 
 

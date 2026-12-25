@@ -10,8 +10,6 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-import httpx
-
 from harness.parts.citations import SOURCE_LINE, check_citations, clean_url
 from harness.task import TaskSpec, load_task
 from harness.tools.shell import Runner
@@ -91,12 +89,10 @@ def grade_code(suite: Suite, task: TaskSpec, workspace: Path, runner: Runner) ->
     return Grade(outcome.exit_code == 0, summary[0])
 
 
-def grade_research(
-    suite: Suite, task: TaskSpec, answer: str, fetch: PageCache | None = None, client: httpx.Client | None = None
-) -> Grade:
+def grade_research(suite: Suite, task: TaskSpec, answer: str, fetch: PageCache | None = None) -> Grade:
     cache = fetch or PageCache()
     if fetch is None:
-        tools = {t.name: t for t in web_tools(cache, client)}
+        tools = {t.name: t for t in web_tools(cache)}
         for _, url in SOURCE_LINE.findall(answer):
             tools["fetch_page"].invoke({"url": clean_url(url)})  # an unreachable source fails the check below
     cited = check_citations(answer, cache.texts())

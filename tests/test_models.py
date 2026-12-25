@@ -26,7 +26,6 @@ from harness.models import (
     worker_and_reviewer,
 )
 from harness.parts.tool_repair import argument_error, repaired
-from harness.stop import Stop
 from harness.tools.files import Workspace, WriteArgs, file_tools
 
 KEYS = {"ANTHROPIC_API_KEY": "a-key", "OPENROUTER_API_KEY": "o-key", "LOCAL_KEY": "l-key"}
@@ -145,7 +144,7 @@ class Clock:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
-    monkeypatch.setattr(Stop, "wait", lambda _, seconds: clock.sleep(seconds))
+    monkeypatch.setattr("time.sleep", clock.sleep)
     monkeypatch.setattr("time.monotonic", lambda: clock.now)
     return clock
 

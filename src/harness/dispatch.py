@@ -1,10 +1,8 @@
 """The dispatcher: a LangGraph graph with no model that fans work out to several workers at once."""
 
-import signal
+import threading
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from contextvars import Context
-from functools import partial
 from typing import Any, TypedDict
 
 from langgraph.graph import START, StateGraph
@@ -27,13 +25,14 @@ def dispatch[T](items: Sequence[T], work: Callable[[T], None], workers: int, int
     """Calls `work` with every item, up to `workers` at once, started in the order given.
 
     `work` handles what goes wrong with one item. When it raises, no further item starts, those at work end as usual,
-    and the error is raised. Ctrl-C calls `interrupt`, which has to make those at work end now.
+    and the error is raised. Ctrl-C calls `interrupt` and is raised without waiting for those at work.
     """
     if workers == 1:  # in the calling thread, where Ctrl-C needs no help
         for item in items:
             work(item)
         return
     ends: list[BaseException] = []
+    over = threading.Event()
 
     def worker(state: Assignment) -> None:
         if ends:
@@ -47,22 +46,23 @@ def dispatch[T](items: Sequence[T], work: Callable[[T], None], workers: int, int
     graph = StateGraph(Batch)
     graph.add_node("worker", worker)
     graph.add_conditional_edges(START, fan_out, ["worker"])
-    batch: Batch = {"items": items}
-    run = partial(graph.compile().invoke, batch, {"max_concurrency": workers})
-    # LangGraph waits for its threads before it lets Ctrl-C through, so it does not run in the calling thread
-    with ThreadPoolExecutor(1, initializer=_leave_ctrl_c_to_the_main_thread) as pool:
-        done = pool.submit(run)
+    compiled = graph.compile()
+
+    def run() -> None:
         try:
-            done.result()
+            compiled.invoke({"items": items}, {"max_concurrency": workers})
         except BaseException as exc:
             ends.append(exc)
-            interrupt()
-            raise
+        finally:
+            over.set()
+
+    try:
+        # LangGraph waits for its threads before it lets Ctrl-C through, so it does not run in the calling thread
+        threading.Thread(target=run, daemon=True).start()
+        over.wait()
+    except BaseException as exc:
+        ends.append(exc)
+        interrupt()
+        raise
     if ends:
         raise ends[0]
-
-
-def _leave_ctrl_c_to_the_main_thread() -> None:
-    """For this thread, those it starts and their programs: Ctrl-C in a terminal goes to every program at once, and
-    a git command that it ends would look like a failure of the item."""
-    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGINT])

@@ -11,7 +11,6 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from functools import partial
 from pathlib import Path
 from typing import Any, get_args
 
@@ -24,10 +23,8 @@ from harness.dispatch import dispatch
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
 from harness.job import Job, run_job
 from harness.parts.tools import SandboxError, problems
-from harness.stop import Interruptible, Stop
 from harness.task import TaskSpec
-from harness.tools.shell import Runner, make_runner
-from harness.tools.web import web_client
+from harness.tools.shell import Runner, StoppableRunner, make_runner, undisturbed
 from harness.trace import Tracer, read_trace, run_meta
 
 
@@ -109,12 +106,8 @@ def run_one(
     runner: Runner,
     session: Callable[..., RunResult] = run_session,
     reviewer: BaseChatModel | None = None,
-    stop: Stop | None = None,
 ) -> Outcome:
-    """Work on one task and grade it. `stop` ends its requests to the web."""
     started = time.monotonic()
-    web = web_client()  # its own: it keeps the cookies of the pages it reads
-    (stop or Stop()).watch(web)
     tracer = Tracer(run_dir, meta=run_meta(config.model()))
     try:
         ws = fresh_copy(suite, run_dir / "workspace")
@@ -125,7 +118,7 @@ def run_one(
             config.model_copy(update={"harness": eval_config.harness}),
             model,
             reviewer=reviewer,
-            session=partial(session, web_client=web),
+            session=session,
             runner=runner,
             emit=tracer.emit,
             resumable=False,  # a stopped eval starts its runs anew
@@ -140,7 +133,7 @@ def run_one(
         else:
             answer_file = ws / "research" / f"{task.id}.md"
             grade = (
-                grade_research(suite, task, answer_file.read_text(), client=web)
+                grade_research(suite, task, answer_file.read_text())
                 if answer_file.exists()
                 else Grade(False, "no answer")
             )
@@ -177,7 +170,7 @@ def run_eval(
     out: Path,
     tasks: list[str] | None = None,
     repeat: int = 1,
-    runner: Runner | None = None,
+    runner: StoppableRunner | None = None,
     session: Callable[..., RunResult] = run_session,
     reviewer: BaseChatModel | None = None,
     progress: Callable[[Outcome], None] = lambda _: None,
@@ -188,19 +181,23 @@ def run_eval(
 
     The outcomes are in the order of the runs, whichever finishes first. `outcomes` receives them while the eval goes
     on, so a caller still has them when it is stopped. `progress` hears of one run at a time, as they finish.
+
+    With several workers, Ctrl-C raises once every command has ended and nothing is recorded any more. Threads may still
+    wait for a model then, and go on with their run after it answers: end the process.
     """
     runner = runner or make_runner(config.sandbox)
     outcomes = [] if outcomes is None else outcomes
     runs = [(c, task, n) for c in configs for task in suite.tasks(tasks) for n in range(1, repeat + 1)]
     finished: dict[int, Outcome] = {}
-    saving, stop = threading.Lock(), Stop()
+    saving, stopped = threading.Lock(), False
 
     def work(index: int) -> None:
         eval_config, task, n = runs[index]
         run_dir = out / eval_config.name / (task.id if repeat == 1 else f"{task.id}-{n}")
-        outcome = run_one(suite, task, eval_config, config, model, run_dir, runner, session, reviewer, stop)
-        stop.check()  # what an interrupt did to the end of a run is not its result
+        outcome = run_one(suite, task, eval_config, config, model, run_dir, runner, session, reviewer)
         with saving:
+            if stopped:  # what the stop did to the end of a run is not its result
+                return
             finished[index] = outcome
             outcomes[:] = [finished[i] for i in sorted(finished)]
             # saved after every run, so stopping the eval keeps everything finished so far
@@ -208,10 +205,11 @@ def run_eval(
             progress(outcome)
 
     def interrupt() -> None:
-        stop.set()
-        for shared in (model, reviewer, runner):
-            if isinstance(shared, Interruptible):
-                shared.interrupt()
+        nonlocal stopped
+        with undisturbed():
+            with saving:
+                stopped = True
+            runner.interrupt()
 
     dispatch(range(len(runs)), work, workers, interrupt)
     return outcomes

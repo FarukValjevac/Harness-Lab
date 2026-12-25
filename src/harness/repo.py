@@ -6,6 +6,7 @@ The agent never runs git itself, and the job state in `STATE_DIR` never enters a
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 from harness.tools.files import Workspace
@@ -43,7 +44,10 @@ class NotDiscardedError(JobError):
 def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """The only way the harness runs git on the host."""
     command = ["git", "-C", str(root), *GIT_IDENTITY, *GIT_SAFETY, *args]
-    done = subprocess.run(command, capture_output=True)
+    # a terminal sends Ctrl-C to its whole process group: in a worker thread, which does not hear of it, a git command
+    # that it ends would look like a failure of the run
+    group = None if threading.current_thread() is threading.main_thread() else 0
+    done = subprocess.run(command, capture_output=True, process_group=group)
     # not text=True: file names may hold any byte, and a carriage return must stay one
     return subprocess.CompletedProcess(command, done.returncode, os.fsdecode(done.stdout), os.fsdecode(done.stderr))
 

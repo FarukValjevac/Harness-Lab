@@ -7,8 +7,6 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-import httpx2
-from anthropic import DefaultHttpxClient
 from langchain_anthropic import ChatAnthropic
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.exceptions import ModelConnectionError, ModelError, ModelTimeoutError
@@ -17,10 +15,9 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.messages.tool import invalid_tool_call
 from langchain_core.outputs import ChatResult
 from langchain_openai import ChatOpenAI
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, SecretStr
 
 from harness.models import RateLimited, Unavailable
-from harness.stop import Stop
 from harness.trace import redact
 
 RETRIES = 2
@@ -69,11 +66,6 @@ class Patient(BaseChatModel):
     max_wait_s: float
     free: bool = False
     """Runs on this machine: no call costs anything."""
-    stopped: Stop = Field(exclude=True)
-    """Watches the HTTP client of this model."""
-
-    def interrupt(self) -> None:
-        self.stopped.set()
 
     def _error_text(self, exc: Exception) -> str:
         key = self.key.get_secret_value()
@@ -92,7 +84,6 @@ class Patient(BaseChatModel):
             try:
                 return super()._generate(messages, stop, run_manager, **kwargs)  # type: ignore[safe-super]
             except Exception as exc:  # the clients raise many types, also for an answer they cannot read
-                self.stopped.check()  # hanging up also ends a call with an error
                 status = getattr(exc, "status_code", 0)
                 asked = retry_after(getattr(getattr(exc, "response", None), "headers", {}))
                 if status == 429:  # rate limited: wait as long as the provider asks, within limits
@@ -125,17 +116,9 @@ class Patient(BaseChatModel):
                     if attempt >= RETRIES:
                         raise error from exc
                     attempt += 1
-            self.stopped.wait(wait)
+            time.sleep(wait)
             if self.rate_limiter:
                 self.rate_limiter.acquire(blocking=True)
-
-
-def http_client(timeout_s: float) -> httpx2.Client:
-    """A model's own HTTP client: LangChain's default one is shared by all models with the same settings.
-
-    The one of Anthropic's SDK fits OpenAI's too, and it keeps a connection open while a slow model thinks.
-    """
-    return DefaultHttpxClient(timeout=timeout_s)
 
 
 class PatientAnthropic(Patient, ChatAnthropic):

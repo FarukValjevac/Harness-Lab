@@ -657,3 +657,12 @@ def test_eval_takes_no_tasks_or_configurations_from_the_folder_of_a_job(
     Job(ws).start([load_task(ws.parent / "task.toml")])
     assert main([*EVAL, option, str(ws / "practice")]) == 2
     assert f"is in {ws}, where a job has run" in capsys.readouterr().err
+
+
+def test_nohup_keeps_the_harness_alive_when_the_terminal_closes() -> None:
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        main([])
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, before)
