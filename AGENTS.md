@@ -39,7 +39,8 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/task.py`, `checks.py`: task specs and prompts, the checks run in the workspace.
 - `src/harness/job.py`, `checkpoint.py`, `repo.py`: the job as a LangGraph graph with its record and notes, the file that
   keeps its last step, and the harness's own git.
-- `src/harness/trace.py`, `evals.py`, `grading.py`, `lessons.py`: traces, eval runner, hidden graders, lessons.
+- `src/harness/trace.py`, `evals.py`, `results.py`, `grading.py`, `lessons.py`: traces, eval runner, measures and
+  results files, hidden graders, lessons.
 - `src/harness/dispatch.py`: runs eval tasks on several workers at once.
 - `src/harness/gen.py`: a template per kind of hard task, from which a model writes candidates.
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,

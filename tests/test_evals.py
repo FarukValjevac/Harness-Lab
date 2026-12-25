@@ -10,11 +10,12 @@ from scripted import ScriptedModel, call, say, used
 
 from harness.agent import RunResult, run_session
 from harness.cli import main
-from harness.config import DEFAULT_PARTS, Config, HarnessConfig, ModelConfig, Part, SandboxConfig, load_config
-from harness.evals import EvalConfig, EvalStopped, Outcome, load_configs, results_table, run_eval, write_results
+from harness.config import DEFAULT_PARTS, Config, HarnessConfig, Part, Price, SandboxConfig, load_config
+from harness.evals import EvalConfig, EvalStopped, load_configs, run_eval
 from harness.grading import Suite, apply_edits, load_suite
 from harness.job import Job
 from harness.parts.tools import SandboxError
+from harness.results import Outcome, results_table
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
@@ -330,56 +331,43 @@ def test_eval_counts_work_the_reviewer_let_through(tmp_path: Path) -> None:
     assert events.count("review") == 2 and events[-2:] == ["review_passthrough", "stop"]
 
 
-def test_results_table() -> None:
-    outcomes = [
-        Outcome("bare", "a", "code", False, "", 10, 60, 1000),
-        Outcome("bare", "r", "research", False, "", 4, 60, 2000),
-        Outcome("full", "a", "code", True, "", 6, 120, 9000, 1, 2),
-        Outcome("full", "r", "research", True, "", 8, 120, 12000, 2, 2),
-    ]
-    table = results_table(outcomes, META, date="2026-11-29")
-    assert table.startswith("### Results · harness-coder via ollama · 2026-11-29\n")
-    assert "| Avg tokens | Pass-throughs | Max attempts |" in table
-    assert "| bare | **0/2** (0%) | 0/1 | 0/1 | 7.0 | 1.0 min | 1,500 | 0 | 1 |" in table
-    assert "| full | **2/2** (100%) | 1/1 | 1/1 | 7.0 | 2.0 min | 10,500 | 3 | 2 |" in table
-    assert "| a | ✗ | ✓ |" in table
+def test_an_outcome_counts_every_model_call_and_its_cost(tmp_path: Path) -> None:
+    config = Config(sandbox=SandboxConfig(kind="local"))
+    write = call("write_file", path="new.py", content="x = 1\n")
+    script = [used(write, 1000), used(say("done"), 2000), used(say('{"verdict": "approve"}'), 3000)]
+
+    def outcome(price: dict[str, Price], *parts: Part) -> Outcome:
+        [one] = run_eval(
+            SUITE,
+            [EvalConfig("reviewed", HarnessConfig(parts=without("CheckGate", *parts)))],
+            config.model_copy(update={"prices": price}),
+            model=ScriptedModel(script),
+            out=tmp_path,
+            tasks=["slugify"],
+            runner=LocalRunner(),
+            meta=META,
+        )
+        return one
+
+    counted = outcome({ScriptedModel([]).name or "": Price(input=1, output=0)})
+    assert (counted.calls, counted.steps, counted.finished) == (3, 2, True)
+    assert not counted.passed  # what the harness takes as done, the hidden tests may still fail
+    assert counted.dollars == pytest.approx(0.006)
+    assert outcome({}).dollars is None
 
 
-def test_results_files_name_the_configurations_and_never_overwrite(tmp_path: Path) -> None:
-    outcomes = [Outcome(c, "slugify", "code", True, "", 3, 1.0) for c in ("bare", "full", "bare")]
-    meta = run_meta(Config(models={"worker": ModelConfig(model="qwen2.5-coder:3b")}), "v001")
-    first = write_results(outcomes, meta, tmp_path)
-    second = write_results(outcomes, meta, tmp_path)
-    assert first.name.endswith("-qwen2.5-coder-3b-bare+full.md")
-    assert second.name.endswith("-qwen2.5-coder-3b-bare+full-2.md")
-    assert first.read_text() == second.read_text()
-
-
-def test_a_results_file_names_the_version_and_the_model_of_every_role(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("MODEL_KEY", "key-in-the-name")
-    screener = ModelConfig(
-        provider="openai-compatible",
-        model="key-in-the-name",
-        base_url="http://me:pass@box:1234/key-in-the-path/v1?token=abc",
+def test_a_task_left_for_a_person_is_not_finished(tmp_path: Path) -> None:
+    [outcome] = run_eval(
+        SUITE,
+        [EvalConfig("short", HarnessConfig(max_steps=1))],
+        Config(sandbox=SandboxConfig(kind="local")),
+        model=ScriptedModel([call("list_files"), say("done")]),
+        out=tmp_path,
+        tasks=["slugify"],
+        runner=LocalRunner(),
+        meta=META,
     )
-    config = Config(models={"worker": ModelConfig(), "screener": screener})
-    outcomes = [Outcome("bare", "a", "code", True, "", 3, 60)]
-    text = write_results(outcomes, run_meta(config, "1a2b3c4"), tmp_path).read_text()
-    assert text.splitlines()[1:12] == [
-        "",
-        "Harness version: 1a2b3c4",
-        "",
-        "| Role | Provider | Model | Endpoint |",
-        "|---|---|---|---|",
-        "| worker | ollama | harness-coder | http://localhost:11434/v1 |",
-        "| reviewer | ollama | harness-coder | http://localhost:11434/v1 |",
-        "| improver | ollama | harness-coder | http://localhost:11434/v1 |",
-        "| judge | ollama | harness-coder | http://localhost:11434/v1 |",
-        "| screener | openai-compatible | [redacted] | http://box:1234 |",
-        "",
-    ]
+    assert not outcome.finished
 
 
 HARD = Suite(ROOT / "practice/hard")

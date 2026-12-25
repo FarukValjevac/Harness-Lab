@@ -23,9 +23,10 @@ from harness.dispatch import dispatch
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
 from harness.job import Job, run_job
 from harness.parts.tools import SandboxError, problems
+from harness.results import Outcome
 from harness.task import TaskSpec
 from harness.tools.shell import Runner, StoppableRunner, make_runner
-from harness.trace import Tracer, read_trace, redact, secret_values
+from harness.trace import Tracer, read_trace, summarize_trace
 
 
 class EvalStopped(Exception):
@@ -36,23 +37,6 @@ class EvalStopped(Exception):
 class EvalConfig:
     name: str
     harness: HarnessConfig
-
-
-@dataclass
-class Outcome:
-    config: str
-    task: str
-    kind: str
-    passed: bool
-    detail: str
-    steps: int
-    seconds: float
-    tokens: int = 0
-    """Prompt and completion tokens of every model call in the run."""
-    passthroughs: int = 0
-    """Times the reviewer let work through without approval, because its rounds were used up."""
-    max_attempts: int = 1
-    """How many attempts the configuration allows. Runs with more of them do not compare with those that had one."""
 
 
 class Dropped(BaseModel):
@@ -109,7 +93,7 @@ def run_one(
     reviewer: BaseChatModel | None = None,
     screener: BaseChatModel | None = None,
 ) -> Outcome:
-    started = time.monotonic()
+    started, finished = time.monotonic(), False
     tracer = Tracer(run_dir, meta=meta)
     try:
         ws = fresh_copy(suite, run_dir / "workspace", task)
@@ -128,6 +112,7 @@ def run_one(
         )
         if summary.paused:
             raise EvalStopped(summary.paused)
+        finished = task.id in summary.passed
         failure = summary.left_for_person.get(task.id, "")
         if failure.startswith(CRASH):  # a crash is a failed run, not a skipped one
             grade = Grade(False, failure)
@@ -147,21 +132,21 @@ def run_one(
     except Exception as exc:  # and so is one of the harness itself
         grade = Grade(False, f"crash: {type(exc).__name__}: {exc}")
     records = read_trace(tracer.path) if tracer.path.exists() else []
-    calls = [r for r in records if r["event"] == "model"]
-    tokens = sum(r.get("prompt_tokens", 0) + r.get("completion_tokens", 0) for r in calls)
-    passthroughs = sum(r["event"] == "review_passthrough" for r in records)
-    seconds = round(time.monotonic() - started, 1)
+    spent = summarize_trace(records)
     return Outcome(
         eval_config.name,
         task.id,
         task.kind,
         grade.passed,
         grade.detail,
-        len(calls),
-        seconds,
-        tokens,
-        passthroughs,
-        eval_config.harness.max_attempts,
+        steps=sum(r["event"] == "model" for r in records),
+        seconds=round(time.monotonic() - started, 1),
+        tokens=None if spent.uncounted else spent.tokens,
+        passthroughs=sum(r["event"] == "review_passthrough" for r in records),
+        max_attempts=eval_config.harness.max_attempts,
+        calls=spent.model_calls,
+        dollars=None if spent.unknown_costs else spent.cost,
+        finished=finished,
     )
 
 
@@ -227,79 +212,6 @@ def run_eval(
     return outcomes
 
 
-def _rate(items: list[Outcome]) -> str:
-    return f"{sum(o.passed for o in items)}/{len(items)}" if items else "–"
-
-
-def results_table(outcomes: list[Outcome], meta: dict[str, Any], date: str | None = None, workers: int = 1) -> str:
-    """`meta` says what produced the outcomes, as in their traces (see `run_meta`)."""
-    date = date or datetime.now().strftime("%Y-%m-%d")
-    configs = list(dict.fromkeys(o.config for o in outcomes))
-    tasks = list(dict.fromkeys(o.task for o in outcomes))
-    lines = [
-        f"### Results · {meta['model']} via {meta['provider']} · {date}"
-        + (f" · split {meta['split']}" if "split" in meta else "")
-        + (f" · {workers} runs at once" if workers > 1 else ""),
-        "",
-        f"Harness version: {meta['harness']}",
-        "",
-        "| Role | Provider | Model | Endpoint |",
-        "|---|---|---|---|",
-        *(f"| {role} | {m['provider']} | {m['model']} | {m['base_url']} |" for role, m in meta["roles"].items()),
-        "",
-        "| Harness | Passed | Code | Research | Avg steps | Avg time | Avg tokens | Pass-throughs | Max attempts |",
-        "|---|---|---|---|---|---|---|---|---|",
-    ]
-    for name in configs:
-        rows = [o for o in outcomes if o.config == name]
-        passed = sum(o.passed for o in rows)
-        minutes = sum(o.seconds for o in rows) / len(rows) / 60
-        lines.append(
-            f"| {name} | **{passed}/{len(rows)}** ({passed / len(rows):.0%}) "
-            f"| {_rate([o for o in rows if o.kind == 'code'])} | {_rate([o for o in rows if o.kind == 'research'])} "
-            f"| {sum(o.steps for o in rows) / len(rows):.1f} | {minutes:.1f} min "
-            f"| {sum(o.tokens for o in rows) / len(rows):,.0f} | {sum(o.passthroughs for o in rows)} "
-            f"| {rows[0].max_attempts} |"
-        )
-    lines += [
-        "",
-        "<details><summary>Per task</summary>",
-        "",
-        "| Task | " + " | ".join(configs) + " |",
-        "|---|" + "---|" * len(configs),
-    ]
-    for task in tasks:
-        cells = []
-        for name in configs:
-            runs = [o for o in outcomes if o.config == name and o.task == task]
-            cells.append("✓" * sum(o.passed for o in runs) + "✗" * sum(not o.passed for o in runs))
-        lines.append(f"| {task} | " + " | ".join(cells) + " |")
-    lines += ["", "</details>", ""]
-    return "\n".join(lines)
-
-
 def eval_dir(base: Path, model_name: str) -> Path:
     safe = "".join(c if c.isalnum() else "-" for c in model_name).strip("-")
     return base / f"eval-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{safe}"
-
-
-def results_path(outcomes: list[Outcome], model_name: str, results_dir: Path) -> Path:
-    """Date, model and the configurations compared, never an existing file: two evals never overwrite each other."""
-    model = model_name.replace("/", "-").replace(":", "-")
-    configs = "+".join(dict.fromkeys(o.config for o in outcomes))
-    stem = f"{datetime.now().strftime('%Y-%m-%d')}-{model}-{configs}"
-    path, n = results_dir / f"{stem}.md", 2
-    while path.exists():
-        path, n = results_dir / f"{stem}-{n}.md", n + 1
-    return path
-
-
-def write_results(outcomes: list[Outcome], meta: dict[str, Any], results_dir: Path, workers: int = 1) -> Path:
-    results_dir.mkdir(exist_ok=True)
-    path = results_path(outcomes, meta["model"], results_dir)
-    path.write_text(redact(results_table(outcomes, meta, workers=workers), secret_values()))
-    return path
-
-
-def as_records(outcomes: list[Outcome]) -> list[dict[str, Any]]:
-    return [asdict(o) for o in outcomes]

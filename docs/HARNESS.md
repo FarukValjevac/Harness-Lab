@@ -33,7 +33,7 @@ flowchart LR
 | **Memory** | A feature list only the harness can mark as passed, progress notes, one commit per feature, resumable jobs. See [Jobs](#jobs). | [`job.py`](../src/harness/job.py), [`repo.py`](../src/harness/repo.py) |
 | **Context reset** | Before the context window overflows, the agent writes a handoff note and a fresh session continues. | [`parts/context_reset.py`](../src/harness/parts/context_reset.py), [`job.py`](../src/harness/job.py) |
 | **Traces** | Every event as JSON lines, secrets removed, viewable as one HTML page. `harness run` keeps them, and its settings, outside the workspace. | [`trace.py`](../src/harness/trace.py) |
-| **Evals** | A practice project with 8 coding and 4 research tasks, hidden graders, and a runner that compares harness configurations. | [`evals.py`](../src/harness/evals.py), [`dispatch.py`](../src/harness/dispatch.py), [`grading.py`](../src/harness/grading.py), [`practice/`](../practice) |
+| **Evals** | A practice project with 8 coding and 4 research tasks, hidden graders, and a runner that compares harness configurations. | [`evals.py`](../src/harness/evals.py), [`dispatch.py`](../src/harness/dispatch.py), [`results.py`](../src/harness/results.py), [`grading.py`](../src/harness/grading.py), [`practice/`](../practice) |
 | **Lessons** | Classifies failures across traces and proposes `AGENTS.md` rules for repeated ones; a human accepts them. | [`lessons.py`](../src/harness/lessons.py) |
 | **Versions** | The settings and the worker's rules as files, so a change can be read, measured and undone. See [Versions](#versions). | [`versions.py`](../src/harness/versions.py), [`versions/`](../versions) |
 
@@ -119,6 +119,14 @@ When to use it:
 - **Do not compare the times** of runs that ran at once, with each other or with those of an eval with one worker: they
   include the wait for the others. The results table says how many ran at once. Compare pass rates, steps and tokens,
   and use one worker where time or the time limit matters.
+
+The results table shows, per configuration, the averages of one run: passes, the share finished without a person (the
+harness took the task as done; the hidden grader may still fail it), cost, tokens, model calls, steps (the worker's calls)
+and time. Tokens, calls and cost include the reviewer, the screener and handoff notes. With `--repeat N` each average has
+its **noise** (±): how far an average over one run of each task moves by chance, as one standard deviation, estimated from
+how much the runs of the same task differ ([`results.py`](../src/harness/results.py)). Two equal configurations, run
+once each, differ by more than that about half of the time, so take only a difference of about three times the noise as a
+finding; averages of N repeats move √N times less. The totals per task are below the table.
 
 ## Choosing the parts
 

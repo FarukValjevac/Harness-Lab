@@ -22,10 +22,11 @@ from scripted import ScriptedModel, call, say
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, ModelConfig, SandboxConfig
 from harness.dispatch import dispatch
-from harness.evals import EvalConfig, EvalStopped, Outcome, run_eval
+from harness.evals import EvalConfig, EvalStopped, run_eval
 from harness.grading import load_suite
 from harness.models import chat_model
 from harness.repo import git
+from harness.results import Outcome
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner, StoppableRunner
