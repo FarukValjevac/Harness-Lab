@@ -15,6 +15,7 @@ eval = [
   "reading-gaps",
   "email-length",
   "meter-swaps",
+  "json-encoding",
   "bookkeepers-sums",
   "odd-bills",
 ]
@@ -27,6 +28,7 @@ held-out = [
   "silent-meters",
   "several-months",
   "longest-url",
+  "found-elsewhere",
   "script-type",
   "sun-forecast",
 ]
