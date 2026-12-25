@@ -41,8 +41,9 @@ from harness.grading import Split
 from harness.improver import Averages, Study, first_call, improver, improver_tools, instructions
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import ToolError, problems
+from harness.purse import Cost, Purse, TooExpensive
 from harness.results import MEASURES, UNGRADED, Outcome, average
-from harness.rounds import Bench, Cost, Lab, Purse, RoundError, TooExpensive, following
+from harness.rounds import Bench, Lab, RoundError, following
 from harness.trace import Tracer
 
 RULED = {

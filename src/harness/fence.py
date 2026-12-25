@@ -47,6 +47,7 @@ MINIMUM = (
     "src/harness/improve.py",
     "src/harness/improver.py",
     "src/harness/rounds.py",
+    "src/harness/purse.py",
     "src/harness/improve_code.py",
 )
 """What the fence has to cover, whatever `improve.toml` says. The last one is a name kept for later."""

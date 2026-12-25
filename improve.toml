@@ -67,5 +67,6 @@ paths = [
     "src/harness/improve.py",
     "src/harness/improver.py",
     "src/harness/rounds.py",
+    "src/harness/purse.py",
     "src/harness/improve_code.py",
 ]
