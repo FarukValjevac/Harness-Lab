@@ -1,5 +1,7 @@
 import json
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +15,7 @@ from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.evals import EvalConfig, EvalStopped, run_eval
 from harness.grading import load_suite
 from harness.langfuse import connect
+from harness.parts.tools import SandboxError
 from harness.tools.shell import LocalRunner
 from harness.trace import Tracer, run_meta
 
@@ -198,6 +201,65 @@ def test_the_address_can_be_another_region_or_this_machine(tmp_path: Path, serve
     assert str(server.requests[0].url) == f"{base.rstrip('/')}/api/public/otel/v1/traces"
 
 
+def test_a_proxy_does_not_get_what_is_for_this_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    received: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            received.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("HTTP_PROXY", "http_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:1")  # nothing listens there
+    with HTTPServer(("127.0.0.1", 0), Handler) as local:
+        threading.Thread(target=local.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{local.server_port}"
+        langfuse = connect({"LANGFUSE_SECRET_KEY": KEY, "LANGFUSE_PROJECT_ID": "p", "LANGFUSE_BASE_URL": base})
+        assert langfuse
+        langfuse.send(a_trace(tmp_path), ["run-1"])
+        local.shutdown()
+    assert received == ["/api/public/otel/v1/traces"] and capsys.readouterr().err == ""
+
+
+@pytest.mark.usefixtures("keys")
+def test_an_upload_does_not_wait_for_the_text_of_the_answer(
+    tmp_path: Path, server: Server, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def endless() -> Iterator[bytes]:
+        pytest.fail("the text was read")
+        yield b""
+
+    server.answer = lambda: httpx.Response(200, content=endless())
+    send(a_trace(tmp_path), ["run-1"])
+    assert len(server.requests) == 1 and capsys.readouterr().err == ""
+
+
+@pytest.mark.usefixtures("keys")
+def test_a_trace_without_a_task_is_not_sent(tmp_path: Path, server: Server, capsys: pytest.CaptureFixture[str]) -> None:
+    send(Tracer(tmp_path, meta=META).path, ["run-1"])
+    assert not server.requests and capsys.readouterr().err == ""
+
+
+@pytest.mark.usefixtures("keys")
+def test_long_and_non_ascii_names_become_ones_langfuse_accepts(tmp_path: Path, server: Server) -> None:
+    tracer = Tracer(tmp_path, meta=META)
+    tracer.emit("feature", {"id": "x" * 300, "goal": "Do it"})
+    sessions = ["e/ä", "e/ö", "e/" + "x" * 300 + "1", "e/" + "x" * 300 + "2", "e/\udcff"]
+    for session in sessions:
+        send(tracer.path, ["e"], session)
+    names = {span["attributes"]["langfuse.trace.name"] for span in server.spans()}
+    assert len(server.sessions()) == len(sessions) and len(names) == 1
+    assert all(name.isascii() and len(name) <= 200 for name in server.sessions() | names)
+
+
 def refuse() -> httpx.Response:
     raise httpx.ConnectError(f"cannot connect with {KEY}")
 
@@ -266,9 +328,33 @@ def test_a_failed_upload_does_not_change_the_result_of_a_job(
     assert "two: passed after 1 attempt" in capsys.readouterr().out
 
 
-def test_a_job_without_keys_sends_nothing(job: list[str], server: Server, capsys: pytest.CaptureFixture[str]) -> None:
+def stop() -> httpx.Response:
+    raise KeyboardInterrupt
+
+
+@pytest.mark.usefixtures("keys")
+def test_ctrl_c_during_the_upload_ends_only_the_upload(
+    job: list[str], server: Server, capsys: pytest.CaptureFixture[str]
+) -> None:
+    server.answer = stop
     assert main(job) == 0
-    assert not server.requests and "Langfuse" not in capsys.readouterr().err
+    out, err = capsys.readouterr()
+    assert "two: passed after 1 attempt" in out and "not sent to Langfuse" in err and "resume" not in err
+
+
+@pytest.mark.usefixtures("keys")
+@pytest.mark.parametrize("answer", [lambda: httpx.Response(200), stop], ids=["sent", "Ctrl-C"])
+def test_a_job_that_the_sandbox_ended_is_sent_too(
+    job: list[str], server: Server, monkeypatch: pytest.MonkeyPatch, answer: Callable[[], httpx.Response]
+) -> None:
+    def no_sandbox(*_: Any, emit: Callable[..., None], **__: Any) -> None:
+        emit("feature", {"id": "one", "goal": "Do one"})
+        raise SandboxError("no Docker")
+
+    server.answer = answer
+    monkeypatch.setattr("harness.cli.run_job", no_sandbox)
+    assert main(job) == 1
+    assert len(server.requests) == 1
 
 
 def evaluate(tmp_path: Path, session: Callable[..., RunResult], workers: int = 1, repeat: int = 1) -> int:
@@ -317,10 +403,7 @@ def test_a_failed_upload_does_not_stop_an_eval(tmp_path: Path, server: Server) -
 
 @pytest.mark.usefixtures("keys")
 def test_a_run_is_saved_before_it_is_sent(tmp_path: Path, server: Server) -> None:
-    def stopped() -> httpx.Response:
-        raise KeyboardInterrupt
-
-    server.answer = stopped
+    server.answer = stop
     with pytest.raises(KeyboardInterrupt):
         evaluate(tmp_path, done)
     assert len(json.loads((tmp_path / "eval-1/results.json").read_text())) == 1

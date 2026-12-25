@@ -1,8 +1,11 @@
 """Optional upload of finished traces to Langfuse, as OpenTelemetry spans. Off unless its keys are set.
 
-It sends only what is in the JSONL trace, from which `trace.py` has removed tokens and keys.
+It sends what is in the JSONL trace, from which `trace.py` has removed tokens and keys, and two names that are sent as
+they are: that of the run's folder, which for a job contains the workspace folder's name, and in an eval that of the
+configuration.
 """
 
+import hashlib
 import json
 import os
 import secrets
@@ -22,6 +25,7 @@ from harness.trace import read_trace
 DEFAULT_URL = "https://cloud.langfuse.com"
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 TIMEOUT_S = 10
+MAX_NAME = 200
 KINDS = {
     "model": "generation",
     "tool": "tool",
@@ -50,8 +54,17 @@ class Langfuse:
             "x-langfuse-ingestion-version": "4",
         }
         try:
-            body = request_body(read_trace(trace), tags, session)
-            response = httpx.post(self.url, json=body, headers=headers, timeout=TIMEOUT_S)
+            records = read_trace(trace)
+            if not any(record["event"] == "feature" for record in records):
+                return  # no task was worked on
+            body = request_body(records, tags, session)
+            # only an address on this machine can be http, and a proxy would get the key unencrypted
+            use_proxy = httpx.URL(self.url).scheme == "https"
+            # a stream, to need only the status: the rest of an answer could take forever
+            with httpx.stream(
+                "POST", self.url, json=body, headers=headers, timeout=TIMEOUT_S, trust_env=use_proxy
+            ) as response:
+                pass
         except Exception as exc:  # whatever is wrong, the run is over; the text may quote the key
             problem = type(exc).__name__
         else:
@@ -96,8 +109,8 @@ def request_body(records: list[dict[str, Any]], tags: list[str], session: str | 
     for start, end in pairwise([*starts, len(records)]):
         task = records[start]["id"]
         common = {
-            "langfuse.session.id": session or f"{tags[0]}/{task}",
-            "langfuse.trace.name": task,
+            "langfuse.session.id": valid_name(session or f"{tags[0]}/{task}"),
+            "langfuse.trace.name": valid_name(task),
             "langfuse.trace.tags": [*tags, version],
             "langfuse.version": version,
         }
@@ -105,6 +118,15 @@ def request_body(records: list[dict[str, Any]], tags: list[str], session: str | 
     resource = {"attributes": attributes({"service.name": "harness-lab"})}
     scope_spans = [{"scope": {"name": "harness"}, "spans": spans}]
     return {"resourceSpans": [{"resource": resource, "scopeSpans": scope_spans}]}
+
+
+def valid_name(name: str) -> str:
+    """Langfuse takes only ASCII and a limited length. A name that has to change gets a hash, so it stays unique."""
+    if name.isascii() and len(name) <= MAX_NAME:
+        return name
+    name = name.encode("ascii", "backslashreplace").decode()
+    digest = hashlib.sha256(name.encode()).hexdigest()[:16]
+    return f"{name[: MAX_NAME - len(digest) - 1]}-{digest}"
 
 
 def trace_spans(records: list[dict[str, Any]], common: dict[str, Any], zero: float) -> list[dict[str, Any]]:

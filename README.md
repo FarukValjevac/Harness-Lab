@@ -137,13 +137,16 @@ Without `LANGFUSE_BASE_URL`, traces go to `https://cloud.langfuse.com`, the EU r
 http on your own machine.
 
 - `harness run` sends its trace at the end, with one Langfuse session for each task. `harness eval` and
-  `harness calibrate` send each run as it finishes, as a session of its own. A job
-  that you stop with Ctrl-C, or an eval's run that did not finish, is not sent.
-- Each session has the name of the run, the configuration (in an eval) and the harness version as tags.
+  `harness calibrate` send each run when it is over, as a session of its own. Runs that crashed or hit a limit are sent
+  too. Not sent are a job that you stop with Ctrl-C or that ends in an unexpected error of the harness, and an eval's
+  runs that were cut off when you stopped it or it paused.
+- Each session has the name of the run (for a job, it contains the name of the workspace folder), the configuration (in
+  an eval) and the harness version as tags. The first two are sent as they are, so put no keys in them.
 - It contains what the trace has from the start of the task: the goal, the system prompt, the model's answers, every
   tool call with its arguments and output (so text from your workspace), checks, reviews, tokens and costs. Tokens and
   keys are removed as in the trace itself.
-- If an upload fails, a line on stderr says so, and the run and its result stay as they are.
+- If an upload fails, a line on stderr says so, and the run and its result stay as they are. Ctrl-C while a finished job
+  is being sent ends only the upload; in an eval it stops the eval.
 
 ## Results
 
@@ -180,7 +183,7 @@ The ablations (one part switched off at a time), what the runs show and what the
 - Files and pages can contain instructions planted for the agent. The optional part `Screener` has a second model read tool results first and warns the agent; it can miss some ([how it works](docs/HARNESS.md#untrusted-text)).
 - Traces never contain tokens or keys.
 - LangChain uploads every run to LangSmith, including the task and the workspace text the agent reads, when LangSmith tracing is switched on in the environment (such as `LANGSMITH_TRACING=true`). The harness's removal of tokens and keys covers only its own traces, not these uploads. Leave those variables unset to keep runs on your machine.
-- With the Langfuse keys set, every finished trace, including text from the workspace, is sent to Langfuse ([what exactly](#tracing-to-langfuse)). Without them nothing is.
+- With the Langfuse keys set, the traces of runs that are over, including text from the workspace, are sent to Langfuse ([what exactly](#tracing-to-langfuse)). Without them nothing is.
 - With a hosted provider, everything the agent sends leaves your machine: the task, the files it reads and command output. Some free tiers may use that data to train their models. Use hosted providers only for code you are allowed to share, and check the provider's terms.
 
 `sandbox.kind = "local"` runs commands directly on your machine without isolation. Only use it with models you trust.
