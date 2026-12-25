@@ -4,10 +4,8 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from lumen.closing import Cooperative, close_month
-from lumen.files import read_battery, read_members
-from lumen.flows import Flow
-from tests.samples import MARCH, quiet_month
+from lumen.cli import main
+from tests.samples import MARCH, member, quiet_month
 
 ROOT = Path(__file__).parent.parent
 
@@ -43,18 +41,18 @@ name = "Ada"
 kind = "roof"
 beams = 1
 joined = 2024-01-01
-{member}
 """
 
 
-def taken(tmp_path: Path, battery: str, day: date, slot: int, used: int = 900) -> int:
-    path = tmp_path / "coop.toml"
-    path.write_text(COOP.format(battery=battery, member=""))
-    members, balances = read_members(path)
-    coop = Cooperative(members, *read_battery(path), balances)
-    use = {("ada", day, slot): (0, used)}
-    closed = close_month(coop, MARCH, quiet_month(members, MARCH, use))
-    return sum(result.total(Flow.BATTERY_TAKEN) for result in closed.settled)
+def bills(tmp_path: Path, battery: str, day: date, slot: int) -> int:
+    """Print the bill of a month in which ada uses 900 Wh in one slot. Returns the exit code."""
+    (tmp_path / "coop.toml").write_text(COOP.format(battery=battery))
+    rows = "".join(
+        f"{r.member},{r.interval.day},{r.interval.slot},{r.produced},{r.used}\n"
+        for r in quiet_month([member("ada")], MARCH, {("ada", day, slot): (0, 900)})
+    )
+    (tmp_path / "readings.csv").write_text("member,day,slot,produced_wh,used_wh\n" + rows)
+    return main(["bills", str(tmp_path / "coop.toml"), str(tmp_path / "readings.csv"), "2026-03"])
 
 
 @pytest.mark.parametrize(
@@ -72,18 +70,22 @@ def taken(tmp_path: Path, battery: str, day: date, slot: int, used: int = 900) -
         (0, date(2026, 3, 3), 20, 900),
     ],
 )
-def test_what_the_battery_offers(tmp_path: Path, reserve: int, day: date, slot: int, expected: int) -> None:
-    assert taken(tmp_path, f"reserve_wh = {reserve}", day, slot) == expected
+def test_what_the_battery_offers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], reserve: int, day: date, slot: int, expected: int
+) -> None:
+    assert bills(tmp_path, f"reserve_wh = {reserve}", day, slot) == 0
+    assert f"battery taken      0.{expected:03} kWh" in capsys.readouterr().out
 
 
-def test_without_a_reserve_nothing_changes(tmp_path: Path) -> None:
-    assert taken(tmp_path, "", date(2026, 3, 3), 20) == 900
+def test_without_a_reserve_nothing_changes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert bills(tmp_path, "", date(2026, 3, 3), 20) == 0
+    assert "battery taken      0.900 kWh" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("reserve", [-1, 10_001])
-def test_an_impossible_reserve_is_refused(tmp_path: Path, reserve: int) -> None:
-    with pytest.raises(ValueError, match="reserve"):
-        taken(tmp_path, f"reserve_wh = {reserve}", date(2026, 3, 3), 20)
+def test_an_impossible_reserve_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str], reserve: int) -> None:
+    assert bills(tmp_path, f"reserve_wh = {reserve}", date(2026, 3, 3), 20) == 1
+    assert capsys.readouterr().err.startswith("lumen: ")
 
 
 def test_the_documents_know_the_reserve() -> None:
