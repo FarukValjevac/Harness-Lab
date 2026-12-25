@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -12,12 +13,11 @@ from scripted import ScriptedModel, call, say
 
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig, SandboxConfig
-from harness.guides import TaskSpec
-from harness.job import Job, JobError, commit, discard_changes, git
+from harness.job import Job, JobError, commit, discard_changes, git, workspace_diff
 from harness.models import RateLimited
-from harness.reviewer import workspace_diff
+from harness.parts.tools import ToolError
 from harness.session import memory_context, run_job, run_session
-from harness.tools.base import ToolError
+from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
 
@@ -224,7 +224,7 @@ def test_workspace_inside_another_repo_gets_its_own_repo(tmp_path: Path) -> None
 
 
 def test_broken_work_is_discarded_before_the_next_session(job: Job) -> None:
-    from harness.checks import CHECKS_FAILED
+    from harness.parts.check_gate import CHECKS_FAILED
 
     calls: list[bool] = []
 
@@ -360,6 +360,33 @@ def test_only_the_git_folder_makes_the_workspace_a_repository(
 def test_harness_git_reads_no_repository_outside_the_git_folder(tmp_path: Path) -> None:
     git(tmp_path, "init", "-q", "--bare")
     assert git(tmp_path, "rev-parse", "--git-dir").returncode != 0
+
+
+def test_workspace_diff_includes_new_files(tmp_path: Path) -> None:
+    assert workspace_diff(Workspace(tmp_path)) == ""
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t"]
+    (tmp_path / "a.py").write_text("x = 1\n")
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], check=True)
+    (tmp_path / "a.py").write_text("x = 2\n")
+    (tmp_path / "b.py").write_text("y = 1\n")
+    diff = workspace_diff(Workspace(tmp_path))
+    assert "+x = 2" in diff and "+y = 1" in diff
+
+
+def test_workspace_diff_is_valid_text_for_a_model(nested: NestedRepo) -> None:
+    (nested.job.root / "a.txt").write_bytes(b"caf\xe9\n")
+    assert "+caf\ufffd" in workspace_diff(Workspace(nested.job.root))
+
+
+def test_workspace_diff_stays_out_of_nested_repositories(nested: NestedRepo) -> None:
+    ws = Workspace(nested.job.root)
+    assert "+two" in workspace_diff(ws)
+    assert not nested.was_entered()
+    nested.add_nested_commit()
+    assert "+Subproject commit" in workspace_diff(ws)
+    assert not nested.was_entered()
 
 
 def research_job(root: Path) -> Job:

@@ -8,7 +8,7 @@ import pytest
 
 from harness.cli import main
 from harness.lessons import accept_lessons, add_lessons, analyse, failures_markdown, proposals
-from harness.tools.base import ToolError
+from harness.parts.tools import ToolError
 from harness.trace import Tracer
 
 

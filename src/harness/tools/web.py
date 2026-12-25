@@ -15,7 +15,8 @@ import httpx
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from harness.tools.base import ToolError, make_tool
+from harness.parts.citations import normalize_url
+from harness.parts.tools import ToolError, make_tool
 
 USER_AGENT = "harness-lab/0.1 (https://github.com/FarukValjevac/Harness-Lab)"
 MAX_PAGE_BYTES = 2_000_000
@@ -44,9 +45,8 @@ class PageCache:
     def get(self, url: str) -> Page | None:
         return self.pages.get(normalize_url(url))
 
-
-def normalize_url(url: str) -> str:
-    return url.strip().split("#", 1)[0].rstrip("/")
+    def texts(self) -> dict[str, str]:
+        return {url: page.text for url, page in self.pages.items()}
 
 
 class _TextExtractor(HTMLParser):

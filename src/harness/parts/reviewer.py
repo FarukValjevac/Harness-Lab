@@ -5,20 +5,20 @@ change anything. Agents grade their own work too kindly; a separate judge with c
 """
 
 import json
-import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from typing import Literal
+from typing import Any, Literal, NotRequired
 
-from langchain_core.exceptions import ModelError
+from langchain_core.callbacks import dispatch_custom_event
+from langchain_core.exceptions import ModelError, ModelRateLimitError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langgraph.runtime import Runtime
 
-from harness.guides import Kind
-from harness.job import KEEP_OUT_OF_NESTED, git, owns_repo, stage
-from harness.models import RateLimited
-from harness.tools.files import Workspace
+from harness.parts.answer_gate import AnswerGate, GateState
+
+Kind = Literal["code", "research"]
 
 RUBRICS: dict[Kind, list[str]] = {
     "code": [
@@ -80,71 +80,76 @@ def review(model: BaseChatModel, kind: Kind, task: str, work: str) -> Review:
         work = work[:MAX_DIFF_CHARS] + "\n… [cut]"
     messages = [
         SystemMessage(reviewer_prompt(kind)),
-        HumanMessage(f"# Task\n{task}\n\n# Submitted work\n{work or '(no changes)'}"),
+        HumanMessage(f"# Task\n{task}\n\n# Submitted work\n{work}"),
     ]
     try:
         reply = model.invoke(messages)
-    except RateLimited:
-        raise  # pauses the job; as a rejection the work would pass unreviewed in the end
+    except ModelRateLimitError:
+        raise  # worth another try later; as a rejection the work would pass unreviewed in the end
     except ModelError as exc:
         return Review("reject", [f"The reviewer could not be reached ({exc})."])
     return replace(parse_review(reply.text), reply=reply)
 
 
-def workspace_diff(ws: Workspace) -> str:
-    """All changes since the last commit, including new files. The harness owns git, not the agent."""
-    if not owns_repo(ws.root):
-        return ""
-    stage(ws.root, "--intent-to-add")
-    diff = git(ws.root, "diff", "HEAD", KEEP_OUT_OF_NESTED, "--").stdout
-    return os.fsencode(diff).decode(errors="replace")  # a model only takes valid text
+NOTHING_TO_REVIEW: dict[Kind, str] = {
+    "code": "You have not changed any file yet, so the task cannot be done. Make the change with the file tools.",
+    "research": "Your answer is empty. Answer the question.",
+}
 
 
-NO_CHANGES = "You have not changed any file yet, so the task cannot be done. Make the change with the file tools."
+class ReviewState(GateState):
+    """How often the reviewer has rejected the work in this run."""
+
+    review_rejections: NotRequired[int]
 
 
-def reviewer_gate(
-    model: BaseChatModel,
-    kind: Kind,
-    task: str,
-    work: Callable[[str], str],
-    rounds: int = 2,
-    on_review: Callable[[Review], None] = lambda _: None,
-    on_passthrough: Callable[[], None] = lambda: None,
-) -> Callable[[str], str | None]:
-    """A finish gate. `work(answer)` returns what to review: the diff for code, the answer for research.
+class Reviewer(AnswerGate[ReviewState]):
+    """The agent may only finish when a second model approves its work.
 
-    After `rounds` rejections the work passes without another review, and `on_passthrough` is called.
+    `work(answer)` returns what to review: a diff for code; by default the answer itself. After `rounds`
+    rejections the work passes without another review. `call_record(reply)` describes the reviewer's model call
+    in the "review" event, for example its cost.
     """
-    rejections = 0
 
-    def gate(answer: str) -> str | None:
-        nonlocal rejections
-        submitted = work(answer)
-        if kind == "code" and not submitted.strip():  # nothing changed: never accept, and no model call needed
-            return NO_CHANGES
-        if rejections >= rounds:
-            on_passthrough()
+    state_schema = ReviewState
+
+    def __init__(
+        self,
+        model: BaseChatModel,
+        task: str,
+        *,
+        kind: Kind = "code",
+        work: Callable[[str], str] = lambda answer: answer,
+        rounds: int = 2,
+        call_record: Callable[[AIMessage], dict[str, Any] | None] = lambda reply: None,
+    ) -> None:
+        super().__init__()
+        self.model = model
+        self.task = task
+        self.kind: Kind = kind
+        self.work = work
+        self.rounds = rounds
+        self.call_record = call_record
+
+    def before_agent(self, state: ReviewState, runtime: Runtime[Any]) -> dict[str, Any] | None:
+        return {**(super().before_agent(state, runtime) or {}), "review_rejections": 0}
+
+    def judge(self, answer: str, state: ReviewState) -> dict[str, Any] | None:
+        submitted = self.work(answer)
+        if not submitted.strip():  # nothing changed: never accept, and no model call needed
+            return {"last_feedback": NOTHING_TO_REVIEW[self.kind]}
+        rejections = state.get("review_rejections", 0)
+        if rejections >= self.rounds:
+            dispatch_custom_event("review_passthrough", {"rounds": self.rounds})
             return None
-        result = review(model, kind, task, submitted)
-        on_review(result)
+        result = review(self.model, self.kind, self.task, submitted)
+        call = self.call_record(result.reply) if result.reply else None
+        dispatch_custom_event("review", {"verdict": result.verdict, "reasons": result.reasons, "call": call})
         if result.approved:
             return None
-        rejections += 1
         reasons = "\n".join(f"- {r}" for r in result.reasons) or "- (no reasons given)"
-        return f"A reviewer rejected your work:\n{reasons}\n\nAddress every point, then give your final answer again."
-
-    return gate
-
-
-def all_gates(*gates: Callable[[str], str | None] | None) -> Callable[[str], str | None]:
-    """Combine gates in order; the first one that objects wins. Cheap checks should come first."""
-    active = [g for g in gates if g is not None]
-
-    def gate(answer: str) -> str | None:
-        for g in active:
-            if (feedback := g(answer)) is not None:
-                return feedback
-        return None
-
-    return gate
+        return {
+            "last_feedback": f"A reviewer rejected your work:\n{reasons}\n\n"
+            "Address every point, then give your final answer again.",
+            "review_rejections": rejections + 1,
+        }

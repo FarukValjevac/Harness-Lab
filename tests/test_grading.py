@@ -25,7 +25,7 @@ def test_untouched_workspace_is_green_and_never_leaks_graders(tmp_path: Path) ->
 
 @pytest.mark.parametrize("task", CODE_TASKS, ids=lambda t: t.id)
 def test_reference_solution_passes_and_untouched_workspace_fails(task: object, tmp_path: Path) -> None:
-    from harness.guides import TaskSpec
+    from harness.task import TaskSpec
 
     assert isinstance(task, TaskSpec)
     untouched = fresh_copy(SUITE, tmp_path / "untouched")

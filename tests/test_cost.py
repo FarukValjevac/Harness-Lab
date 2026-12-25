@@ -13,9 +13,9 @@ from scripted import ScriptedModel, call, say
 from harness.agent import Limits, run_agent
 from harness.config import Config, HarnessConfig, ModelConfig, Price, load_config
 from harness.cost import call_record
-from harness.guides import TaskSpec
 from harness.models import chat_model
 from harness.session import run_session
+from harness.task import TaskSpec
 from harness.tools.files import Workspace, file_tools
 from harness.tools.shell import LocalRunner
 from harness.trace import Tracer, read_trace, render_html, summarize_trace

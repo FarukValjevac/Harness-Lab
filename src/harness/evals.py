@@ -18,10 +18,10 @@ from langchain_core.language_models import BaseChatModel
 from harness.agent import RunResult
 from harness.config import Config, HarnessConfig
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
-from harness.guides import TaskSpec
 from harness.job import Job
 from harness.models import RateLimited
 from harness.session import run_job, run_session
+from harness.task import TaskSpec
 from harness.tools.shell import Runner, make_runner
 from harness.trace import Tracer, read_trace, run_meta
 

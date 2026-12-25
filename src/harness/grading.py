@@ -10,8 +10,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from harness.citations import SOURCE_LINE, check_citations, clean_url
-from harness.guides import TaskSpec, load_task
+from harness.parts.citations import SOURCE_LINE, check_citations, clean_url
+from harness.task import TaskSpec, load_task
 from harness.tools.shell import Runner
 from harness.tools.web import PageCache, web_tools
 
@@ -95,7 +95,7 @@ def grade_research(suite: Suite, task: TaskSpec, answer: str, fetch: PageCache |
         tools = {t.name: t for t in web_tools(cache)}
         for _, url in SOURCE_LINE.findall(answer):
             tools["fetch_page"].invoke({"url": clean_url(url)})  # an unreachable source fails the check below
-    cited = check_citations(answer, cache)
+    cited = check_citations(answer, cache.texts())
     if not cited.ok:
         return Grade(False, f"citations: {cited.report.splitlines()[0]}")
     groups = tomllib.loads(suite.grader(task.id, ".toml").read_text())["facts"]

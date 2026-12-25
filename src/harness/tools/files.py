@@ -8,7 +8,7 @@ from pathlib import Path
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from harness.tools.base import ToolError, make_tool
+from harness.parts.tools import ToolError, make_tool
 
 SKIP_DIRS = {".git", ".harness", ".venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache", "node_modules"}
 PROTECTED = {".git", ".harness"}

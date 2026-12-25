@@ -10,12 +10,13 @@ Expected answer format:
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from typing import Any
 
-from harness.checks import CheckResult, first_lines
-from harness.guides import FORMAT_HELP
-from harness.tools.web import PageCache
+from harness.parts.answer_gate import AnswerGate, GateState
+from harness.parts.check_gate import CheckResult, first_lines, report_checks
 
+FORMAT_HELP = "End the answer with a 'Sources:' section listing each source as '[n] URL'."
 SOURCES_HEADING = re.compile(r"^\s*(?:#+\s*)?sources\s*:?\s*$", re.IGNORECASE | re.MULTILINE)
 SOURCE_LINE = re.compile(r"^\s*\[(\d+)\][^\n]*?(https?://\S+)", re.MULTILINE)
 CITATION = re.compile(r"\[(\d+)\]")
@@ -40,12 +41,19 @@ def clean_url(url: str) -> str:
     return url
 
 
+def normalize_url(url: str) -> str:
+    """The same page has the same address, with or without a fragment or a slash at the end."""
+    return url.strip().split("#", 1)[0].rstrip("/")
+
+
 def normalize(text: str) -> str:
     text = text.translate(CURLY)
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
-def check_citations(answer: str, cache: PageCache) -> CheckResult:
+def check_citations(answer: str, pages: Mapping[str, str]) -> CheckResult:
+    """Check an answer against the text of the fetched pages, by URL."""
+    texts = {normalize_url(url): text for url, text in pages.items()}
     match = SOURCES_HEADING.search(answer)
     if not match:
         return CheckResult("citations", False, f"The answer has no 'Sources:' section. {FORMAT_HELP}")
@@ -56,7 +64,7 @@ def check_citations(answer: str, cache: PageCache) -> CheckResult:
 
     problems: list[str] = []
     for n, url in sorted(sources.items()):
-        if cache.get(url) is None:
+        if normalize_url(url) not in texts:
             problems.append(f"Source [{n}] ({url}) was never fetched in this run. Fetch it or remove it.")
 
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip() and not p.strip().startswith("#")]
@@ -71,27 +79,36 @@ def check_citations(answer: str, cache: PageCache) -> CheckResult:
         for n in cited:
             if n not in sources:
                 problems.append(f"Paragraph {i} cites [{n}], which is not in the sources list.")
-        pages = [page for n in cited if n in sources and (page := cache.get(sources[n])) is not None]
+        cited_urls = [normalize_url(sources[n]) for n in cited if n in sources]
+        cited_texts = [normalize(texts[url]) for url in cited_urls if url in texts]
         for quote in QUOTE.findall(paragraph):
-            if len(quote.split()) < MIN_QUOTE_WORDS or not pages:
+            if len(quote.split()) < MIN_QUOTE_WORDS or not cited_texts:
                 continue
-            if not any(normalize(quote) in normalize(page.text) for page in pages):
+            if not any(normalize(quote) in text for text in cited_texts):
                 problems.append(f'Quote "{quote}" does not appear in the cited source; copy it exactly or rephrase.')
     return CheckResult("citations", not problems, first_lines("\n".join(problems)))
 
 
-def citation_gate(
-    cache: PageCache,
-    on_result: Callable[[list[CheckResult]], None] = lambda _: None,
-) -> Callable[[str], str | None]:
-    def gate(answer: str) -> str | None:
-        if not cache.pages:  # the most common failure of small models: answering from memory
-            on_result([CheckResult("citations", False, "no page was fetched")])
-            return NOTHING_FETCHED
-        result = check_citations(answer, cache)
-        on_result([result])
+class CitationGuard(AnswerGate[GateState]):
+    """The agent may only finish with an answer whose citations hold.
+
+    `pages` returns what the agent has read so far: the text of each fetched page, by URL.
+    """
+
+    def __init__(self, pages: Callable[[], Mapping[str, str]]) -> None:
+        super().__init__()
+        self.pages = pages
+
+    def judge(self, answer: str, state: GateState) -> dict[str, Any] | None:
+        pages = self.pages()
+        if not pages:  # the most common failure of small models: answering from memory
+            report_checks([CheckResult("citations", False, "no page was fetched")])
+            return {"last_feedback": NOTHING_FETCHED}
+        result = check_citations(answer, pages)
+        report_checks([result])
         if result.ok:
             return None
-        return f"Your answer is not ready: the citation check failed.\n\n{result.report}\n\nFix it and answer again."
-
-    return gate
+        feedback = (
+            f"Your answer is not ready: the citation check failed.\n\n{result.report}\n\nFix it and answer again."
+        )
+        return {"last_feedback": feedback}

@@ -8,9 +8,9 @@ import pytest
 from conftest import call_tool
 
 from harness.config import SandboxConfig
-from harness.guides import TaskSpec
 from harness.job import Job
-from harness.tools.base import ToolError
+from harness.parts.tools import ToolError
+from harness.task import TaskSpec
 from harness.tools.files import PROTECTED, Workspace
 from harness.tools.shell import (
     DockerRunner,

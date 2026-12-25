@@ -13,7 +13,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from harness.config import SandboxConfig
-from harness.tools.base import MAX_OUTPUT_CHARS, ToolError, make_tool
+from harness.parts.tools import MAX_OUTPUT_CHARS, ToolError, make_tool
 from harness.tools.files import PROTECTED, Workspace
 
 SANDBOX_DOCKERFILE = """\

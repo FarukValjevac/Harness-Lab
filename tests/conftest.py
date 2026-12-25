@@ -7,8 +7,8 @@ import pytest
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 
-from harness.guides import TaskSpec
 from harness.job import Job, git
+from harness.task import TaskSpec
 
 for name in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"):
     os.environ.pop(name, None)  # no test sends its runs anywhere

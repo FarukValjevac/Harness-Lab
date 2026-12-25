@@ -5,7 +5,7 @@ import httpx
 import pytest
 from conftest import call_tool
 
-from harness.tools.base import ToolError
+from harness.parts.tools import ToolError
 from harness.tools.web import CHUNK_CHARS, PageCache, check_public_url, html_to_text, web_tools
 
 ARTICLE = """<html><head><title>Ada Lovelace</title><style>p{}</style></head>
