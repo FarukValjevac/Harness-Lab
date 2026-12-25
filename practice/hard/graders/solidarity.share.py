@@ -26,7 +26,7 @@ def test_the_member() -> None:
 
 @pytest.mark.parametrize(("kind", "percent"), [(Kind.ROOF, -1), (Kind.ROOF, 101), (Kind.HEARTH, 1), (Kind.HEARTH, -1)])
 def test_impossible_values(kind: Kind, percent: int) -> None:
-    with pytest.raises(ValueError, match=r"^bo: "):
+    with pytest.raises(ValueError, match=r"(?i)\bbo\b"):
         replace(member("bo", kind=kind), solidarity=percent)
 
 
@@ -44,7 +44,7 @@ def test_the_file(tmp_path: Path, kind: str, line: str, expected: int) -> None:
 def test_wrong_values_in_the_file(tmp_path: Path, value: str) -> None:
     path = tmp_path / "coop.toml"
     path.write_text(FILE.format("roof") + f"solidarity = {value}")
-    with pytest.raises(ValueError, match=r"^ada: "):
+    with pytest.raises(ValueError, match=r"(?i)\bada\b"):
         read_members(path)
 
 

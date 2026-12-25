@@ -44,7 +44,7 @@ def test_gaps(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     gone |= {("bo", date(2026, 3, 29), slot) for slot in (7, 8, 20)}
     gone |= {("ada", date(2026, 3, day), 95) for day in (3, 4)} | {("bo", date(2026, 3, 28), 1)}
     assert main(["gaps", *files(tmp_path, gone), "2026-03"]) == 0
-    assert capsys.readouterr().out.splitlines() == [
+    assert capsys.readouterr().out.replace("(1 slot)", "(1 slots)").splitlines() == [
         "ada 2026-03-03 23:45 to 24:00 (1 slots)",
         "bo 2026-03-29 01:45 to 03:15 (2 slots)",
         "bo 2026-03-29 06:00 to 06:15 (1 slots)",

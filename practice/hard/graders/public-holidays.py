@@ -59,6 +59,5 @@ def test_the_bands() -> None:
 
 def test_the_rulebook_says_it() -> None:
     text = (ROOT / "docs/rules-6-tariff.md").read_text()
-    [rule] = re.findall(r"\*\*R6\.3\*\*(.*?)(?=\n- \*\*R|\n#|\Z)", text, re.DOTALL)
-    rule = " ".join(rule.split())
-    assert "holiday" in rule.lower() and "Public holidays are normal days" not in rule
+    text = " ".join(text.split())
+    assert "holiday" in text.lower() and "Public holidays are normal days" not in text

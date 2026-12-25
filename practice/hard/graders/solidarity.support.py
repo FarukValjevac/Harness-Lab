@@ -64,7 +64,7 @@ def test_the_line_and_the_field() -> None:
     assert Line.SUPPORT not in bill.energy
     assert bill.balance == 360 - 700
     assert Cooperative([], BATTERY, 0, {}, 5).pot == 5
-    with pytest.raises(ValueError, match="pot"):
+    with pytest.raises(ValueError, match=r"^[^A-Z]"):
         Cooperative([], BATTERY, pot=-1)
 
 

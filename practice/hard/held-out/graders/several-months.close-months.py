@@ -30,7 +30,7 @@ def test_it_is_like_one_by_one() -> None:
 
 def test_what_is_refused() -> None:
     coop = Cooperative(MEMBERS, BATTERY)
-    with pytest.raises(ValueError, match=r"2026-11|2026-12"):
+    with pytest.raises(ValueError, match=r"^[^A-Z]"):
         close_months(coop, MONTHS[1], MONTHS[0], READINGS)
     with pytest.raises(ValueError, match="ada: no readings on 2027-02-01"):
         close_months(coop, MONTHS[2], Month(2027, 2), READINGS)

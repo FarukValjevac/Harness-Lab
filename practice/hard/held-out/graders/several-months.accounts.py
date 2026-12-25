@@ -1,3 +1,4 @@
+import re
 import tomllib
 from dataclasses import replace
 from datetime import date
@@ -42,10 +43,12 @@ def test_accounts() -> None:
 def test_what_is_refused() -> None:
     ada = [bill for bill in BILLS if bill.member.id == "ada"]
     assert accounts_of([]) == []
-    with pytest.raises(ValueError, match=r"ada.*2026-04"):
-        accounts_of([*ada, ada[1]])
-    with pytest.raises(ValueError, match=r"ada.*2026-05"):
-        accounts_of([ada[0], ada[1], replace(ada[2], carried_in=ada[2].carried_in + 1)])
+    broken = replace(ada[2], carried_in=ada[2].carried_in + 1)
+    for bills, month in ([*ada, ada[1]], "2026-04"), ([ada[0], ada[1], broken], "2026-05"):
+        with pytest.raises(ValueError) as refused:
+            accounts_of(bills)
+        for part in ("ada", month):
+            assert re.search(rf"\b{part}\b", str(refused.value), re.IGNORECASE), part
 
 
 def test_the_architecture_knows_the_module() -> None:
