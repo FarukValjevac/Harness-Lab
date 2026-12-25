@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import pytest
-
 from lumen.cli import main
 from lumen.clock import Month
 from tests.samples import member, quiet_month
@@ -51,43 +50,29 @@ def files(tmp_path: Path) -> list[str]:
     return [str(tmp_path / "coop.toml"), str(tmp_path / "readings.csv")]
 
 
-def test_the_written_file_goes_on(
-    files: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_the_written_file_goes_on(files: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     after = tmp_path / "may.toml"
     assert main(["close", *files, "2026-03", "2026-04", "--next", str(after)]) == 0
     first = capsys.readouterr().out
-    assert (
-        first.count(", 2026-03 to 2026-04\n") == 2
-        and "\n\nBo (bo)" in first
-        and first.startswith("Ada (ada)")
-    )
+    assert first.count(", 2026-03 to 2026-04\n") == 2 and "\n\nBo (bo)" in first and first.startswith("Ada (ada)")
     assert main(["bills", str(after), files[1], "2026-05"]) == 0
     may = capsys.readouterr().out
     assert may.count("2026-05") == 3
     assert main(["close", *files, "2026-03", "2026-05"]) == 0
     whole = capsys.readouterr().out
-    ends = [
-        line.split()[-1] for line in may.splitlines() if line.startswith("carried to next month")
-    ]
-    assert [
-        line.split()[-1] for line in whole.splitlines() if line.startswith("carried at the end")
-    ] == ends
+    ends = [line.split()[-1] for line in may.splitlines() if line.startswith("carried to next month")]
+    assert [line.split()[-1] for line in whole.splitlines() if line.startswith("carried at the end")] == ends
     assert "Cleo (cleo), 2026-05 to 2026-05" in whole and "0.07" in whole
 
 
-def test_an_existing_file_stays(
-    files: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_an_existing_file_stays(files: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     after = tmp_path / "next.toml"
     after.write_text("mine")
     assert main(["close", *files, "2026-03", "2026-03", "--next", str(after)]) == 1
     found = capsys.readouterr()
     assert after.read_text() == "mine" and found.out == ""
     assert found.err.startswith("lumen: ") and found.err.count("\n") == 1
-    assert (
-        main(["close", *files, "2026-04", "2026-03", "--next", str(tmp_path / "other.toml")]) == 1
-    )
+    assert main(["close", *files, "2026-04", "2026-03", "--next", str(tmp_path / "other.toml")]) == 1
     assert not (tmp_path / "other.toml").exists()
 
 

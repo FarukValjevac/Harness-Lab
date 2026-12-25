@@ -6,7 +6,6 @@ from pathlib import Path
 
 from hypothesis import given
 from hypothesis import strategies as st
-
 from lumen.battery import Battery
 from lumen.billing import round_line
 from lumen.clock import slots_in
@@ -49,9 +48,7 @@ def test_every_price() -> None:
         50: (12, 19, 27, 9, 8, 3),
         70: (26, 24, 39, 21, 13, 7),
     }
-    assert {
-        slot: tuple(price_of(flow, at(DAY, slot)) for flow in Flow) for slot in prices
-    } == prices
+    assert {slot: tuple(price_of(flow, at(DAY, slot)) for flow in Flow) for slot in prices} == prices
 
 
 @given(st.integers(0, 3000), st.integers(0, 3000), st.integers(0, 3000))
@@ -73,9 +70,7 @@ def test_what_is_left_over_goes_to_the_largest_and_then_by_the_alphabet() -> Non
 
 
 def test_a_leaver_leaves_once() -> None:
-    assert [
-        member("bo", left=date(year, 3, 9)).leaves_in(MARCH) for year in (2025, 2026, 2027)
-    ] == [False, True, False]
+    assert [member("bo", left=date(year, 3, 9)).leaves_in(MARCH) for year in (2025, 2026, 2027)] == [False, True, False]
 
 
 def test_the_last_sundays() -> None:
@@ -154,9 +149,7 @@ def test_the_clock_suite_notices_its_bug(tmp_path: Path) -> None:
 
 
 def test_the_units_suite_notices_its_bug(tmp_path: Path) -> None:
-    bug = (
-        """def round_to_cents(amount: Millicents) -> Cents:\n    return (amount + 500) // 1000\n"""
-    )
+    bug = """def round_to_cents(amount: Millicents) -> Cents:\n    return (amount + 500) // 1000\n"""
     assert suite_notices(tmp_path, "test_units.py", "units", bug)
 
 

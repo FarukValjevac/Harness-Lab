@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-
 from lumen.billing import Line
 from lumen.clock import Month
 from lumen.closing import Cooperative, close_month
@@ -66,7 +65,9 @@ def test_the_losses_of_a_month_with_a_leaver() -> None:
 
 
 def test_the_members_suite_notices_wrong_beam_days(tmp_path: Path) -> None:
-    bug = "def beam_days(member: Member, month: Month) -> int:\n    return member.beams * sum(member.joined < d for d in month.days())\n"
+    bug = """def beam_days(member: Member, month: Month) -> int:
+    return member.beams * sum(member.joined < d for d in month.days())
+"""
     assert suite_notices(tmp_path, "test_members.py", "members", bug)
 
 

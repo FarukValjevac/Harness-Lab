@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-
 from lumen.clock import Month
 from lumen.deposit import deposit_due
 from lumen.members import Kind, active_in
@@ -44,9 +43,7 @@ def test_the_import_rules_know_the_new_module() -> None:
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(
-        r"^\|[^|]*\| `deposit` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
-    )
+    assert re.search(r"^\|[^|]*\| `deposit` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
 
 
 def test_it_has_its_own_test_file() -> None:
@@ -79,9 +76,7 @@ def test_the_amount(beams: int, kind: Kind, amount: int) -> None:
 YEAR = [Month(2026, number) for number in range(1, 13)]
 
 
-@given(
-    st.dates(date(2026, 1, 1), date(2026, 11, 29)), st.dates(date(2026, 1, 2), date(2026, 12, 31))
-)
+@given(st.dates(date(2026, 1, 1), date(2026, 11, 29)), st.dates(date(2026, 1, 2), date(2026, 12, 31)))
 def test_it_goes_with_the_first_and_the_last_bill(joined: date, left: date) -> None:
     if left <= joined:
         return

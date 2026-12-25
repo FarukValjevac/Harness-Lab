@@ -1,5 +1,4 @@
 import pytest
-
 from lumen.clock import Month
 
 
@@ -20,5 +19,5 @@ def test_until() -> None:
 
 @pytest.mark.parametrize("last", [Month(2026, 2), Month(2025, 12)])
 def test_an_earlier_last_month_is_refused(last: Month) -> None:
-    with pytest.raises(ValueError, match="2026-03|" + str(last)):
+    with pytest.raises(ValueError, match=r"2026-03|" + str(last)):
         Month(2026, 3).until(last)

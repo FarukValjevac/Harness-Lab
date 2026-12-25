@@ -43,18 +43,14 @@ def test_a_month_with_a_leaver_and_a_sale() -> None:
     }
     closed = close_month(Cooperative(members, BATTERY), MARCH, quiet_month(members, MARCH, use))
     statement = closed.statement
-    assert statement.totals == {
-        line: sum(bill.lines[line] for bill in closed.bills) for line in Line
-    }
+    assert statement.totals == {line: sum(bill.lines[line] for bill in closed.bills) for line in Line}
     assert statement.totals[Line.FEE] == 1260
     assert statement.grid == statement.totals[Line.GRID_BOUGHT] + statement.totals[Line.GRID_SOLD]
     assert statement.grid + statement.fund == sum(bill.balance for bill in closed.bills)
 
 
 def test_the_statement_suite_notices_a_grid_without_its_sales(tmp_path: Path) -> None:
-    assert suite_notices(
-        tmp_path, "test_statement.py", "statement", "GRID_LINES = (Line.GRID_BOUGHT,)\n"
-    )
+    assert suite_notices(tmp_path, "test_statement.py", "statement", "GRID_LINES = (Line.GRID_BOUGHT,)\n")
 
 
 def test_the_statement_suite_notices_leavers_left_out(tmp_path: Path) -> None:

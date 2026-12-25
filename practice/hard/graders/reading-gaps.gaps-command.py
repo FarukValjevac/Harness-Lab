@@ -2,7 +2,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.cli import main
 from tests.samples import MARCH, member, quiet_month
 
@@ -58,9 +57,7 @@ def test_no_gaps(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert capsys.readouterr().out == "no gaps\n"
 
 
-def test_wrong_readings_are_still_a_problem(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_wrong_readings_are_still_a_problem(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     paths = files(tmp_path, set())
     with Path(paths[1]).open("a") as file:
         file.write("zoe,2026-03-03,0,0,0\n")

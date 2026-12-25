@@ -4,7 +4,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.closing import Cooperative, close_month
 from lumen.files import read_battery, read_members
 from lumen.flows import Flow
@@ -29,9 +28,7 @@ def test_the_layers_stay_apart() -> None:
         names |= {n.arg for n in ast.walk(tree) if isinstance(n, ast.arg | ast.keyword) and n.arg}
         values = {str(n.value) for n in ast.walk(tree) if isinstance(n, ast.Constant)}
         words = {word for text in names for word in text.lower().split("_")} | values
-        assert not words & {"dusk", "dawn", "sun", "night", "gift", "band", "bands"} - {"gift"}, (
-            name
-        )
+        assert not words & {"dusk", "dawn", "sun", "night", "gift", "band", "bands"} - {"gift"}, name
 
 
 COOP = """
@@ -75,9 +72,7 @@ def taken(tmp_path: Path, battery: str, day: date, slot: int, used: int = 900) -
         (0, date(2026, 3, 3), 20, 900),
     ],
 )
-def test_what_the_battery_offers(
-    tmp_path: Path, reserve: int, day: date, slot: int, expected: int
-) -> None:
+def test_what_the_battery_offers(tmp_path: Path, reserve: int, day: date, slot: int, expected: int) -> None:
     assert taken(tmp_path, f"reserve_wh = {reserve}", day, slot) == expected
 
 

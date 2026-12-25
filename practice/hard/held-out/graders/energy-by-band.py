@@ -5,7 +5,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.cli import main
 from lumen.clock import Month
 from lumen.closing import Cooperative, close_month
@@ -44,9 +43,7 @@ def test_the_import_rules_know_the_new_module() -> None:
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(
-        r"^\|[^|]*\| `usage` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
-    )
+    assert re.search(r"^\|[^|]*\| `usage` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
 
 
 def test_it_has_its_own_test_file() -> None:
@@ -72,9 +69,7 @@ USE = {
 
 def test_the_energy_of_every_band() -> None:
     members = [member("ada"), member("bo")]
-    settled = close_month(
-        Cooperative(members, BATTERY), OCTOBER, quiet_month(members, OCTOBER, USE)
-    ).settled
+    settled = close_month(Cooperative(members, BATTERY), OCTOBER, quiet_month(members, OCTOBER, USE)).settled
     assert taken_by(settled, lambda interval: str(interval.slot)) == {
         "12": 1234,
         "70": 100,

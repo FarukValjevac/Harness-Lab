@@ -30,9 +30,7 @@ def test_the_import_rules_know_the_new_module() -> None:
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(
-        r"^\|[^|]*\| `streaks` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
-    )
+    assert re.search(r"^\|[^|]*\| `streaks` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
 
 
 def test_it_has_its_own_test_file() -> None:
@@ -45,9 +43,7 @@ def settled(use: Use, month: Month = MARCH, *guests: int) -> list[SettledInterva
         member("ada"),
         *(member("cleo", joined=date(2026, 3, day)) for day in guests),
     ]
-    return close_month(
-        Cooperative(members, BATTERY), month, quiet_month(members, month, use)
-    ).settled
+    return close_month(Cooperative(members, BATTERY), month, quiet_month(members, month, use)).settled
 
 
 def test_the_longest_streak() -> None:
@@ -60,10 +56,7 @@ def test_the_longest_streak() -> None:
 
 def test_energy_from_the_pool_is_no_reason_to_end_it() -> None:
     day = date(2026, 3, 9)
-    assert (
-        longest_streaks(settled({("ada", day, 48): (500, 0), ("bo", day, 48): (0, 500)}))["bo"]
-        == 31
-    )
+    assert longest_streaks(settled({("ada", day, 48): (500, 0), ("bo", day, 48): (0, 500)}))["bo"] == 31
 
 
 def test_members_without_a_day_are_left_out() -> None:

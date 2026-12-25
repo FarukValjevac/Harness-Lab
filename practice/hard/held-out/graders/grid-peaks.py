@@ -4,7 +4,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.clock import Month
 from lumen.closing import Cooperative, close_month
 from lumen.peaks import Peak, peak_hours
@@ -30,9 +29,7 @@ def test_the_import_rules_know_the_new_module() -> None:
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(
-        r"^\|[^|]*\| `peaks` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
-    )
+    assert re.search(r"^\|[^|]*\| `peaks` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
 
 
 def test_it_has_its_own_test_file() -> None:
@@ -49,9 +46,7 @@ def test_the_largest_hours() -> None:
         ("bo", other, 95): (0, 250),
         ("ada", date(2026, 3, 29), 8): (0, 9),
     }
-    settled = close_month(
-        Cooperative(members, BATTERY), MARCH, quiet_month(members, MARCH, use)
-    ).settled
+    settled = close_month(Cooperative(members, BATTERY), MARCH, quiet_month(members, MARCH, use)).settled
     expected = [
         Peak(at(other, 92), 250),
         Peak(at(day, 4), 250),
@@ -75,5 +70,5 @@ def test_the_doubled_hour() -> None:
 
 @pytest.mark.parametrize("count", [0, -1])
 def test_no_hours_are_refused(count: int) -> None:
-    with pytest.raises(ValueError, match="^[a-z]"):
+    with pytest.raises(ValueError, match=r"^[a-z]"):
         peak_hours([], count)

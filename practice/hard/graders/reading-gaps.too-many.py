@@ -3,7 +3,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.closing import ClosedMonth, Cooperative, close_month
 from tests.samples import BATTERY, MARCH, member, quiet_month
 
@@ -11,11 +10,7 @@ from tests.samples import BATTERY, MARCH, member, quiet_month
 def close(without: int, days: int) -> ClosedMonth:
     """A month in which bo is active on some days and has no reading for the first slots of each."""
     members = [member("ada"), member("bo", left=date(2026, 3, days))]
-    readings = [
-        r
-        for r in quiet_month(members, MARCH, {})
-        if r.member == "ada" or r.interval.slot >= without
-    ]
+    readings = [r for r in quiet_month(members, MARCH, {}) if r.member == "ada" or r.interval.slot >= without]
     return close_month(Cooperative(members, BATTERY), MARCH, readings)
 
 

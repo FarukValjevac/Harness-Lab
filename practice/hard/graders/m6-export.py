@@ -4,7 +4,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.m6 import read_m6
 from lumen.metering import Reading
 from tests.samples import at
@@ -34,9 +33,7 @@ def test_the_import_rules_know_the_new_module() -> None:
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(
-        r"^\|[^|]*\| `m6` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
-    )
+    assert re.search(r"^\|[^|]*\| `m6` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
 
 
 def test_it_has_its_own_test_file() -> None:
@@ -69,5 +66,5 @@ def test_rows(tmp_path: Path) -> None:
     ],
 )
 def test_other_rows_are_refused(tmp_path: Path, row: str) -> None:
-    with pytest.raises(ValueError, match="^march.m6 line 2: "):
+    with pytest.raises(ValueError, match=r"^march\.m6 line 2: "):
         read(tmp_path, f"ada;2026-03-03;08:15;0.000;0.000\n{row}\n")

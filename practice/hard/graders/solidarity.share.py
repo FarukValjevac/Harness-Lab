@@ -3,7 +3,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.files import read_members
 from lumen.members import Kind, Member
 from tests.samples import member
@@ -25,11 +24,9 @@ def test_the_member() -> None:
     assert replace(member("bo", kind=Kind.HEARTH), solidarity=0).solidarity == 0
 
 
-@pytest.mark.parametrize(
-    ("kind", "percent"), [(Kind.ROOF, -1), (Kind.ROOF, 101), (Kind.HEARTH, 1), (Kind.HEARTH, -1)]
-)
+@pytest.mark.parametrize(("kind", "percent"), [(Kind.ROOF, -1), (Kind.ROOF, 101), (Kind.HEARTH, 1), (Kind.HEARTH, -1)])
 def test_impossible_values(kind: Kind, percent: int) -> None:
-    with pytest.raises(ValueError, match="^bo: "):
+    with pytest.raises(ValueError, match=r"^bo: "):
         replace(member("bo", kind=kind), solidarity=percent)
 
 
@@ -47,7 +44,7 @@ def test_the_file(tmp_path: Path, kind: str, line: str, expected: int) -> None:
 def test_wrong_values_in_the_file(tmp_path: Path, value: str) -> None:
     path = tmp_path / "coop.toml"
     path.write_text(FILE.format("roof") + f"solidarity = {value}")
-    with pytest.raises(ValueError, match="^ada: "):
+    with pytest.raises(ValueError, match=r"^ada: "):
         read_members(path)
 
 

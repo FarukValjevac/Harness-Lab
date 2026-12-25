@@ -12,8 +12,7 @@ def test_the_bill() -> None:
     readings = [
         r
         for r in quiet_month(members, MARCH, {})
-        if (r.member, r.interval.day.day, r.interval.slot)
-        not in {("bo", 31, 0), ("bo", 31, 9), ("bo", 30, 1)}
+        if (r.member, r.interval.day.day, r.interval.slot) not in {("bo", 31, 0), ("bo", 31, 9), ("bo", 30, 1)}
     ]
     ada, bo = close_month(Cooperative(members, BATTERY), MARCH, readings).bills
     assert (ada.slots, ada.filled, bo.slots, bo.filled) == (2972, 0, 96, 2)

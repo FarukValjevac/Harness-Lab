@@ -4,7 +4,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.clock import Month
 from lumen.forecast import best_day, read_sunshine
 
@@ -33,9 +32,7 @@ def test_the_import_rules_know_the_new_module() -> None:
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(
-        r"^\|[^|]*\| `forecast` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
-    )
+    assert re.search(r"^\|[^|]*\| `forecast` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
 
 
 def test_it_has_its_own_test_file() -> None:
@@ -82,7 +79,7 @@ def test_the_most_a_day_has(tmp_path: Path) -> None:
     ],
 )
 def test_refused_lines(tmp_path: Path, row: str) -> None:
-    with pytest.raises(ValueError, match="^sun.txt line 3: "):
+    with pytest.raises(ValueError, match=r"^sun\.txt line 3: "):
         read(tmp_path, f"# March\n2026-03-01 1:05\n{row}\n")
 
 

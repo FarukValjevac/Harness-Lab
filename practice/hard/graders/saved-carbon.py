@@ -3,9 +3,8 @@ import tomllib
 from datetime import date
 from pathlib import Path
 
-
-from lumen.closing import Cooperative, close_month
 from lumen.clock import Month
+from lumen.closing import Cooperative, close_month
 from lumen.flows import Flow
 from lumen.footprint import saved_per_kwh
 from tests.samples import BATTERY, at, member, quiet_month
@@ -17,7 +16,17 @@ FORBIDDEN = {rule["module"]: set(rule["must_not_import"]) for rule in RULES}
 
 
 def test_the_import_rules_know_the_new_module() -> None:
-    assert {"lumen.metering", "lumen.battery", "lumen.settlement", "lumen.billing", "lumen.statement", "lumen.closing", "lumen.files", "lumen.report", "lumen.cli"} <= FORBIDDEN["lumen.footprint"]
+    assert {
+        "lumen.metering",
+        "lumen.battery",
+        "lumen.settlement",
+        "lumen.billing",
+        "lumen.statement",
+        "lumen.closing",
+        "lumen.files",
+        "lumen.report",
+        "lumen.cli",
+    } <= FORBIDDEN["lumen.footprint"]
     for module in ("units", "clock", "flows", "sharing", "members", "metering", "battery", "settlement"):
         assert "lumen.footprint" in FORBIDDEN[f"lumen.{module}"], module
 
@@ -41,8 +50,10 @@ def test_the_grams_of_every_band() -> None:
 def test_what_a_month_saves() -> None:
     members, day = [member("ada"), member("bo")], date(2026, 10, 25)
     use = {
-        ("ada", day, 12): (1000, 0), ("bo", day, 12): (0, 7),
-        ("ada", day, 30): (1000, 0), ("bo", day, 30): (0, 7),
+        ("ada", day, 12): (1000, 0),
+        ("bo", day, 12): (0, 7),
+        ("ada", day, 30): (1000, 0),
+        ("bo", day, 30): (0, 7),
         ("ada", day, 90): (0, 100),
     }
     closed = close_month(Cooperative(members, BATTERY), Month(2026, 10), quiet_month(members, Month(2026, 10), use))
@@ -51,5 +62,7 @@ def test_what_a_month_saves() -> None:
 
 
 def test_nobody_saves_without_taking() -> None:
-    closed = close_month(Cooperative([member("ada")], BATTERY), Month(2026, 3), quiet_month([member("ada")], Month(2026, 3), {}))
+    closed = close_month(
+        Cooperative([member("ada")], BATTERY), Month(2026, 3), quiet_month([member("ada")], Month(2026, 3), {})
+    )
     assert closed.savings == {"ada": 0}

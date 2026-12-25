@@ -30,9 +30,7 @@ def test_the_import_rules_know_the_new_module() -> None:
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(
-        r"^\|[^|]*\| `thanks` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
-    )
+    assert re.search(r"^\|[^|]*\| `thanks` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
 
 
 def test_it_has_its_own_test_file() -> None:
@@ -42,15 +40,12 @@ def test_it_has_its_own_test_file() -> None:
 def test_the_text() -> None:
     people = {"zoe": 100, "bo": 50, "ada": 50, "cleo": 0}
     members = [
-        Member(id, f"{id.title()} Quill", Kind.ROOF, 1, LONG_AGO, solidarity=share)
-        for id, share in people.items()
+        Member(id, f"{id.title()} Quill", Kind.ROOF, 1, LONG_AGO, solidarity=share) for id, share in people.items()
     ]
     members.append(Member("eli", "Eli", Kind.HEARTH, 1, LONG_AGO))
     day = date(2026, 3, 3)
     use = {(id, day, 48): (10_000, 0) for id in people} | {("eli", day, 48): (0, 40_000)}
-    bills = close_month(
-        Cooperative(members, BATTERY), MARCH, quiet_month(members, MARCH, use)
-    ).bills
+    bills = close_month(Cooperative(members, BATTERY), MARCH, quiet_month(members, MARCH, use)).bills
     expected = ["Zoe Quill gave 0.90", "Ada Quill gave 0.45", "Bo Quill gave 0.45"]
     assert thanks_text(bills).splitlines() == thanks_text(bills[::-1]).splitlines() == expected
     assert thanks_text([]) == "nobody gave this month"

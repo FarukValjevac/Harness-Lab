@@ -1,8 +1,8 @@
 from datetime import date
+from itertools import pairwise
 
 from hypothesis import given
 from hypothesis import strategies as st
-
 from lumen.clock import Interval, Stretch, stretches
 
 DAY = date(2026, 3, 3)
@@ -13,7 +13,7 @@ def test_stretches(slots: set[int]) -> None:
     found = stretches(DAY, sorted(slots))
     covered = [slot for s in found for slot in range(s.first.slot, s.last.slot + 1)]
     assert covered == sorted(slots) and sum(s.length for s in found) == len(slots)
-    assert all(b.first.slot - a.last.slot > 1 for a, b in zip(found, found[1:], strict=False))
+    assert all(b.first.slot - a.last.slot > 1 for a, b in pairwise(found))
     assert {i.day for s in found for i in (s.first, s.last)} <= {DAY}
 
 

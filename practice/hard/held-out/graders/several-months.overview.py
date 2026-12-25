@@ -31,9 +31,7 @@ def test_the_import_rules_know_the_new_module() -> None:
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(
-        r"^\|[^|]*\| `overview` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
-    )
+    assert re.search(r"^\|[^|]*\| `overview` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
 
 
 def test_it_has_its_own_test_file() -> None:
@@ -63,7 +61,7 @@ def test_the_rows() -> None:
         ),
     ]
     assert (
-        overview_csv(accounts)
-        == "member,first,last,start,due,end\nbo,2026-03,2026-05,-0.01,12.05,0.07\nada,2026-12,2026-12,0.00,-12.05,0.00\n"
+        overview_csv(accounts) == "member,first,last,start,due,end\n"
+        "bo,2026-03,2026-05,-0.01,12.05,0.07\nada,2026-12,2026-12,0.00,-12.05,0.00\n"
     )
     assert overview_csv([]) == "member,first,last,start,due,end\n"

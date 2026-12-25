@@ -2,7 +2,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.cli import main
 from lumen.members import Kind
 from tests.samples import MARCH, member, quiet_month
@@ -25,18 +24,13 @@ def test_solidarity(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     )
     members = [member(name, kind=Kind(kind)) for name, kind, _ in people]
     day = date(2026, 3, 3)
-    use = {(name, day, 48): (10_000, 0) for name in ("ada", "eve", "zoe")} | {
-        ("bo", day, 48): (0, 30_000)
-    }
+    use = {(name, day, 48): (10_000, 0) for name in ("ada", "eve", "zoe")} | {("bo", day, 48): (0, 30_000)}
     rows = "".join(
         f"{r.member},{r.interval.day},{r.interval.slot},{r.produced},{r.used}\n"
         for r in quiet_month(members, MARCH, use)
     )
     (tmp_path / "readings.csv").write_text("member,day,slot,produced_wh,used_wh\n" + rows)
-    assert (
-        main(["solidarity", str(tmp_path / "coop.toml"), str(tmp_path / "readings.csv"), "2026-03"])
-        == 0
-    )
+    assert main(["solidarity", str(tmp_path / "coop.toml"), str(tmp_path / "readings.csv"), "2026-03"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "ada gives 0.45",
         "bo gets 0.51",

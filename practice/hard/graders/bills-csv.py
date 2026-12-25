@@ -58,9 +58,7 @@ def test_the_import_rules_know_the_new_module() -> None:
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(
-        r"^\|[^|]*\| `export` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
-    )
+    assert re.search(r"^\|[^|]*\| `export` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
 
 
 def test_only_report_turns_money_into_text() -> None:

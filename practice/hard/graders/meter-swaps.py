@@ -4,7 +4,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.swaps import Swap, read_swaps
 
 ROOT = Path(__file__).parent.parent
@@ -20,9 +19,7 @@ def test_the_import_rules_know_the_new_module() -> None:
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(
-        r"^\|[^|]*\| `swaps` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
-    )
+    assert re.search(r"^\|[^|]*\| `swaps` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
 
 
 def test_it_has_its_own_test_file() -> None:
@@ -54,5 +51,5 @@ def test_the_sample() -> None:
 def test_refused_lines(tmp_path: Path, row: str) -> None:
     path = tmp_path / "list.txt"
     path.write_text(f"; March\nbo 2026-03-01 7 0\n{row}\n")
-    with pytest.raises(ValueError, match="^list.txt line 3: "):
+    with pytest.raises(ValueError, match=r"^list\.txt line 3: "):
         read_swaps(path)

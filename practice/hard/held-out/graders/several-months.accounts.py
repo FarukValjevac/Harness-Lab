@@ -4,7 +4,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.account import accounts_of
 from lumen.billing import Bill, Line
 from lumen.clock import Month
@@ -19,14 +18,10 @@ MEMBERS = [
 ]
 MONTHS = [Month(2026, 3), Month(2026, 4), Month(2026, 5)]
 READINGS = [
-    reading
-    for month in MONTHS
-    for reading in quiet_month(MEMBERS, month, {("ada", month.days()[3], 48): (0, 700)})
+    reading for month in MONTHS for reading in quiet_month(MEMBERS, month, {("ada", month.days()[3], 48): (0, 700)})
 ]
 COOP = Cooperative(MEMBERS, BATTERY, 900, {"ada": -600, "bo": 5})
-BILLS: list[Bill] = [
-    b for closed in close_months(COOP, MONTHS[0], MONTHS[-1], READINGS) for b in closed.bills
-]
+BILLS: list[Bill] = [b for closed in close_months(COOP, MONTHS[0], MONTHS[-1], READINGS) for b in closed.bills]
 
 
 def test_accounts() -> None:
@@ -47,9 +42,9 @@ def test_accounts() -> None:
 def test_what_is_refused() -> None:
     ada = [bill for bill in BILLS if bill.member.id == "ada"]
     assert accounts_of([]) == []
-    with pytest.raises(ValueError, match="ada.*2026-04"):
+    with pytest.raises(ValueError, match=r"ada.*2026-04"):
         accounts_of([*ada, ada[1]])
-    with pytest.raises(ValueError, match="ada.*2026-05"):
+    with pytest.raises(ValueError, match=r"ada.*2026-05"):
         accounts_of([ada[0], ada[1], replace(ada[2], carried_in=ada[2].carried_in + 1)])
 
 

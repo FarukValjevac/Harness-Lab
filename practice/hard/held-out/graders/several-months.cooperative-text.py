@@ -4,7 +4,6 @@ from pathlib import Path
 
 from hypothesis import example, given
 from hypothesis import strategies as st
-
 from lumen.battery import Battery
 from lumen.files import cooperative_text, read_battery, read_members
 from lumen.members import Kind, Member
@@ -31,7 +30,5 @@ def test_it_reads_back(name: str, balance: int, left: date | None) -> None:
 
 
 def test_nothing_is_said_about_nothing() -> None:
-    text = cooperative_text(
-        Battery(1, 1), 0, [Member("bo", "Bo", Kind.HEARTH, 1, date(2024, 1, 31))], {"bo": 0}
-    )
+    text = cooperative_text(Battery(1, 1), 0, [Member("bo", "Bo", Kind.HEARTH, 1, date(2024, 1, 31))], {"bo": 0})
     assert "left" not in text and "carried" not in text

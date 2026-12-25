@@ -4,7 +4,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.billing import Bill, Line
 from lumen.closing import ClosedMonth, Cooperative, close_month
 from lumen.members import Kind, Member
@@ -21,12 +20,8 @@ def hearth(name: str, beams: int = 1, joined: date = date(2024, 1, 1)) -> Member
     return member(name, beams, Kind.HEARTH, joined)
 
 
-def close(
-    members: list[Member], use: Mapping[tuple[str, date, int], tuple[int, int]], **more: int
-) -> ClosedMonth:
-    return close_month(
-        Cooperative(members, BATTERY, **more), MARCH, quiet_month(members, MARCH, use)
-    )
+def close(members: list[Member], use: Mapping[tuple[str, date, int], tuple[int, int]], **more: int) -> ClosedMonth:
+    return close_month(Cooperative(members, BATTERY, **more), MARCH, quiet_month(members, MARCH, use))
 
 
 USE = {("ada", DAY, 48): (3000, 0), ("bo", DAY, 48): (0, 2000)}

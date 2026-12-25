@@ -1,11 +1,9 @@
 import ast
 import re
 import tomllib
-from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.cli import main
 from lumen.clock import Month
 from lumen.closing import Cooperative, close_month
@@ -20,7 +18,21 @@ FORBIDDEN = {rule["module"]: set(rule["must_not_import"]) for rule in RULES}
 
 def test_the_import_rules_know_the_new_module() -> None:
     assert {"lumen.files", "lumen.cli"} <= FORBIDDEN["lumen.letters"]
-    for module in ("units", "clock", "flows", "sharing", "members", "metering", "battery", "settlement", "tariff", "billing", "statement", "closing", "files"):
+    for module in (
+        "units",
+        "clock",
+        "flows",
+        "sharing",
+        "members",
+        "metering",
+        "battery",
+        "settlement",
+        "tariff",
+        "billing",
+        "statement",
+        "closing",
+        "files",
+    ):
         assert "lumen.letters" in FORBIDDEN[f"lumen.{module}"], module
 
 
@@ -58,7 +70,11 @@ def test_only_report_turns_money_into_text() -> None:
 def test_the_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     coop, readings = tmp_path / "coop.toml", tmp_path / "readings.csv"
     entry = """[[members]]\nid = "{0}"\nname = "{1}"\nkind = "roof"\nbeams = 1\njoined = 2024-01-01\n"""
-    coop.write_text("[battery]\ncapacity_wh = 0\nlimit_wh = 0\nlevel_wh = 0\n" + entry.format("bo", "Bo Fell") + entry.format("ada", "Ada Quill"))
+    coop.write_text(
+        "[battery]\ncapacity_wh = 0\nlimit_wh = 0\nlevel_wh = 0\n"
+        + entry.format("bo", "Bo Fell")
+        + entry.format("ada", "Ada Quill")
+    )
     rows = [f"{m},{day},0,0,0" for day in Month(2026, 3).days() for m in ("ada", "bo")]
     readings.write_text("\n".join(["member,day,slot,produced_wh,used_wh", *rows]) + "\n")
     assert main(["letters", str(coop), str(readings), "2026-03"]) == 0
