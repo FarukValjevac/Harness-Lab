@@ -23,7 +23,8 @@ CITATION = re.compile(r"\[(\d+)\]")
 QUOTE = re.compile('["\u201c]([^"\u201d]+)["\u201d]')
 MIN_QUOTE_WORDS = 4
 
-CURLY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+# a quote inside a quote changes its marks: "Implicit TLS" becomes 'Implicit TLS'
+SAME_MARK = str.maketrans(dict.fromkeys('"\u201c\u201d\u2018\u2019', "'"))
 NOTHING_FETCHED = (
     "Your answer is not ready: you have not read any source yet, so nothing can be cited.\n"
     "1. Call search_wikipedia with the topic.\n"
@@ -47,7 +48,7 @@ def normalize_url(url: str) -> str:
 
 
 def normalize(text: str) -> str:
-    text = text.translate(CURLY)
+    text = text.translate(SAME_MARK)
     return re.sub(r"\s+", " ", text).strip().lower()
 
 

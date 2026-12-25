@@ -83,6 +83,24 @@ def test_only_a_line_break_of_the_page_joins_two_words(quote: str, ok: bool) -> 
     assert check_citations(answer, {"https://example.org/rfc": page}).ok is ok
 
 
+@pytest.mark.parametrize(
+    ("page_marks", "quote", "ok"),
+    [
+        ('""', "made using 'Implicit TLS' (as defined below), in preference to", True),
+        ('""', "made using \u2018Implicit TLS\u2019 (as defined below), in preference to", True),
+        ("\u201c\u201d", "made using 'Implicit TLS' (as defined below), in preference to", True),
+        ("\u201c\u201d", "made using \u2018Implicit TLS\u2019 (as defined below), in preference to", True),
+        ('""', "made using 'Explicit TLS' (as defined below), in preference to", False),
+        ('""', "made using Implicit TLS (as defined below), in preference to", False),
+        ('""', "made using 'Implicit TLS' as defined below, in preference to", False),
+    ],
+)
+def test_quotation_marks_inside_a_quote_may_be_of_another_kind(page_marks: str, quote: str, ok: bool) -> None:
+    page = f"They are made using {page_marks[0]}Implicit TLS{page_marks[1]} (as defined below), in preference to 25."
+    answer = f'They are "{quote}" [1].\n\nSources:\n[1] https://example.org/rfc'
+    assert check_citations(answer, {"https://example.org/rfc": page}).ok is ok
+
+
 def test_missing_sources_section() -> None:
     assert "no 'Sources:' section" in problems("Ada was a programmer [1].")[0]
 
