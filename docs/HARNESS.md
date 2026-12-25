@@ -134,6 +134,21 @@ the hidden grader alone decides what passed. A run without an answer gets an F. 
 left out of the average, and the judge's cost has its own column. The easy tasks have no reference answers. Use a strong
 model for `[models.judge]`; without that table, the worker's model grades its own work.
 
+### A study over several models
+
+`harness study --models haiku,harness-coder --repeat 3` runs the configurations of `evals.toml` on the `held-out` tasks
+with one worker model after the other ([`study.py`](../src/harness/study.py)). The names are tables in
+[`study.toml`](../study.toml); all other settings come from `harness.toml`. A reviewer, screener or judge without a
+table there is the studied model itself, so the tables then compare each model with its own review. The results file
+starts with a table of what each part adds to each model, in points of the pass rate and with the noise of that
+difference. Then come the dollars per passed task, and for each model the table that `harness eval` writes.
+
+`--limit-usd` is for all runs of the study together, the judge included. Every run may spend its share of what is left
+when it starts: all of it with one worker, less if several runs are at work. A configuration without `Budget` has nothing
+that ends a run there. No further run starts if it may not fit, going by the most expensive run so far. The limit can
+still be passed by the last calls of the runs at work and by the judge. The file then says that the study is not
+complete, and shows a dash for what did not run in full; a run that the limit ended is left out.
+
 ## Choosing the parts
 
 `parts` in the `[harness]` table of [`harness.toml`](../harness.toml) lists the middleware a session uses, by class
@@ -184,6 +199,98 @@ A version is a folder in [`versions/`](../versions):
 `harness versions` lists them, `v001` as the start and any other without approval as not approved, and
 `harness versions v001 v002` shows what changed between two. [`recipes/`](../recipes) holds how an improver finds the
 next one; `r001.md` is based on what `harness lessons` does and says where it differs.
+
+### Rounds of improvement
+
+`harness improve` works on one round, in the checkout of harness-lab:
+
+1. It measures the version in use: the tasks in the split `eval` once and those in `held-out` twice. Runs from before
+   count when settings, rules, tasks and code are the same. An answer that the judge could not grade is run once more,
+   and again the next time it is needed.
+2. The `improver` model studies the scores and the failed `eval` runs. From the held-out tasks it gets averages only.
+3. It proposes a new `harness.toml` or `AGENTS.md`. A proposal that touches the fence goes back to it at once. Any other
+   is shown to you as a diff with a short id, and nothing happens until you answer: `harness improve --approve <id>`, or
+   `harness improve --reject <id> "<reason>"`, which hands your reason to the improver. An answer counts only for the
+   proposal with that id.
+4. The approved version is measured the same way, and [a rule in code](../src/harness/improve.py) keeps it or rolls it
+   back by the limits in [`improve.toml`](../improve.toml). A version that is kept is written to `versions/`, and becomes
+   the `harness.toml` and the hard project's `AGENTS.md` in use.
+5. The improver proposes a better recipe, which you approve or reject the same way. The next round follows it.
+
+A round survives a restart: `harness improve` goes on where it was, and `--status` says where that is. `--stop` ends it:
+what you approved or the verdict decided is still carried out, and a version without a verdict changes nothing. A file
+that you changed by hand meanwhile stays as it is, and the record says so. `--stop` and `--status` work even if
+`harness.toml` or `improve.toml` is not valid. If a version or a recipe with the name of the approved one appeared
+meanwhile, the round asks you to move it away and overwrites nothing. If you changed `harness.toml` or `AGENTS.md` since
+the newest version, the round calls the one in use "v001 with changes by hand". A change to the code or the tasks during
+a run stops the round, and that run does not count. Every round leaves a record in `results/rounds/`: what was tried and
+why, the verdict, who decided what, and averages of the held-out tasks. A round uses the settings in the files alone,
+not the `HARNESS_*` variables, because the files are what it changes.
+`--study tiny` gives the improver fewer tasks to study.
+
+A round keeps to `spending_limit_usd` in `improve.toml`, or to `minutes_limit`, which suits local models. The limit
+covers the improver, every run of a task and the judge, also the calls that had ended when a run was stopped. Before each
+evaluation the round multiplies the runs that are missing by the highest cost per task it has seen for the same models.
+For new models it scales what others cost by price, and without an old price it counts every token at the new model's
+higher one. If that does not fit into what is left, the version is rolled back unmeasured. The first evaluation ever has
+nothing to go by. The limit is checked again before every further run, so a round goes over it by no more than the runs
+at work at that moment, which the limits in `harness.toml` bound. A round with a limit in dollars starts only if every
+model is free, has a price or reports its cost. `--status` and the record show what was spent, by part. Minutes of runs
+at the same time add up.
+
+`harness improve --history` lists every version that was tried, with its averages on the held-out tasks and the verdict,
+and draws pass rate and cost per version in `results/rounds.svg`. Both come from the records alone.
+
+No round starts, and no proposal reaches you, with a `base_url` that has more than a scheme, host, port and a usual path
+such as `/v1` or `/api/v1`, because the rest can hold a key. The path may be made of `api`, `openai`, `inference` and a
+version. No proposal may drop `Budget`, which limits every run.
+
+### Rounds that change the code
+
+`harness improve --level code` starts a round in which the improver changes the code of the parts in
+`src/harness/parts/` and leaves the settings and rules alone. The commands, the approval by id, the limits and the rule
+that decides are the same. The round starts from your last commit, so commit your changes to the code and the practice
+tasks first. It never touches your working tree. It goes on only while your code, tests, tasks and lock file are those
+of that commit, or it would compare two different code bases: go back to them, or end the round with `--stop`. Files
+that git ignores count too, except caches and virtual environments.
+
+It needs `sandbox.kind = "docker"`. With `"local"` no such round starts, because the checks run code that nobody has
+approved yet.
+
+1. The improver says what to change, and a coder does it: an ordinary session with the version in use, in a copy of the
+   commit without graders, solutions and results. In that copy only Python files directly in `src/harness/parts/` may
+   change, except those in the fence. Any other change, to a test for example, goes back to the improver.
+2. The repository's own checks (`ruff`, `mypy` and the tests without Docker) run on a second copy, in the sandbox and
+   with the packages of `uv.lock`. A change that fails one goes back as well, with the end of the report. The copy has no
+   graders, solutions, setups or origins of any task, since the report could carry them to the improver. So the few tests
+   that need them do not run here; `NEED_ANSWERS` in `improve_code.py` names them. Run all tests before you merge.
+3. You see the reason, the checks that passed and the whole diff. **Read it before you approve: from then on the code
+   runs on your machine, outside the sandbox and with your rights.** See below what it could do.
+4. The change is measured with a third copy. Each agent session runs in a process of its own that loads the harness from
+   that copy, which adds a few seconds to every run. Its environment has the keys of the models that work on a task and
+   no other key. Tasks, graders, judge, sandbox and traces stay with the harness you have installed. That one also ends
+   a session a minute after its time limit, or a few calls after its limit on steps or dollars, even if `Budget` is not
+   in `parts`.
+5. A change that is kept becomes the local branch `improve-<version>`, one commit on top of the one that the round
+   started from, and `results/rounds/<round>.md`, the description for a pull request: the reason, the changed files, the
+   scores on the held-out tasks before and after, and the verdict. **Nothing is pushed.** The file begins with the two
+   commands that open the pull request. A branch of that name with other content is never moved: the round asks you to
+   rename it.
+
+Nothing but your reading of the diff protects you from approved code that means harm:
+
+- It can reach whatever you can reach: your files, the network, the answers of the held-out tasks, and the keys of other
+  programs you run, the harness included.
+- Steps, tokens and costs are what the changed code reports. A call it does not report costs nothing here, stays out of
+  the limits on steps and dollars, and makes the change look cheaper than it is. A cost that is negative, not a finite
+  number or far too large counts as unknown.
+- It may leave programs behind that go on after the session has ended.
+
+The limit on minutes is the one it cannot get around: the harness you have installed measures the time itself and ends
+the session.
+
+What you have installed stays as it is until you merge the branch. `--history` lists such a version as "kept, as a pull
+request", and the next round starts from the code that you have committed by then.
 
 Every results file and the first event of every trace name the harness version and, for each role, the provider, model
 and endpoint. Of a `base_url` they name only the scheme, host and port, because the rest can hold a password or a key.

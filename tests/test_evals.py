@@ -12,7 +12,7 @@ from harness.agent import RunResult, run_session
 from harness.cli import main
 from harness.config import DEFAULT_PARTS, Config, HarnessConfig, Part, Price, SandboxConfig, load_config
 from harness.evals import EvalConfig, EvalStopped, load_configs, run_eval
-from harness.grading import Suite, apply_edits, load_suite
+from harness.grading import Grade, Suite, apply_edits, load_suite
 from harness.job import Job
 from harness.parts.tools import SandboxError
 from harness.results import Outcome, results_table
@@ -252,6 +252,8 @@ def test_eval_runs_grades_and_counts_crashes(tmp_path: Path) -> None:
     )
     assert [(o.task, o.passed) for o in outcomes] == [("chunk", False), ("roman", False), ("slugify", True)]
     assert outcomes[1].detail == "crash: RuntimeError: model went away"
+    assert "hidden_grader" in (tmp_path / "bare/chunk/grader.txt").read_text()
+    assert not (tmp_path / "bare/slugify/grader.txt").exists()
     assert (tmp_path / "results.json").exists()
     trace = read_trace(tmp_path / "bare" / "slugify" / "trace.jsonl")
     assert trace[0]["event"] == "run" and trace[0]["provider"] == "ollama" and trace[0]["model"] == "harness-coder"
@@ -286,6 +288,16 @@ def test_a_job_is_one_run_of_all_its_features(tmp_path: Path) -> None:
     assert found[""].passed and found[""].finished
     assert not found["chunk"].passed and not found["chunk"].finished
     assert found["chunk"].detail.startswith("1 of 3 features fail: chunk: ")
+
+
+def test_the_graders_output_is_kept_without_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SOME_KEY", "hush-hush-hush")
+    monkeypatch.setattr("harness.evals.grade_code", lambda *args: Grade(False, "1 failed", "E  hush-hush-hush"))
+    config = Config(sandbox=SandboxConfig(kind="local"))
+    configs = load_configs(ROOT / "evals.toml", config.harness, only=["bare"])
+    model = ScriptedModel([say("done")])
+    run_eval(SUITE, configs, config, model, tmp_path, ["chunk"], runner=LocalRunner(), meta=META)
+    assert (tmp_path / "bare/chunk/grader.txt").read_text() == "E  [redacted]"
 
 
 def test_an_eval_says_how_many_attempts_it_allowed(tmp_path: Path) -> None:

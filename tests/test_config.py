@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from harness.config import PRESETS, Config, HarnessConfig, Instructions, ModelConfig, Part, load_config
+from harness.config import PRESETS, Config, HarnessConfig, Instructions, ModelConfig, Part, load_config, parse_config
 from harness.parts.tools import problems
 
 
@@ -226,3 +226,28 @@ def test_instructions_can_be_replaced_one_by_one(tmp_path: Path) -> None:
     path.write_text('[instructions]\njudge = "Be kind."\n')
     with pytest.raises(ValidationError, match="judge"):
         load_config(path, env={})
+
+
+@pytest.mark.parametrize(("text", "name"), [('[models]\nworker = "x"\n', "models.worker"), ("models = 3\n", "models")])
+def test_a_value_in_place_of_a_model_table_is_named(text: str, name: str) -> None:
+    with pytest.raises(ValueError, match=f"^{name}: has to be a table$"):
+        parse_config(text, env={})
+
+
+@pytest.mark.parametrize(
+    ("base_url", "hides"),
+    [
+        (None, False),
+        ("http://localhost:1234", False),
+        ("http://localhost:1234/v1/", False),
+        ("https://openrouter.ai/api/v1", False),
+        ("https://api.groq.com/openai/v1", False),
+        ("https://models.github.ai/inference", False),
+        ("https://me:s3cret@example.com/v1", True),
+        ("https://example.com/s3cret/v1", True),
+        ("https://example.com/v1?key=s3cret", True),
+        ("https://example.com/v1#s3cret", True),
+    ],
+)
+def test_only_a_plain_base_url_cannot_hide_a_key(base_url: str | None, hides: bool) -> None:
+    assert ModelConfig(provider="openai-compatible", base_url=base_url).may_hide_a_key() is hides

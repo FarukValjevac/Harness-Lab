@@ -2,12 +2,14 @@
 
 import argparse
 import contextlib
+import getpass
 import os
 import signal
 import sys
 import tempfile
 import traceback
 from collections.abc import Callable, Collection, Sequence
+from math import isfinite
 from pathlib import Path
 from typing import Any, get_args
 
@@ -18,19 +20,26 @@ from pydantic import ValidationError
 
 from harness import __version__
 from harness.calibrate import Calibration, Place, calibrations, settle, unusable
-from harness.config import CONFIG_FILE, Config, Part, Role, load_config
+from harness.config import CONFIG_FILE, Config, Part, Role, load_config, parse_config
 from harness.cost import Spending
 from harness.evals import EvalStopped, eval_dir, load_configs, run_eval
+from harness.fence import load_settings
 from harness.gen import KINDS, GeneratedKind, NoCandidateError, NoProjectError, generate
 from harness.grading import Split, Suite, load_suite
+from harness.history import as_table, chart, entries
+from harness.improve import Decision, Status, Steps, go_on, is_code, status, stop
+from harness.improve_code import branch_name
 from harness.job import Job, run_job
 from harness.langfuse import Langfuse, connect
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.models import MissingKeyError, role_model, session_models
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import SandboxError, ToolError, problems
-from harness.repo import STATE_DIR, JobError, NotDiscardedError
+from harness.purse import Cost
+from harness.repo import STATE_DIR, JobError, NotDiscardedError, user_identity
 from harness.results import Outcome, total, write_results
+from harness.rounds import Bench, Lab, RoundError, only_one
+from harness.study import Limit, load_models, study_text, unpriced, write_study
 from harness.task import SpecError, load_task
 from harness.tools.shell import STOP_SIGNALS, make_runner, stopped_once
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
@@ -43,10 +52,22 @@ def at_least_one(value: str) -> int:
     return number
 
 
+def positive(value: str) -> float:
+    if not isfinite(number := float(value)) or number <= 0:
+        raise argparse.ArgumentTypeError("must be above 0")
+    return number
+
+
 def at_least_two(value: str) -> int:
     if (number := int(value)) < 2:
         raise argparse.ArgumentTypeError("must be at least 2: one run can be luck")
     return number
+
+
+def some_text(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must not be empty: name the proposal and, to reject it, say why")
+    return value.strip()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -80,6 +101,18 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--workers", type=at_least_one, default=1, help="runs at the same time (default: 1)")
     ev.add_argument("--runs", type=Path, default=Path("runs"))
     ev.add_argument("--results", type=Path, default=Path("results"))
+    study = commands.add_parser("study", help="compare what each part adds under several worker models")
+    study.add_argument("--models", required=True, help="comma-separated names of models in the models file")
+    study.add_argument("--models-file", type=Path, default=Path("study.toml"), help="default: study.toml")
+    study.add_argument("--configs", type=Path, default=Path("evals.toml"), help="configurations to compare")
+    study.add_argument("--only", default="", help="comma-separated config names, e.g. full,no-guides")
+    study.add_argument("--split", choices=get_args(Split), default="held-out", help="default: held-out")
+    study.add_argument("--repeat", type=at_least_one, default=1, help="runs per task, config and model")
+    study.add_argument("--limit-usd", type=positive, help="stop before all runs together cost more")
+    study.add_argument("--workers", type=at_least_one, default=1, help="runs at the same time (default: 1)")
+    study.add_argument("--suite", type=Path, default=Path("practice/hard"))
+    study.add_argument("--runs", type=Path, default=Path("runs"))
+    study.add_argument("--results", type=Path, default=Path("results"))
     gen = commands.add_parser("gen-tasks", help="let a model write a candidate for a hard task")
     gen.add_argument("--kind", choices=KINDS, required=True, help="the kind of task, each testing one harness part")
     gen.add_argument("--seed", type=int, required=True, help="picks which rules of the project the task is about")
@@ -104,6 +137,29 @@ def build_parser() -> argparse.ArgumentParser:
     lessons.add_argument("--min-runs", type=int, default=2, help="propose a rule after this many failing runs")
     versions = commands.add_parser("versions", help="list the harness's versions, or show what changed between two")
     versions.add_argument("names", nargs="*", metavar="VERSION", help="two versions to compare, e.g. v001 v002")
+    imp = commands.add_parser("improve", help="let a model propose a better version, and measure it once you approve")
+    answer = imp.add_mutually_exclusive_group()
+    answer.add_argument("--approve", metavar="ID", type=some_text, help="approve the proposal with this id, and go on")
+    answer.add_argument(
+        "--reject", nargs=2, metavar=("ID", "REASON"), type=some_text, help="send it back with your reason"
+    )
+    answer.add_argument("--stop", action="store_true", help="end the round; without a verdict nothing changes")
+    answer.add_argument("--status", action="store_true", help="show where the round stands")
+    answer.add_argument(
+        "--history", action="store_true", help="list every version tried, and draw their scores in results/rounds.svg"
+    )
+    imp.add_argument(
+        "--study",
+        choices=("eval", "tiny"),
+        default="eval",
+        help="the split it may study in a new round (default: eval)",
+    )
+    imp.add_argument(
+        "--level",
+        choices=("config", "code"),
+        default="config",
+        help="what a new round improves: settings and rules, or the code of the parts (default: config)",
+    )
     trace = commands.add_parser("trace", help="turn a run's trace into one HTML page")
     trace.add_argument("path", type=Path, help="a run directory or its trace.jsonl")
     return parser
@@ -127,6 +183,8 @@ def console(event: str, data: dict[str, Any]) -> None:
         print(f"the saved step of the job cannot be read ({data['reason']}); going on from its record")
     elif event == "screen" and data["verdict"] != "clean":
         print(f"  screen: {data['tool']} {data['verdict']}")
+    elif event == "limit":
+        print(f"  limit: {data['detail']}")
     elif event == "crash":
         print(f"  ■ crash: {data['error']}")
     elif event == "stop":
@@ -410,6 +468,115 @@ def evaluate(args: argparse.Namespace) -> int:
     )
 
 
+def run_study(args: argparse.Namespace) -> int:
+    paths = (args.suite, args.configs, args.models_file, args.runs, args.results)
+    if (config := settings()) is None or any(in_a_job(path) for path in paths):
+        return 2
+    names = list(dict.fromkeys(names_in(args.models) or []))
+    file = args.models_file
+    try:
+        found = load_models(file, names, config)
+        file = args.configs
+        configs = {name: load_configs(file, own.harness, names_in(args.only)) for name, own in found.items()}
+        file = args.suite
+        suite = load_suite(file)
+        tasks = suite.splits()[args.split]
+    except (OSError, ValueError) as exc:
+        print_invalid(file, exc)
+        return 2
+    if not names or not tasks or not all(configs.values()):
+        print("error: there is nothing to run: check --models, --only and --split", file=sys.stderr)
+        return 2
+    used = {part for each in configs.values() for c in each for part in c.harness.parts}
+    judged = has_references(suite, tasks)
+    roles: list[Role] = ["worker"]
+    roles += ["reviewer"] if "Reviewer" in used else []
+    roles += ["screener"] if "Screener" in used else []
+    roles += ["judge"] if judged else []
+    unknown = sorted({model for own in found.values() for model in unpriced(own, roles)})
+    if unknown and args.limit_usd is not None:
+        print(f"error: --limit-usd needs a price in harness.toml for {', '.join(unknown)}", file=sys.stderr)
+        return 2
+    for role in roles[1:]:
+        if role not in config.models:
+            print(f"note: every model is its own {role}, as harness.toml has no [models.{role}]")
+    models = {}
+    try:
+        for name, own in found.items():
+            parts = {part for c in configs[name] for part in c.harness.parts}
+            models[name] = (*session_models(own, parts), role_model(own, "judge") if judged else None)
+    except (MissingKeyError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    version = version_in_use(config, suite.workspace)
+    metas = {name: {**run_meta(own, version), "split": args.split} for name, own in found.items()}
+    outcomes: dict[str, list[Outcome]] = {name: [] for name in names}
+    finished: list[Outcome] = []
+    each = next(iter(configs.values()))
+    limit = Limit(args.limit_usd, len(names) * len(each) * len(tasks) * args.repeat, args.workers)
+    out = eval_dir(args.runs, "study")
+    print(f"{len(names)} models × {len(each)} configs × {len(tasks)} tasks × {args.repeat} · traces in {out}-<model>")
+
+    def count(outcome: Outcome) -> None:
+        finished.append(outcome)
+        show_run(outcome)
+        limit.add(outcome)
+
+    def work() -> None:
+        for name, (model, reviewer, screener, judge_model) in models.items():
+            print(name)
+            run_eval(
+                suite,
+                configs[name],
+                found[name],
+                model,
+                out.with_name(f"{out.name}-{name}"),
+                tasks,
+                args.repeat,
+                reviewer=reviewer,
+                screener=screener,
+                judge_model=judge_model,
+                progress=count,
+                workers=args.workers,
+                outcomes=outcomes[name],
+                starting=limit.start,
+                meta=metas[name],
+            )
+
+    def report(ending: str, nothing_finished: int) -> int:
+        if not finished:
+            print(f"\n{ending}")
+            return nothing_finished
+        text = study_text(
+            each,
+            {name: [o for o in found if o not in limit.cut_short] for name, found in outcomes.items()},
+            metas,
+            tasks=len(tasks),
+            repeat=args.repeat,
+            workers=args.workers,
+            ending=ending,
+            command=study_command(args, names),
+        )
+        path = write_study(text, names, args.results)  # before anything is printed: the terminal may be gone
+        if ending:
+            print(f"\n{ending}")
+        print(f"\nresults: {path}")
+        return 0
+
+    return until_stopped(work, report, finished, args.workers)
+
+
+def study_command(args: argparse.Namespace, names: list[str]) -> str:
+    """The command that repeats the study, without the paths."""
+    parts = ["harness study --models", ",".join(names), "--split", args.split, "--repeat", str(args.repeat)]
+    if args.only:
+        parts += ["--only", args.only]
+    if args.limit_usd is not None:
+        parts += ["--limit-usd", f"{args.limit_usd:g}"]
+    return " ".join([*parts, "--workers", str(args.workers)])
+
+
 def until_stopped(
     work: Callable[[], object], report: Callable[[str, int], int], finished: list[Outcome], workers: int
 ) -> int:
@@ -599,6 +766,100 @@ def show_versions(names: list[str]) -> int:
     return 0
 
 
+def improve(args: argparse.Namespace, lab: Lab) -> int:
+    if in_a_job(lab.root):
+        return 2
+    if args.history:
+        return show_history(lab)
+    workers = 1
+    if not (args.stop or args.status):  # these two work whatever is in the files
+        file = lab.root / "improve.toml"
+        try:
+            workers = load_settings(file).round.workers
+            file = lab.settings
+            parse_config(file.read_text(), env={})  # in a round only the file counts, as it is what gets measured
+        except (OSError, ValueError) as exc:
+            print_invalid(file, exc)
+            return 2
+    bench = Bench(lab, lab.round_folder().name, eval_models, workers, show_run)
+    steps = Steps(lab, bench, lambda config: role_model(config, "improver"), args.study, console, args.level)
+    try:
+        if args.status:
+            show_round(status(steps))
+            return 0
+        with only_one(lab.runs), stopped_once():
+            if args.stop:
+                found = stop(steps)
+                print(f"{found.round} is over: {found.state['ended']}")
+                return 0
+            decision = None
+            if args.approve or args.reject:
+                proposal, reason = args.reject or (args.approve, "")
+                decision = Decision(proposal, bool(args.approve), person(lab.root), reason)
+            show_round(go_on(steps, decision))
+        return 0
+    except KeyboardInterrupt:
+        print("\nstopped; go on with: harness improve", file=sys.stderr)
+        sys.stdout.flush()
+        os._exit(130)  # Python itself would wait for the threads that are still in a model call
+    except (EvalStopped, ModelError, RoundError, JobError, MissingKeyError, SandboxError, ValueError) as exc:
+        print(f"error: {exc}\nThe round stays where it is; go on with: harness improve", file=sys.stderr)
+        return 1
+
+
+def show_history(lab: Lab) -> int:
+    if not (found := entries(lab.past())):
+        print("no version was tried yet")
+        return 0
+    print(as_table(found))
+    path = lab.root / "results/rounds.svg"
+    path.write_text(chart(found))
+    print(f"\nchart: {path}")
+    return 0
+
+
+def eval_models(config: Config) -> dict[str, BaseChatModel | None]:
+    model, reviewer, screener = session_models(config, config.harness.parts)
+    return {"model": model, "reviewer": reviewer, "screener": screener, "judge_model": role_model(config, "judge")}
+
+
+def person(root: Path) -> str:
+    """Whose decision it is, as git knows them."""
+    known = user_identity(root)  # not `git config`, which would find the harness's own name
+    return known[1].removeprefix("user.name=") if known else getpass.getuser()
+
+
+def show_cost(cost: Cost) -> str:
+    dollars = "unknown cost" if cost.dollars is None else f"${cost.dollars:.2f}"
+    return f"{dollars} in {cost.minutes:.0f} min"
+
+
+def show_round(found: Status | None) -> None:
+    if not found:
+        print("no round in progress; start one with: harness improve")
+        return
+    state = found.state
+    print(f"\n{found.round} · started {state['started']} with {state['version']} · recipe {state['recipe']}")
+    print("spent: " + ", ".join(f"{part} {show_cost(cost)}" for part, cost in found.spent.items()))
+    if (tried := state["tried"]) and (result := state["verdict"]):
+        print(f"{tried['name']} was {'kept' if result['kept'] else 'rolled back'}: {'; '.join(result['reasons'])}")
+        if state["written"] and is_code(state):
+            print(f"it is in the local branch {branch_name(tried['name'])}; nothing was pushed")
+            print(f"results/rounds/{found.round}.md describes it and says how to open the pull request")
+    elif tried:
+        print(f"{tried['name']} is approved and not measured yet")
+    if found.waiting:
+        proposal = found.waiting["id"]
+        print(f"\nThe improver proposes {found.waiting['what']}.\n\n{found.waiting['text']}\n")
+        print(
+            f'Nothing happens until you decide: harness improve --approve {proposal}, or --reject {proposal} "<reason>"'
+        )
+    elif state["ended"]:
+        print(f"the round is over: {state['ended']}")
+    else:
+        print("go on with: harness improve")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)  # show progress live, also when piped to a file
@@ -620,12 +881,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 130
     if args.command == "eval":
         return evaluate(args)
+    if args.command == "study":
+        return run_study(args)
     if args.command == "gen-tasks":
         return gen_task(args.kind, args.seed, args.generator, args.project, args.out)
     if args.command == "calibrate":
         return calibrate(args)
     if args.command == "lessons":
         return learn(args.runs, args.workspace, args.min_runs)
+    if args.command == "improve":
+        return improve(args, Lab())
     if args.command == "versions":
         return show_versions(args.names)
     if args.command == "trace":

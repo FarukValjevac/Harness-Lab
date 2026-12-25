@@ -1,2 +1,38 @@
 # Requests the maintainer's review on every pull request.
 * @FarukValjevac
+
+# The fence: the paths in improve.toml that no proposal may change.
+/improve.toml @FarukValjevac
+/harness.toml @FarukValjevac
+/evals.toml @FarukValjevac
+/pyproject.toml @FarukValjevac
+/uv.lock @FarukValjevac
+/practice/ @FarukValjevac
+/tests/ @FarukValjevac
+/.github/ @FarukValjevac
+/src/harness/gen.py @FarukValjevac
+/src/harness/checks.py @FarukValjevac
+/src/harness/grading.py @FarukValjevac
+/src/harness/parts/citations.py @FarukValjevac
+/src/harness/parts/check_gate.py @FarukValjevac
+/src/harness/parts/answer_gate.py @FarukValjevac
+/src/harness/parts/tools.py @FarukValjevac
+/src/harness/tools/ @FarukValjevac
+/src/harness/judge.py @FarukValjevac
+/src/harness/evals.py @FarukValjevac
+/src/harness/results.py @FarukValjevac
+/src/harness/calibrate.py @FarukValjevac
+/src/harness/config.py @FarukValjevac
+/src/harness/versions.py @FarukValjevac
+/src/harness/models.py @FarukValjevac
+/src/harness/clients.py @FarukValjevac
+/src/harness/cost.py @FarukValjevac
+/src/harness/trace.py @FarukValjevac
+/src/harness/langfuse.py @FarukValjevac
+/src/harness/fence.py @FarukValjevac
+/src/harness/improve.py @FarukValjevac
+/src/harness/improver.py @FarukValjevac
+/src/harness/rounds.py @FarukValjevac
+/src/harness/purse.py @FarukValjevac
+/src/harness/improve_code.py @FarukValjevac
+/src/harness/session_process.py @FarukValjevac

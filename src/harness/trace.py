@@ -59,6 +59,9 @@ class Tracer:
         self.path = run_dir / "trace.jsonl"
         self._secrets = secret_values() if secrets is None else secrets
         self._started = time.monotonic()
+        if self.path.exists() and not self.path.read_bytes().endswith(b"\n"):  # a stop cut the last event short
+            with self.path.open("a") as fh:
+                fh.write("\n")
         if meta:
             self.emit("run", meta)
 

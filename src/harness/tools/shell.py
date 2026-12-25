@@ -116,12 +116,18 @@ class StoppableRunner(ABC):
         self._changed = threading.Condition()
 
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+        with self.at_work() as stopped:
+            if stopped.is_set():  # or a container that never starts would be removed, which takes seconds
+                raise KeyboardInterrupt
+            return self._run(argv, cwd, timeout)
+
+    @contextmanager
+    def at_work(self) -> Iterator[threading.Event]:
+        """Around whatever `interrupt` has to wait for, which has to end soon after the event is set."""
         with self._changed:
             self._at_work += 1
         try:
-            if self._stopped.is_set():  # or a container that never starts would be removed, which takes seconds
-                raise KeyboardInterrupt
-            return self._run(argv, cwd, timeout)
+            yield self._stopped
         finally:
             with self._changed:
                 self._at_work -= 1
@@ -195,9 +201,14 @@ def remove_container(name: str) -> None:
 class DockerRunner(StoppableRunner):
     """One throwaway container per command: workspace mounted, no network, CPU and memory capped."""
 
-    def __init__(self, config: SandboxConfig) -> None:
+    def __init__(
+        self, config: SandboxConfig, dockerfile: str = SANDBOX_DOCKERFILE, context: Path | None = None
+    ) -> None:
+        """`dockerfile` makes the image if it is missing, from the files in `context` if it copies any."""
         super().__init__()
         self.config = config
+        self.dockerfile = dockerfile
+        self.context = context
         self._image_lock = threading.Lock()
         self._image_ready = False
         self._image_problem = ""
@@ -234,8 +245,9 @@ class DockerRunner(StoppableRunner):
                 "the sandbox needs the program 'docker', which is not installed or not on the PATH"
             ) from None
         if present.returncode != 0:
-            command = ["docker", "build", "-t", self.config.image, "-"]
-            build = run_program(command, self._stopped, input=SANDBOX_DOCKERFILE)
+            source = ["-f", "-", str(self.context)] if self.context else ["-"]
+            command = ["docker", "build", "-t", self.config.image, *source]
+            build = run_program(command, self._stopped, input=self.dockerfile)
             if build.returncode != 0:
                 self._image_problem = f"could not build the sandbox image: {build.stderr[-500:]}"
                 raise SandboxError(self._image_problem)
