@@ -28,7 +28,6 @@ from harness.models import chat_model
 from harness.repo import git
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
-from harness.tools.shell import LocalRunner
 from harness.tools.shell import LocalRunner, StoppableRunner
 from harness.tools.shell import Outcome as Output
 from harness.trace import read_trace
@@ -201,15 +200,15 @@ def test_ctrl_c_while_the_workers_start_stops_them(monkeypatch: pytest.MonkeyPat
 
 
 def test_a_signal_that_another_thread_gets_stops_the_workers_at_once() -> None:
-    interrupted = threading.Event()
+    interrupted, in_time = threading.Event(), []
 
     def work(_: int) -> None:
         signal.pthread_kill(threading.get_ident(), signal.SIGINT)
-        assert_set(interrupted)
+        in_time.append(interrupted.wait(SOON))
 
     with pytest.raises(KeyboardInterrupt):
         dispatch([0], work, 2, interrupted.set)
-    assert interrupted.is_set()
+    assert interrupted.is_set() and False not in in_time
 
 
 def test_a_stopped_runner_starts_no_command(tmp_path: Path) -> None:
