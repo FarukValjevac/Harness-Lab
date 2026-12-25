@@ -26,7 +26,8 @@ from harness.fence import load_settings
 from harness.gen import KINDS, GeneratedKind, NoCandidateError, NoProjectError, generate
 from harness.grading import Split, Suite, load_suite
 from harness.history import as_table, chart, entries
-from harness.improve import Decision, Status, Steps, go_on, status, stop
+from harness.improve import Decision, Status, Steps, go_on, is_code, status, stop
+from harness.improve_code import branch_name
 from harness.job import Job, run_job
 from harness.langfuse import Langfuse, connect
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
@@ -34,7 +35,7 @@ from harness.models import MissingKeyError, role_model, session_models
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import SandboxError, ToolError, problems
 from harness.purse import Cost
-from harness.repo import STATE_DIR, JobError, NotDiscardedError, git
+from harness.repo import STATE_DIR, JobError, NotDiscardedError, user_identity
 from harness.results import Outcome, total, write_results
 from harness.rounds import Bench, Lab, RoundError, only_one
 from harness.task import SpecError, load_task
@@ -132,6 +133,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("eval", "tiny"),
         default="eval",
         help="the split it may study in a new round (default: eval)",
+    )
+    imp.add_argument(
+        "--level",
+        choices=("config", "code"),
+        default="config",
+        help="what a new round improves: settings and rules, or the code of the parts (default: config)",
     )
     trace = commands.add_parser("trace", help="turn a run's trace into one HTML page")
     trace.add_argument("path", type=Path, help="a run directory or its trace.jsonl")
@@ -646,7 +653,7 @@ def improve(args: argparse.Namespace, lab: Lab) -> int:
             print_invalid(file, exc)
             return 2
     bench = Bench(lab, lab.round_folder().name, eval_models, workers, show_run)
-    steps = Steps(lab, bench, lambda config: role_model(config, "improver"), args.study, console)
+    steps = Steps(lab, bench, lambda config: role_model(config, "improver"), args.study, console, args.level)
     try:
         if args.status:
             show_round(status(steps))
@@ -689,7 +696,8 @@ def eval_models(config: Config) -> dict[str, BaseChatModel | None]:
 
 def person(root: Path) -> str:
     """Whose decision it is, as git knows them."""
-    return git(root, "config", "user.name").stdout.strip() or getpass.getuser()
+    known = user_identity(root)  # not `git config`, which would find the harness's own name
+    return known[1].removeprefix("user.name=") if known else getpass.getuser()
 
 
 def show_cost(cost: Cost) -> str:
@@ -706,6 +714,9 @@ def show_round(found: Status | None) -> None:
     print("spent: " + ", ".join(f"{part} {show_cost(cost)}" for part, cost in found.spent.items()))
     if (tried := state["tried"]) and (result := state["verdict"]):
         print(f"{tried['name']} was {'kept' if result['kept'] else 'rolled back'}: {'; '.join(result['reasons'])}")
+        if state["written"] and is_code(state):
+            print(f"it is in the local branch {branch_name(tried['name'])}; nothing was pushed")
+            print(f"results/rounds/{found.round}.md describes it and says how to open the pull request")
     elif tried:
         print(f"{tried['name']} is approved and not measured yet")
     if found.waiting:

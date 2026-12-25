@@ -10,7 +10,7 @@ import shutil
 import sqlite3
 from collections.abc import Callable, Collection, Iterator
 from contextlib import closing, contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from functools import cached_property
 from pathlib import Path
@@ -18,6 +18,7 @@ from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 
+from harness.agent import RunResult, run_session
 from harness.config import Config, Role
 from harness.evals import GRADER_OUTPUT, EvalConfig, run_eval
 from harness.grading import Split, Suite, fresh_copy
@@ -195,6 +196,16 @@ class Bench:
     models: Models
     workers: int = 1
     progress: Callable[[Outcome], None] = lambda _: None
+    files: dict[str, str] = field(default_factory=dict)
+    """Those of the harness's own code that the version changes, by path."""
+    session: Callable[..., RunResult] = run_session
+
+    def with_code(self, files: dict[str, str], session: Callable[..., RunResult]) -> "Bench":
+        """To measure a version that differs in these files, with a session that runs them."""
+        other = replace(self, files=files, session=session)
+        if other.code_and_tasks != self.code_and_tasks:
+            raise RoundError("the code or the tasks were changed meanwhile, so two versions cannot be compared")
+        return other
 
     @cached_property
     def code_and_tasks(self) -> str:
@@ -251,7 +262,8 @@ class Bench:
 
     def _folders(self, config: Config, rules: str, split: Split, repeat: int) -> list[Path]:
         """One for each time that the tasks run. The name says what is measured, by everything that decides it."""
-        key = json.dumps([self.code_and_tasks, config.model_dump(), rules])
+        changed = [sorted(self.files.items())] if self.files else []
+        key = json.dumps([self.code_and_tasks, config.model_dump(), rules, *changed])
         found = self.lab.runs / "measured" / hashlib.sha256(key.encode()).hexdigest()[:16]
         return [found / f"{split}-{n}" for n in range(1, repeat + 1)]
 
@@ -292,6 +304,7 @@ class Bench:
             tasks=tasks,
             progress=keep,
             workers=self.workers,
+            session=self.session,
             meta={**run_meta(config, f"{name} at {code_version()}"), "split": split},
             **self.models(config),  # type: ignore[arg-type]
         )

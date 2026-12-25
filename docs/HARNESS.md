@@ -230,6 +230,53 @@ No round starts, and no proposal reaches you, with a `base_url` that has more th
 such as `/v1` or `/api/v1`, because the rest can hold a key. The path may be made of `api`, `openai`, `inference` and a
 version. No proposal may drop `Budget`, which limits every run.
 
+### Rounds that change the code
+
+`harness improve --level code` starts a round in which the improver changes the code of the parts in
+`src/harness/parts/` and leaves the settings and rules alone. The commands, the approval by id, the limits and the rule
+that decides are the same. The round starts from your last commit, so commit your changes to the code and the practice
+tasks first. It never touches your working tree. It goes on only while your code, tests, tasks and lock file are those
+of that commit, or it would compare two different code bases: go back to them, or end the round with `--stop`. Files
+that git ignores count too, except caches and virtual environments.
+
+It needs `sandbox.kind = "docker"`. With `"local"` no such round starts, because the checks run code that nobody has
+approved yet.
+
+1. The improver says what to change, and a coder does it: an ordinary session with the version in use, in a copy of the
+   commit without graders, solutions and results. In that copy only Python files directly in `src/harness/parts/` may
+   change, except those in the fence. Any other change, to a test for example, goes back to the improver.
+2. The repository's own checks (`ruff`, `mypy` and the tests without Docker) run on a second copy, in the sandbox and
+   with the packages of `uv.lock`. A change that fails one goes back as well, with the end of the report. The copy has no
+   graders, solutions, setups or origins of any task, since the report could carry them to the improver. So the few tests
+   that need them do not run here; `NEED_ANSWERS` in `improve_code.py` names them. Run all tests before you merge.
+3. You see the reason, the checks that passed and the whole diff. **Read it before you approve: from then on the code
+   runs on your machine, outside the sandbox and with your rights.** See below what it could do.
+4. The change is measured with a third copy. Each agent session runs in a process of its own that loads the harness from
+   that copy, which adds a few seconds to every run. Its environment has the keys of the models that work on a task and
+   no other key. Tasks, graders, judge, sandbox and traces stay with the harness you have installed. That one also ends
+   a session a minute after its time limit, or a few calls after its limit on steps or dollars, even if `Budget` is not
+   in `parts`.
+5. A change that is kept becomes the local branch `improve-<version>`, one commit on top of the one that the round
+   started from, and `results/rounds/<round>.md`, the description for a pull request: the reason, the changed files, the
+   scores on the held-out tasks before and after, and the verdict. **Nothing is pushed.** The file begins with the two
+   commands that open the pull request. A branch of that name with other content is never moved: the round asks you to
+   rename it.
+
+Nothing but your reading of the diff protects you from approved code that means harm:
+
+- It can reach whatever you can reach: your files, the network, the answers of the held-out tasks, and the keys of other
+  programs you run, the harness included.
+- Steps, tokens and costs are what the changed code reports. A call it does not report costs nothing here, stays out of
+  the limits on steps and dollars, and makes the change look cheaper than it is. A cost that is negative, not a finite
+  number or far too large counts as unknown.
+- It may leave programs behind that go on after the session has ended.
+
+The limit on minutes is the one it cannot get around: the harness you have installed measures the time itself and ends
+the session.
+
+What you have installed stays as it is until you merge the branch. `--history` lists such a version as "kept, as a pull
+request", and the next round starts from the code that you have committed by then.
+
 Every results file and the first event of every trace name the harness version and, for each role, the provider, model
 and endpoint. Of a `base_url` they name only the scheme, host and port, because the rest can hold a password or a key.
 The version is the git commit of harness-lab, with `+ uncommitted changes` if there are any outside `results/`, or

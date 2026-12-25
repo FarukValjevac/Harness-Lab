@@ -21,6 +21,7 @@ from harness.evals import EvalStopped
 from harness.improve import MAX_REPLIES, Decision, Status, Steps, go_on, status, stop
 from harness.models import MissingKeyError
 from harness.parts.tools import SandboxError
+from harness.repo import git
 from harness.results import UNGRADED, Outcome
 from harness.rounds import Bench, Lab, Measured, RoundError, only_one
 from harness.versions import FILES
@@ -85,13 +86,19 @@ def lab(tmp_path: Path) -> Lab:
         shutil.copyfile(ROOT / file, lab.root / file)
     for rules in (lab.rules, lab.root / "versions/v001/AGENTS.md"):
         rules.write_text("# lumen\n")
-    for file in ("tasks/chunk.toml", "graders/chunk.py"):
-        for name in ("chunk", "secret"):
-            target = lab.suite.root / file.replace("chunk", name)
-            target.parent.mkdir(exist_ok=True)
-            target.write_text((ROOT / "practice/easy" / file).read_text().replace('id = "chunk"', f'id = "{name}"'))
+    task = (ROOT / "practice/easy/tasks/chunk.toml").read_text()
+    for folder in ("tasks", "graders"):
+        (lab.suite.root / folder).mkdir()
+    for name in ("chunk", "secret"):
+        (lab.suite.root / f"tasks/{name}.toml").write_text(task.replace('id = "chunk"', f'id = "{name}"'))
+        (lab.suite.root / f"graders/{name}.py").write_text("def test_it() -> None:\n    raise AssertionError\n")
     (lab.suite.root / "splits.toml").write_text('eval = ["chunk"]\nheld-out = ["secret"]\ntiny = ["chunk"]\n')
     return lab
+
+
+def with_real_graders(lab: Lab) -> None:
+    for name in ("chunk", "secret"):
+        shutil.copyfile(ROOT / "practice/easy/graders/chunk.py", lab.suite.root / f"graders/{name}.py")
 
 
 def steps(lab: Lab, *script: Step, bench: Any = None) -> Steps:
@@ -678,6 +685,7 @@ def test_a_whole_round_with_real_runs(lab: Lab) -> None:
     settings = '[sandbox]\nkind = "local"\n[harness]\nparts = ["Guides", "Budget"]\nmax_attempts = 1\nmax_steps = 4\n'
     for path in (lab.settings, lab.root / "versions/v001/harness.toml"):
         path.write_text(settings)
+    with_real_graders(lab)
     ran: list[str] = []
     bench = Bench(lab, "r001", lambda _: {"model": Worker()}, progress=lambda outcome: ran.append(outcome.task))
     round = steps(lab, CHANGE, MEASURE, RECIPE, bench=bench)
@@ -730,6 +738,18 @@ def test_a_rejection_needs_a_reason(improve: Callable[..., int], capsys: pytest.
     with pytest.raises(SystemExit):
         improve("--reject", "12345678", " ")
     assert "say why" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_decision_names_the_person_as_git_knows_them(lab: Lab, monkeypatch: pytest.MonkeyPatch, known: bool) -> None:
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setattr("getpass.getuser", lambda: "ada-login")
+    git(lab.root, "init", "-q")
+    if known:
+        git(lab.root, "config", "user.name", "Ada Example")
+        git(lab.root, "config", "user.email", "ada@example.com")
+    assert cli.person(lab.root) == ("Ada Example" if known else "ada-login")
 
 
 @pytest.mark.parametrize("problem", [SandboxError("Docker is not running"), ValueError("no such split")])

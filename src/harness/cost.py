@@ -20,9 +20,12 @@ class Spending:
     def record(self, model: BaseChatModel, reply: AIMessage) -> dict[str, Any]:
         """The call for the trace, see `call_record`."""
         call = call_record(model, reply, self.prices)
-        if self.dollars is not None:
-            self.dollars = None if call["cost"] is None else self.dollars + call["cost"]
+        self.add(call["cost"])
         return call
+
+    def add(self, cost: float | None) -> None:
+        if self.dollars is not None:
+            self.dollars = None if cost is None else self.dollars + cost
 
 
 def call_record(model: BaseChatModel, reply: AIMessage, prices: Mapping[str, Price]) -> dict[str, Any]:

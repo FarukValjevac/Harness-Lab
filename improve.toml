@@ -62,11 +62,12 @@ paths = [
     "src/harness/cost.py",
     "src/harness/trace.py",
     "src/harness/langfuse.py",
-    # the fence, the improver with its rounds and its rule to keep a version or not, and a name kept for later
+    # the fence, the improver with its rounds and its rule to keep a version or not, and how a round changes code
     "src/harness/fence.py",
     "src/harness/improve.py",
     "src/harness/improver.py",
     "src/harness/rounds.py",
     "src/harness/purse.py",
     "src/harness/improve_code.py",
+    "src/harness/session_process.py",
 ]

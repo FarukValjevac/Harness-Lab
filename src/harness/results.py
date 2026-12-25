@@ -63,6 +63,13 @@ MEASURES = {
     "judge_score": Measure("Judge (0 to 3)", lambda o: o.judge_score, "{:.2f}".format, skip_unknown=True),
     "judge_dollars": Measure("Judge cost", lambda o: o.judge_dollars, "${:.4f}".format),
 }
+RULED = {
+    "pass_rate": "pass_rate",
+    "judge_score": "judge_score",
+    "dollars_per_task": "dollars",
+    "minutes_per_task": "minutes",
+}
+"""The measures that `improve.toml` sets limits for, under its names, and what they are called here."""
 JUDGED = ("judge_score", "judge_dollars")
 """Shown only when the judge graded something."""
 TOTALS = ("dollars", "tokens", "calls", "steps", "minutes")

@@ -35,6 +35,9 @@ def spent(lab: Lab) -> dict[str, Cost]:
     """What the round in progress spent, by part, from its traces: these also have what a stopped run cost."""
     folder = lab.round_folder()
     parts = {"improver": cost(folder / "trace.jsonl", None)[0], "evaluations": Cost(), "judge": Cost()}
+    coders = [cost(trace, None)[0] for trace in folder.glob("coder-*/trace.jsonl")]
+    if coders:
+        parts["coder"] = sum(coders, Cost())
     for split in lab.runs.glob("measured/*/*"):
         seconds = {found.folder: found.outcome.seconds for found in measured(split)}
         # never deeper: the workspace of a run is next to its trace, with files of the agent in it
