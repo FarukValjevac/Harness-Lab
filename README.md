@@ -138,8 +138,8 @@ http on your own machine.
 
 - `harness run` sends its trace at the end, with one Langfuse session for each task. `harness eval` and
   `harness calibrate` send each run when it is over, as a session of its own. Runs that crashed or hit a limit are sent
-  too. Not sent are a job that you stop with Ctrl-C or that ends in an unexpected error of the harness, and an eval's
-  runs that were cut off when you stopped it or it paused.
+  too. Not sent are a job that you stop with Ctrl-C or that ends in an unexpected error of the harness, an eval's runs
+  that were cut off when you stopped it or it paused, and a run in which no task was started.
 - Each session has the name of the run (for a job, it contains the name of the workspace folder), the configuration (in
   an eval) and the harness version as tags. The first two are sent as they are, so put no keys in them.
 - It contains what the trace has from the start of the task: the goal, the system prompt, the model's answers, every
