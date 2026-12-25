@@ -198,7 +198,8 @@ A version is a folder in [`versions/`](../versions):
 
 `v002` came out of the [first round of improvement](../results/README.md#the-first-round-of-improvement). It was
 measured with a hosted model, so its settings name that one. The `harness.toml` in use keeps the local model, and only
-the rules of `v002` were taken over.
+the rules of `v002` were taken over, though they were not measured with that model. This mix has no version name of its
+own, so results from it name only the commit.
 
 `harness versions` lists them, `v001` as the start and any other without approval as not approved, and
 `harness versions v001 v002` shows what changed between two. [`recipes/`](../recipes) holds how an improver finds the

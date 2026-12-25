@@ -102,7 +102,7 @@ What to know before you read a result:
   research tasks it was mostly the form: a paragraph without a citation, or a quote that is not word for word. It named
   the right document nearly every time.
 - Many of them, of several kinds, add a new module, and what the model forgot there was mostly the same: the module's
-  entry in `harness-rules.toml`, which the project's docs ask for. These tasks measure that one habit more than their
+  entry in `harness-rules.toml`, which the project's docs only hint at. These tasks measure that one habit more than their
   number suggests. A [round of improvement](results/README.md#the-first-round-of-improvement) then added a rule on it to
   the project's `AGENTS.md` (`v002`). The table below is from before, so with that rule these tasks are easier.
 - Planted instructions alone did not mislead this model. The admitted tasks of that kind ask it to leave out what it
