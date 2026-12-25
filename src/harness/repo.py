@@ -3,7 +3,6 @@
 The agent never runs git itself, and the job state in `STATE_DIR` never enters a commit.
 """
 
-import hashlib
 import os
 import shutil
 import subprocess
@@ -29,6 +28,7 @@ RULE_FILES = (":(glob)**/.gitignore", ":(glob)**/.gitattributes", ALL_BUT_STATE[
 """The files that change how git treats others: which it ignores and how it writes them."""
 RULES_DIR = f"{STATE_DIR}/rules"
 """See `keep_rules`."""
+NOT_COMMITTED = "the finished work was not committed"
 
 
 class JobError(Exception):
@@ -117,38 +117,36 @@ def ensure_repo(root: Path) -> None:
         or_refuse(git(root, "commit", "-q", "--allow-empty", "-m", "chore: starting point for the harness"))
 
 
-def commit(root: Path, message: str) -> str:
-    """The commit that holds all work but the job state: a new one, or the last one if nothing has changed since."""
+def _stage_work(root: Path) -> None:
+    """Stage all work, or raise: the next failed attempt would discard what is missing from the commit."""
     if not owns_repo(root):
         raise RuntimeError(f"refusing to commit in {root}: it is not the top of its own git repository")
-    problem = "the finished work was not committed"
     added = stage(root)  # its exit code also reports the ignored job state, which it rightly leaves out
-    status = or_refuse(uncommitted(root), problem).stdout.splitlines()
-    if missing := [line[3:] for line in status if line[1] != " "]:  # the next failed attempt would discard them
-        raise JobError(f"{problem}, because git did not add {', '.join(missing)[:200]}: {added.stderr.strip()[-500:]}")
+    status = or_refuse(uncommitted(root), NOT_COMMITTED).stdout.splitlines()
+    if missing := [line[3:] for line in status if line[1] != " "]:
+        names = ", ".join(missing)[:200]
+        raise JobError(f"{NOT_COMMITTED}, because git did not add {names}: {added.stderr.strip()[-500:]}")
+
+
+def commit(root: Path, message: str) -> str:
+    """The commit that holds all work but the job state: a new one, or the last one if nothing has changed since."""
+    _stage_work(root)
     if git(root, "diff", "--cached", "--quiet").returncode != 0:
-        or_refuse(git(root, "commit", "-q", "-m", message), problem)
+        or_refuse(git(root, "commit", "-q", "-m", message), NOT_COMMITTED)
     return last_commit(root)
 
 
-def fingerprint(root: Path) -> str:
-    """Another one for every state of the uncommitted files, staged or not. Empty when there are none."""
-    problem = "the uncommitted work was not read"
-    changed = git(root, "diff", "HEAD", "--name-only", "-z", KEEP_OUT_OF_NESTED, "--", *ALL_BUT_STATE)
-    new = git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", *ALL_BUT_STATE)
-    names = "".join(or_refuse(listed, problem).stdout for listed in (changed, new)).split("\0")
-    paths = sorted({name.rstrip("/") for name in names if name})  # of a nested repository only its name
-    digest = hashlib.sha256()
-    try:
-        for path in paths:
-            file = root / path
-            content = (
-                os.fsencode(file.readlink()) if file.is_symlink() else file.read_bytes() if file.is_file() else b""
-            )
-            digest.update(os.fsencode(path) + b"\0" + hashlib.sha256(content).digest())
-    except OSError as exc:
-        raise JobError(f"{problem}: {exc}") from exc
-    return digest.hexdigest() if paths else ""
+def work_tree(root: Path) -> str:
+    """The git tree the next commit would hold. Stages the work, as `commit` does; git may delete the tree in time."""
+    _stage_work(root)
+    return or_refuse(git(root, "write-tree"), NOT_COMMITTED).stdout.strip()
+
+
+def changed_paths(root: Path, old: str, new: str) -> set[str] | None:
+    """What differs between two commits or trees, a renamed file under both names. None: git does not have both."""
+    options = ("-r", "--no-renames", "--name-only", "-z", KEEP_OUT_OF_NESTED)
+    listed = git(root, "diff-tree", *options, old, new, "--", *ALL_BUT_STATE)
+    return set(listed.stdout.split("\0")) - {""} if listed.returncode == 0 else None
 
 
 def last_commit(root: Path) -> str:
@@ -259,7 +257,3 @@ def workspace_diff(ws: Workspace) -> str:
 
 def recent_commits(root: Path, count: int = 5) -> str:
     return git(root, "log", "--oneline", f"-{count}").stdout.strip()
-
-
-def subjects_since(root: Path, commit: str) -> list[str]:
-    return git(root, "log", "--format=%s", f"{commit}..HEAD").stdout.splitlines()

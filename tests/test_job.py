@@ -470,6 +470,161 @@ def test_finished_work_passes_only_as_the_session_left_it(
     assert again.features == (["two"] if change == "staged" else ["one", "two"])
 
 
+def stop_before_the_commit(job: Job, change: Callable[[Path], object]) -> None:
+    """Ctrl-C once the session for `one` has made its change and is done."""
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        change(job.root)
+        return DONE
+
+    with pytest.MonkeyPatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        stop_at(patch, "finish", 0, ends=False)
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+
+
+def sessions_on_resume(job: Job) -> list[str]:
+    """Only `two` if the finished work for `one` counts."""
+    workers = Workers(job, DONE, DONE)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one", "two"]
+    return workers.features
+
+
+def write_one(root: Path) -> None:
+    (root / "one.py").write_text("x = 1\n")
+
+
+def rename(root: Path) -> None:
+    (root / "README.md").rename(root / "GUIDE.md")
+
+
+def nothing(root: Path) -> None:
+    pass
+
+
+def add_mine(root: Path) -> None:
+    (root / "mine.txt").write_text("something else\n")
+
+
+def commit_all(root: Path) -> None:
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "by hand")
+
+
+@pytest.mark.parametrize(
+    ("work", "later"),
+    [
+        (write_one, add_mine),
+        (write_one, commit_all),
+        (rename, lambda root: git(root, "add", "-A")),
+        (rename, lambda root: git(root, "reset", "-q")),
+        (rename, add_mine),
+    ],
+    ids=["new file", "committed by hand", "staged rename", "unstaged rename", "new file beside a rename"],
+)
+def test_finished_work_passes_whatever_else_happened(
+    job: Job, work: Callable[[Path], object], later: Callable[[Path], object]
+) -> None:
+    stop_before_the_commit(job, work)
+    later(job.root)
+    assert sessions_on_resume(job) == ["two"]
+    files = git(job.root, "ls-tree", "--name-only", "HEAD~").stdout.split()
+    assert ("one.py" if work is write_one else "GUIDE.md") in files
+    assert work is write_one or "README.md" not in files
+
+
+def test_finished_work_is_not_lost_to_a_new_file_when_the_dollars_are_used_up(job: Job) -> None:
+    def session(*args: Any, spending: Spending, **kwargs: Any) -> RunResult:
+        if spending.dollars:
+            return FAILED
+        write_one(job.root)
+        spending.dollars = 1.0
+        return DONE
+
+    config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"max_dollars": 1.0})})
+    for key, value in {"commit.gpgsign": "true", "gpg.format": "openpgp", "gpg.program": "false"}.items():
+        git(job.root, "config", key, value)
+    with pytest.raises(JobError, match="not committed"):
+        run_job(job, config, ScriptedModel([]), session=session)
+    git(job.root, "config", "commit.gpgsign", "false")
+    (job.root / ".DS_Store").write_text("")
+    assert "one" in run_job(job, config, ScriptedModel([]), session=session).passed
+    assert (job.root / "one.py").exists()
+
+
+def rename_and_stage(root: Path) -> None:
+    rename(root)
+    git(root, "add", "-A")
+
+
+def empty(root: Path) -> None:
+    (root / "README.md").write_text("")
+
+
+@pytest.mark.parametrize(
+    ("work", "later"),
+    [
+        (rename_and_stage, lambda root: git(root, "checkout", "-q", "HEAD", "--", "README.md")),
+        (empty, lambda root: (root / "README.md").unlink()),
+        (write_one, lambda root: (root / "one.py").chmod(0o755)),
+        (
+            lambda root: add_repo(root / "sub"),
+            lambda root: git(root / "sub", "commit", "-q", "--allow-empty", "-m", "second"),
+        ),
+        (nothing, nothing),
+        (nothing, add_mine),
+    ],
+    ids=["old name is back", "emptied, then deleted", "mode", "nested commit", "no changes", "no changes, new file"],
+)
+def test_a_feature_gets_a_new_session_without_the_work_as_it_was(
+    job: Job, work: Callable[[Path], object], later: Callable[[Path], object]
+) -> None:
+    stop_before_the_commit(job, work)
+    later(job.root)
+    assert sessions_on_resume(job) == ["one", "two"]
+
+
+@pytest.mark.parametrize("thrown_away", [False, True])
+def test_any_change_counts_as_the_work_once_git_has_deleted_the_tree_of_it(job: Job, thrown_away: bool) -> None:
+    stop_before_the_commit(job, write_one)
+    tree = git(job.root, "write-tree").stdout.strip()
+    git(job.root, "reset", "-q")
+    git(job.root, "prune", "--expire=now")
+    assert git(job.root, "cat-file", "-e", tree).returncode != 0
+    if thrown_away:
+        discard_changes(job.root)
+    else:
+        add_mine(job.root)  # or the harness would write the same tree again
+    assert sessions_on_resume(job) == (["one", "two"] if thrown_away else ["two"])
+
+
+def test_any_change_counts_as_the_work_when_git_could_not_add_it(job: Job) -> None:
+    def work(root: Path) -> None:
+        write_one(root)
+        git(root, "init", "-q", "nested")
+
+    stop_before_the_commit(job, work)
+    shutil.rmtree(job.root / "nested")
+    assert sessions_on_resume(job) == ["two"]
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_a_stop_stages_the_finished_work_but_never_the_job_state(job: Job, tracked: bool) -> None:
+    if tracked:
+        git(job.root, "add", "--force", STATE_DIR)
+        git(job.root, "commit", "-qm", "state in git")
+    before = git(job.root, "ls-files", "--stage", STATE_DIR).stdout
+
+    def work(root: Path) -> None:
+        write_one(root)
+        (root / ".gitignore").write_text("!.harness/\n")
+        job.note("one", "changed", "the job state")
+
+    stop_before_the_commit(job, work)
+    assert git(job.root, "diff", "--cached", "--name-only").stdout.split() == [".gitignore", "one.py"]
+    assert git(job.root, "ls-files", "--stage", STATE_DIR).stdout == before
+    assert len(log(job)) == (2 if tracked else 1)
+
+
 @pytest.mark.parametrize("status", ["max_steps", "rate_limited", "reset"])
 def test_a_job_stopped_while_it_discards_goes_on_with_that(job: Job, status: Any) -> None:
     lock = job.root / ".git" / "index.lock"
