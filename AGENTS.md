@@ -26,6 +26,7 @@ Read these before you plan or change anything; open the others when the work tou
 | All tests (no model, no network) | `uv run pytest` |
 | Tests as CI (without Docker) | `uv run pytest -m "not docker"` |
 | One test file / one test | `uv run pytest tests/test_grading.py` / `uv run pytest tests/test_grading.py::<name>` |
+| The hard practice project's own checks | In `practice/hard/workspace`: `uv run ruff check`, `uv run ruff format --check`, `uv run mypy .`, `uv run pytest` |
 | Each role's model reachable and can call tools | `uv run harness ping` (needs Ollama or a hosted API) |
 
 ## Layout
@@ -41,6 +42,8 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,
   a chat model per role, the providers' clients, what each call cost, commands.
 - `practice/`: the eval suite: `workspace/` project, `tasks/`, hidden `graders/`, reference `solutions/`.
+  `hard/workspace/` is Lumen Collective, the project for v2's hard tasks: an environment and checks of its own.
+- `DATA.md`: how the practice data was made and checked.
 - `harness.toml`: settings, every part switchable. `evals.toml`: the configurations an eval compares.
 - `results/`: eval results, written by `harness eval`, with `results/README.md` explaining them. `runs/`: traces,
   ignored by git.

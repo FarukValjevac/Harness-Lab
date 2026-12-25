@@ -58,6 +58,9 @@ Every pull request should include a test and keep the suite green.
 
 The eval suite lives in `practice/`: a small project (`practice/workspace/`), task specs (`practice/tasks/`), hidden
 graders (`practice/graders/`) and reference solutions (`practice/solutions/`). Adding a task needs no harness code.
+`practice/hard/workspace/` is the larger project for v2's hard tasks. It has its own environment: run its checks from its
+folder (`uv run ruff check`, `uv run ruff format --check`, `uv run mypy .`, `uv run pytest`). [DATA.md](DATA.md) says how
+it was made.
 
 - **A code task** is three files with the same id: `tasks/<id>.toml` (`id`, `goal`, `acceptance`),
   `graders/<id>.py` (hidden pytest tests the agent never sees) and `solutions/<id>.toml` (`[[edit]]` entries that
