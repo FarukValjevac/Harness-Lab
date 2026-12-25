@@ -25,6 +25,7 @@ from harness.evals import EvalStopped, eval_dir, load_configs, run_eval
 from harness.fence import load_settings
 from harness.gen import KINDS, GeneratedKind, NoCandidateError, NoProjectError, generate
 from harness.grading import Split, Suite, load_suite
+from harness.history import chart, entries, table
 from harness.improve import Decision, Status, Steps, go_on, status, stop
 from harness.job import Job, run_job
 from harness.langfuse import Langfuse, connect
@@ -123,6 +124,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     answer.add_argument("--stop", action="store_true", help="end the round; without a verdict nothing changes")
     answer.add_argument("--status", action="store_true", help="show where the round stands")
+    answer.add_argument(
+        "--history", action="store_true", help="list every version tried, and draw their scores in results/rounds.svg"
+    )
     imp.add_argument(
         "--study",
         choices=("eval", "tiny"),
@@ -661,6 +665,17 @@ def improve(args: argparse.Namespace, lab: Lab) -> int:
     except (EvalStopped, ModelError, RoundError, JobError, MissingKeyError, SandboxError, ValueError) as exc:
         print(f"error: {exc}\nThe round stays where it is; go on with: harness improve", file=sys.stderr)
         return 1
+
+
+def show_history(lab: Lab) -> int:
+    if not (found := entries(lab.past())):
+        print("no version was tried yet")
+        return 0
+    print(table(found))
+    path = lab.root / "results/rounds.svg"
+    path.write_text(chart(found))
+    print(f"\nchart: {path}")
+    return 0
 
 
 def eval_models(config: Config) -> dict[str, BaseChatModel | None]:
