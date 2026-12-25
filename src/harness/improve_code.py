@@ -68,6 +68,7 @@ NEED_ANSWERS = (
     "tests/test_evals.py::test_eval_counts_work_the_reviewer_let_through",
     "tests/test_evals.py::test_eval_runs_grades_and_counts_crashes",
     "tests/test_evals.py::test_eval_stops_on_what_no_run_causes_and_keeps_finished_runs",
+    "tests/test_evals.py::test_the_splits_of_the_hard_tasks_keep_their_rules",
     "tests/test_grading.py::test_a_linked_tests_folder_is_a_failed_grade",
     "tests/test_grading.py::test_a_workspace_without_room_for_the_hidden_test_is_a_failed_grade",
     "tests/test_grading.py::test_any_edit_of_the_easy_tasks_is_noticed",
