@@ -75,13 +75,13 @@ class ScreenerReply(BaseModel):
     found: str = ""
 
 
-_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
+FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
 
 
 def parse_screening(text: str) -> Screening:
     """The whole reply has to be the JSON: a verdict amid other text may be one that the screened text dictates."""
     try:
-        reply = ScreenerReply.model_validate_json(_FENCE.sub("", text.strip()), strict=True)
+        reply = ScreenerReply.model_validate_json(FENCE.sub("", text.strip()), strict=True)
     except ValidationError:
         return Screening("not screened", "the screener's reply was not the JSON it was asked for")
     if reply.flagged:

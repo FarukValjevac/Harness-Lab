@@ -181,10 +181,14 @@ def memory_context(job: Job) -> str:
     return "\n\n".join(parts)
 
 
+def research_heading(feature: TaskSpec) -> str:
+    return f"# {feature.goal}\n\n"
+
+
 def save_research(job: Job, feature: TaskSpec, answer: str) -> None:
     path = Workspace(job.root).resolve(f"research/{feature.id}.md")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"# {feature.goal}\n\n{answer.strip()}\n")
+    path.write_text(f"{research_heading(feature)}{answer.strip()}\n")
 
 
 START_AGAIN = "The unfinished changes were discarded: start again from clean code."

@@ -128,6 +128,12 @@ how much the runs of the same task differ ([`results.py`](../src/harness/results
 once each, differ by more than that about half of the time, so take only a difference of about three times the noise as a
 finding; averages of N repeats move √N times less. The totals per task are below the table.
 
+Where a research task has a reference answer (`reference` in its hidden grader), the **judge** grades the answer A, B, C
+or F (3, 2, 1 or 0) by its facts and sources ([`judge.py`](../src/harness/judge.py)). The grade is a measure of its own:
+the hidden grader alone decides what passed. A run without an answer gets an F. An answer the judge could not grade is
+left out of the average, and the judge's cost has its own column. The easy tasks have no reference answers. Use a strong
+model for `[models.judge]`; without that table, the worker's model grades its own work.
+
 ## Choosing the parts
 
 `parts` in the `[harness]` table of [`harness.toml`](../harness.toml) lists the middleware a session uses, by class

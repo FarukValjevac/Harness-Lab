@@ -2,8 +2,9 @@
 
 Each role has its own model, set in [`harness.toml`](../harness.toml): the `worker` writes the code and the research
 answers, the `reviewer` reviews them, the `screener` looks for planted instructions in what tools return (off by
-default, see [HARNESS.md](HARNESS.md#untrusted-text)), and later phases add the `judge` and the `improver`. A role
-without its own `[models.<role>]` table uses the worker's. Local Ollama is the default and costs nothing.
+default, see [HARNESS.md](HARNESS.md#untrusted-text)), the `judge` grades research answers in an eval, and a later phase
+adds the `improver`. A role without its own `[models.<role>]` table uses the worker's. Local Ollama is the default and
+costs nothing.
 
 ```toml
 [models.worker]
@@ -80,8 +81,8 @@ Claude Code is no API key and does not work here.
 
 ## Prices
 
-Every model call is recorded in the trace with its model, tokens and dollars, and `harness trace` shows the total.
-The dollars come from, in this order:
+Every model call is recorded in the trace with its model, tokens and dollars, and `harness trace` shows the total,
+without the judge's, which is on its own line. The dollars come from, in this order:
 
 1. $0 for Ollama;
 2. what the provider reports for the call. OpenRouter does; if you use your own provider key there, this may be only

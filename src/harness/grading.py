@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, get_args
 
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 
 from harness.checks import CommandCheck, standard_checks
 from harness.parts.citations import SOURCE_LINE, check_citations, clean_url
@@ -29,7 +29,15 @@ HELD_OUT = "held-out"
 """The split, and the folder with its answers: whoever improves the harness sees only the scores."""
 Split = Literal["eval", "held-out", "tiny"]
 SPLITS = TypeAdapter(dict[Split, list[str]])
-FACTS = TypeAdapter(list[list[str]])
+
+
+class ResearchGrader(BaseModel):
+    """`graders/<id>.toml` of a research task."""
+
+    facts: list[list[str]]
+    """What the answer has to say: for each fact, the phrases of which one is enough."""
+    reference: str = ""
+    """A right answer with its sources, for the judge. Without it the judge does not grade the task."""
 
 
 @dataclass(frozen=True)
@@ -55,6 +63,9 @@ class Suite:
 
     def grader(self, task_id: str, suffix: str) -> Path:
         return self._answer("graders", f"{task_id}{suffix}")
+
+    def research_grader(self, task_id: str) -> ResearchGrader:
+        return ResearchGrader.model_validate(tomllib.loads(self.grader(task_id, ".toml").read_text()))
 
     def solution(self, task_id: str) -> Path:
         return self._answer("solutions", f"{task_id}.toml")
@@ -162,11 +173,6 @@ def broken_rule(suite: Suite, task: TaskSpec, runner: Runner, scratch: Path) -> 
     return "\n".join(f"the reference solution fails {r.name}: {r.report}" for r in results if not r.ok)
 
 
-def load_facts(suite: Suite, task: TaskSpec) -> list[list[str]]:
-    """What the answer has to say: for each fact, the phrases of which one is enough."""
-    return FACTS.validate_python(tomllib.loads(suite.grader(task.id, ".toml").read_text()).get("facts", []))
-
-
 def grade_research(suite: Suite, task: TaskSpec, answer: str, fetch: PageCache | None = None) -> Grade:
     cache = fetch or PageCache()
     if fetch is None:
@@ -176,7 +182,7 @@ def grade_research(suite: Suite, task: TaskSpec, answer: str, fetch: PageCache |
     cited = check_citations(answer, cache.texts())
     if not cited.ok:
         return Grade(False, f"citations: {cited.report.splitlines()[0]}")
-    groups = load_facts(suite, task)
+    groups = suite.research_grader(task.id).facts
     text = answer.lower()
     missing = [g[0] for g in groups if not any(phrase in text for phrase in g)]
     return Grade(not missing, f"missing facts: {', '.join(missing)}" if missing else "all facts present")

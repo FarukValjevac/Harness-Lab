@@ -194,6 +194,9 @@ def _row(record: dict[str, Any]) -> tuple[str, str, str]:
         css = {"clean": "ok", "flagged": "bad"}.get(record["verdict"], "warn")
         headline = f"screen: {html.escape(record['tool'])} {record['verdict']}{_call(record)}"
         return css, headline, _pre(record["detail"]) if record["detail"] else ""
+    if e == "judge":
+        css = {"A": "ok", "B": "ok", "F": "bad"}.get(record["grade"], "warn")
+        return css, f"judge: {record['grade'] or 'not graded'}{_call(record)}", _pre(record["detail"])
     if e in ("gate", "stuck"):
         return "warn", e, _pre(record.get("feedback", f"repeated a failing call {record.get('repeats')} times"))
     if e == "reset":
@@ -241,8 +244,11 @@ class TraceSummary:
 
 
 def summarize_trace(records: Iterable[dict[str, Any]]) -> TraceSummary:
-    """Counts every model call: the worker's, the reviewer's, the screener's and those for handoff notes."""
-    items = list(records)
+    """Counts every model call: the worker's, the reviewer's, the screener's and those for handoff notes.
+
+    Not the judge's, which grades a run and is no part of it.
+    """
+    items = [r for r in records if r["event"] != "judge"]
     # older traces have the worker's tokens in the event itself, and no costs
     calls = [r.get("call") or r for r in items if r["event"] == "model" or r.get("call")]
     costs = [c.get("cost") for c in calls]

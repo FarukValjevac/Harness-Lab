@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from harness.grading import HELD_OUT, Split, Suite, broken_rule, load_facts
+from harness.grading import HELD_OUT, Split, Suite, broken_rule
 from harness.results import Outcome
 from harness.task import TaskSpec
 from harness.tools.shell import Runner
@@ -61,7 +61,7 @@ def _problem(candidates: Suite, task: TaskSpec, runner: Runner, scratch: Path) -
         kind_of(candidates, task.id)
         if task.kind == "code":
             return broken_rule(candidates, task, runner, scratch)
-        return "" if load_facts(candidates, task) else "its grader has no facts"
+        return "" if candidates.research_grader(task.id).facts else "its grader has no facts"
     except (OSError, ValueError) as exc:  # a missing file, or one that cannot be used
         return str(exc)
 
