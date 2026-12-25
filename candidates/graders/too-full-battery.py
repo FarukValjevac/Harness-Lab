@@ -11,7 +11,6 @@ from lumen.metering import Net
 from lumen.settlement import settle_interval
 from tests.samples import MARCH, at, member
 
-
 ROOT = Path(__file__).parent.parent
 
 
@@ -21,7 +20,16 @@ def suite_notices(tmp_path: Path, test_file: str, module: str, bug: str) -> bool
     shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".*", "__pycache__", "*hidden*"))
     source = copy / f"src/lumen/{module}.py"
     source.write_text(source.read_text() + "\n\n" + bug)
-    command = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", f"tests/{test_file}"]
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "-x",
+        "-p",
+        "no:cacheprovider",
+        f"tests/{test_file}",
+    ]
     return subprocess.run(command, cwd=copy, capture_output=True, timeout=120).returncode == 1
 
 
@@ -30,7 +38,9 @@ def test_level_and_accounts(capacity: int, surplus: int, limit: int, data: st.Da
     level = data.draw(st.integers(0, capacity))
     battery = Battery(capacity, limit)
     ada = member("ada")
-    result = settle_interval(at(MARCH.days()[0]), [ada], {"ada": Net(surplus=surplus)}, battery, level)
+    result = settle_interval(
+        at(MARCH.days()[0]), [ada], {"ada": Net(surplus=surplus)}, battery, level
+    )
     assert 0 <= result.level_after <= capacity
     assert sum(result.accounts().values()) == 0
     accepted = min(surplus, limit, (capacity - level) * 10 // 9)

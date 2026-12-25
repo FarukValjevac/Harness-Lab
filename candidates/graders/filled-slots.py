@@ -7,7 +7,6 @@ import pytest
 from lumen.cli import main
 from tests.samples import MARCH, member, quiet_month
 
-
 ROOT = Path(__file__).parent.parent
 
 
@@ -18,7 +17,12 @@ def imports_of(module: str) -> set[str]:
 
 
 def test_the_layers_stay_apart() -> None:
-    assert not imports_of("report") & {"lumen.battery", "lumen.closing", "lumen.metering", "lumen.files"}
+    assert not imports_of("report") & {
+        "lumen.battery",
+        "lumen.closing",
+        "lumen.metering",
+        "lumen.files",
+    }
     assert not imports_of("metering") & {"lumen.settlement", "lumen.closing", "lumen.battery"}
     assert not imports_of("billing") & {"lumen.battery", "lumen.metering"}
 
@@ -49,4 +53,7 @@ def test_the_new_column(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
 
 
 def test_the_document_names_the_column() -> None:
-    assert "filled" in (ROOT / "docs/files.md").read_text() or "missing" in (ROOT / "docs/files.md").read_text().split("## Commands")[1]
+    assert (
+        "filled" in (ROOT / "docs/files.md").read_text()
+        or "missing" in (ROOT / "docs/files.md").read_text().split("## Commands")[1]
+    )

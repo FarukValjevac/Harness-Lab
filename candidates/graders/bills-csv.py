@@ -44,12 +44,23 @@ def test_the_rows() -> None:
 
 def test_the_import_rules_know_the_new_module() -> None:
     assert {"lumen.files", "lumen.closing", "lumen.cli"} <= FORBIDDEN["lumen.export"]
-    for module in ("units", "clock", "members", "settlement", "tariff", "billing", "closing", "files"):
+    for module in (
+        "units",
+        "clock",
+        "members",
+        "settlement",
+        "tariff",
+        "billing",
+        "closing",
+        "files",
+    ):
         assert "lumen.export" in FORBIDDEN[f"lumen.{module}"], module
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(r"^\|[^|]*\| `export` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
+    assert re.search(
+        r"^\|[^|]*\| `export` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
+    )
 
 
 def test_only_report_turns_money_into_text() -> None:

@@ -32,7 +32,9 @@ def test_too_many_beams_are_refused_where_they_are_first_seen() -> None:
 
 def test_a_file_names_a_barn(tmp_path: Path) -> None:
     path = tmp_path / "coop.toml"
-    row = '[[members]]\nid = "silo"\nname = "Silo"\nkind = "barn"\nbeams = {}\njoined = 2025-01-01\n'
+    row = (
+        '[[members]]\nid = "silo"\nname = "Silo"\nkind = "barn"\nbeams = {}\njoined = 2025-01-01\n'
+    )
     path.write_text(row.format(5))
     assert read_members(path)[0][0].kind is BARN
     path.write_text(row.format(6))

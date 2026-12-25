@@ -4,10 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from lumen.cli import main
 from lumen.files import read_readings
-from lumen.metering import MeterBook, Net
 from lumen.members import Kind
+from lumen.metering import MeterBook, Net
 from tests.samples import member
 
 ROOT = Path(__file__).parent.parent
@@ -16,7 +15,9 @@ DAY = date(2026, 3, 3)
 
 def nets(tmp_path: Path, *rows: str, head: str = ",note") -> list[Net]:
     path = tmp_path / "readings.csv"
-    path.write_text(f"member,day,slot,produced_wh,used_wh{head}\n" + "".join(f"{row}\n" for row in rows))
+    path.write_text(
+        f"member,day,slot,produced_wh,used_wh{head}\n" + "".join(f"{row}\n" for row in rows)
+    )
     members = [member("ada"), member("bo", kind=Kind.HEARTH)]
     return MeterBook(members, read_readings(path)).day_of("ada", DAY)
 

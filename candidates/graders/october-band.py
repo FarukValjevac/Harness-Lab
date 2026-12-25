@@ -7,7 +7,6 @@ from pathlib import Path
 from lumen.clock import Interval, slots_in
 from lumen.tariff import Band, band_of
 
-
 ROOT = Path(__file__).parent.parent
 
 
@@ -17,7 +16,16 @@ def suite_notices(tmp_path: Path, test_file: str, module: str, bug: str) -> bool
     shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".*", "__pycache__", "*hidden*"))
     source = copy / f"src/lumen/{module}.py"
     source.write_text(source.read_text() + "\n\n" + bug)
-    command = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", f"tests/{test_file}"]
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "-x",
+        "-p",
+        "no:cacheprovider",
+        f"tests/{test_file}",
+    ]
     return subprocess.run(command, cwd=copy, capture_output=True, timeout=120).returncode == 1
 
 
@@ -36,7 +44,10 @@ def test_slots_of_every_day() -> None:
 
 def test_bands_and_times_around_the_change() -> None:
     for year in range(2020, 2050):
-        for sunday in (last_sunday(year, 3) - timedelta(days=7), last_sunday(year, 10) - timedelta(days=7)):
+        for sunday in (
+            last_sunday(year, 3) - timedelta(days=7),
+            last_sunday(year, 10) - timedelta(days=7),
+        ):
             assert band_of(Interval(sunday, 8)) is Band.NIGHT
             assert band_of(Interval(sunday, 13)) is Band.NIGHT
             assert Interval(sunday, 95).starts_at == time(23, 45)

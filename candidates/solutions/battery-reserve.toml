@@ -1,4 +1,25 @@
 [[edit]]
+file = "docs/files.md"
+old = '''
+limit_wh = 1500
+'''
+new = '''
+limit_wh = 1500
+reserve_wh = 1000       # optional: kept for dusk (R5.9)
+'''
+
+[[edit]]
+file = "docs/rules-5-battery.md"
+old = '''
+  energy stays in the battery.
+'''
+new = '''
+  energy stays in the battery.
+- **R5.9** The battery can have a **reserve**, at most its capacity. In every slot that is not dusk (R6.1), the level
+  in R5.4 is only what the battery holds above the reserve.
+'''
+
+[[edit]]
 file = "src/lumen/battery.py"
 old = '''
     """The most that goes in or comes out in one slot."""
@@ -32,91 +53,6 @@ new = '''
         """How much may come out in one slot, without what is kept as reserve (R5.4, R5.9)."""
         return min(max(level - kept, 0), self.limit)
 '''
-
-[[edit]]
-file = "src/lumen/settlement.py"
-old = '''
-from collections.abc import Mapping, Sequence
-'''
-new = '''
-from collections.abc import Callable, Mapping, Sequence
-'''
-
-[[edit]]
-file = "src/lumen/settlement.py"
-old = '''
-@dataclass(frozen=True)
-class SettledInterval:'''
-new = '''
-type Kept = Callable[[Interval], WattHours]
-"""How much of its level the battery keeps in an interval (R5.9)."""
-
-
-def nothing_kept(interval: Interval) -> WattHours:
-    return 0
-
-
-@dataclass(frozen=True)
-class SettledInterval:'''
-
-[[edit]]
-file = "src/lumen/settlement.py"
-old = '''
-    battery: Battery,
-    level: WattHours,
-) -> SettledInterval:'''
-new = '''
-    battery: Battery,
-    level: WattHours,
-    kept: WattHours = 0,
-) -> SettledInterval:'''
-
-[[edit]]
-file = "src/lumen/settlement.py"
-old = "rights(battery.offer(level), active)"
-new = "rights(battery.offer(level, kept), active)"
-
-[[edit]]
-file = "src/lumen/settlement.py"
-old = '''
-def settle_day(
-    day: date, members: list[Member], book: MeterBook, battery: Battery, level: WattHours
-)'''
-new = '''
-def settle_day(
-    day: date,
-    members: list[Member],
-    book: MeterBook,
-    battery: Battery,
-    level: WattHours,
-    kept: Kept = nothing_kept,
-)'''
-
-[[edit]]
-file = "src/lumen/settlement.py"
-old = "settle_interval(interval, active, now, battery, level))"
-new = "settle_interval(interval, active, now, battery, level, kept(interval)))"
-
-[[edit]]
-file = "src/lumen/settlement.py"
-old = '''
-def settle_month(
-    month: Month, members: list[Member], book: MeterBook, battery: Battery, level: WattHours
-)'''
-new = '''
-def settle_month(
-    month: Month,
-    members: list[Member],
-    book: MeterBook,
-    battery: Battery,
-    level: WattHours,
-    kept: Kept = nothing_kept,
-)'''
-
-[[edit]]
-file = "src/lumen/settlement.py"
-old = "settle_day(day, members, book, battery, level)"
-new = "settle_day(day, members, book, battery, level, kept)"
 
 [[edit]]
 file = "src/lumen/closing.py"
@@ -165,30 +101,105 @@ new = '''
 '''
 
 [[edit]]
-file = "docs/rules-5-battery.md"
+file = "src/lumen/settlement.py"
 old = '''
-
-## Who pays for the losses'''
-new = '''
-- **R5.9** The battery can have a **reserve**, at most its capacity. In every slot that is not dusk (R6.1), the level
-  in R5.4 is only what the battery holds above the reserve.
-
-## Who pays for the losses'''
-
-[[edit]]
-file = "docs/files.md"
-old = '''
-limit_wh = 1500
+from collections.abc import Mapping, Sequence
 '''
 new = '''
-limit_wh = 1500
-reserve_wh = 1000       # optional: kept for dusk (R5.9)
+from collections.abc import Callable, Mapping, Sequence
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+from lumen.units import WattHours
+'''
+new = '''
+from lumen.units import WattHours
+
+type Kept = Callable[[Interval], WattHours]
+"""How much of its level the battery keeps in an interval (R5.9)."""
+
+
+def nothing_kept(interval: Interval) -> WattHours:
+    return 0
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+    level: WattHours,
+'''
+new = '''
+    level: WattHours,
+    kept: WattHours = 0,
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+    allowed = rights(battery.offer(level), active)
+'''
+new = '''
+    allowed = rights(battery.offer(level, kept), active)
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+    day: date, members: list[Member], book: MeterBook, battery: Battery, level: WattHours
+'''
+new = '''
+    day: date,
+    members: list[Member],
+    book: MeterBook,
+    battery: Battery,
+    level: WattHours,
+    kept: Kept = nothing_kept,
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+        settled.append(settle_interval(interval, active, now, battery, level))
+'''
+new = '''
+        settled.append(settle_interval(interval, active, now, battery, level, kept(interval)))
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+    month: Month, members: list[Member], book: MeterBook, battery: Battery, level: WattHours
+'''
+new = '''
+    month: Month,
+    members: list[Member],
+    book: MeterBook,
+    battery: Battery,
+    level: WattHours,
+    kept: Kept = nothing_kept,
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+        settled += settle_day(day, members, book, battery, level)
+'''
+new = '''
+        settled += settle_day(day, members, book, battery, level, kept)
 '''
 
 [[edit]]
 file = "tests/test_battery.py"
-old = "def test_rights_follow"
+old = '''
+
+
+def test_rights_follow_the_beams_of_all_active_members() -> None:
+'''
 new = '''
+
+
 def test_the_offer_leaves_the_reserve() -> None:
     """R5.9"""
     assert BATTERY.offer(1200, kept=1000) == 200
@@ -201,12 +212,33 @@ def test_a_reserve_above_the_capacity_is_refused() -> None:
         Battery(capacity=100, limit=10, reserve=101)
 
 
-def test_rights_follow'''
+def test_rights_follow_the_beams_of_all_active_members() -> None:
+'''
 
 [[edit]]
 file = "tests/test_closing.py"
-old = "def test_a_month_before"
+old = '''
+import pytest
+
+from lumen.closing import Cooperative, close_month
+'''
 new = '''
+import pytest
+
+from lumen.battery import Battery
+from lumen.closing import Cooperative, close_month
+'''
+
+[[edit]]
+file = "tests/test_closing.py"
+old = '''
+
+
+def test_a_month_before_anyone_is_active_has_no_bills() -> None:
+'''
+new = '''
+
+
 def test_the_reserve_is_only_for_dusk() -> None:
     """R5.9"""
     members, battery = [member("ada")], Battery(10_000, 1_500, reserve=1_000)
@@ -217,14 +249,8 @@ def test_the_reserve_is_only_for_dusk() -> None:
         assert closed.level == 1_200 - taken
 
 
-def test_a_month_before'''
-
-[[edit]]
-file = "tests/test_closing.py"
-old = "from lumen.closing import"
-new = '''
-from lumen.battery import Battery
-from lumen.closing import'''
+def test_a_month_before_anyone_is_active_has_no_bills() -> None:
+'''
 
 [[edit]]
 file = "tests/test_files.py"

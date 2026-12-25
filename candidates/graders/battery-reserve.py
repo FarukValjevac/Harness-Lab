@@ -10,7 +10,6 @@ from lumen.files import read_battery, read_members
 from lumen.flows import Flow
 from tests.samples import MARCH, quiet_month
 
-
 ROOT = Path(__file__).parent.parent
 
 
@@ -24,7 +23,9 @@ def test_the_layers_stay_apart() -> None:
     assert not imports_of("battery") & {"lumen.tariff", "lumen.clock", "lumen.settlement"}
     assert not imports_of("settlement") & {"lumen.tariff", "lumen.billing", "lumen.closing"}
     assert not imports_of("tariff") & {"lumen.battery", "lumen.settlement"}
-    text = "".join((ROOT / f"src/lumen/{name}.py").read_text() for name in ("battery", "settlement"))
+    text = "".join(
+        (ROOT / f"src/lumen/{name}.py").read_text() for name in ("battery", "settlement")
+    )
     assert "dusk" not in text.lower()  # the bands are the tariff's
 
 
@@ -69,7 +70,9 @@ def taken(tmp_path: Path, battery: str, day: date, slot: int, used: int = 900) -
         (0, date(2026, 3, 3), 20, 900),
     ],
 )
-def test_what_the_battery_offers(tmp_path: Path, reserve: int, day: date, slot: int, expected: int) -> None:
+def test_what_the_battery_offers(
+    tmp_path: Path, reserve: int, day: date, slot: int, expected: int
+) -> None:
     assert taken(tmp_path, f"reserve_wh = {reserve}", day, slot) == expected
 
 

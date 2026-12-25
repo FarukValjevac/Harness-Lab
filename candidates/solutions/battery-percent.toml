@@ -1,20 +1,40 @@
 [[edit]]
+file = "docs/files.md"
+old = '''
+| `python -m lumen statement COOPERATIVE READINGS 2026-03` | each line over all bills, the grid's part, the fund's part |
+'''
+new = '''
+| `python -m lumen statement COOPERATIVE READINGS 2026-03` | each line over all bills, the grid's part, the fund's part, how full the battery is |
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+        return statement_text(closed.statement, str(closed.month), closed.level)
+'''
+new = '''
+        return statement_text(closed.statement, str(closed.month), closed.level, closed.capacity)
+'''
+
+[[edit]]
 file = "src/lumen/closing.py"
 old = '''
     statement: Statement
-
-    @property'''
+'''
 new = '''
     statement: Statement
     capacity: WattHours
     """The battery's, to say how full it is."""
-
-    @property'''
+'''
 
 [[edit]]
 file = "src/lumen/closing.py"
-old = "ClosedMonth(month, settled, bills, state(bills))"
-new = "ClosedMonth(month, settled, bills, state(bills), coop.battery.capacity)"
+old = '''
+    return ClosedMonth(month, settled, bills, state(bills))
+'''
+new = '''
+    return ClosedMonth(month, settled, bills, state(bills), coop.battery.capacity)
+'''
 
 [[edit]]
 file = "src/lumen/report.py"
@@ -23,48 +43,42 @@ def statement_text(statement: Statement, month: str, level: WattHours) -> str:
     """The month's statement for the whole cooperative."""
 '''
 new = '''
-def statement_text(
-    statement: Statement, month: str, level: WattHours, capacity: WattHours
-) -> str:
+def statement_text(statement: Statement, month: str, level: WattHours, capacity: WattHours) -> str:
     """The month's statement for the whole cooperative, and how full its battery is."""
     full = f" ({level * 100 // capacity}%)" if capacity else ""
 '''
 
 [[edit]]
 file = "src/lumen/report.py"
-old = "f\"battery at the end of the month: {energy(level)}\""
-new = "f\"battery at the end of the month: {energy(level)}{full}\""
-
-[[edit]]
-file = "src/lumen/cli.py"
-old = "return statement_text(closed.statement, str(closed.month), closed.level)"
+old = '''
+            f"battery at the end of the month: {energy(level)}",
+'''
 new = '''
-return statement_text(
-            closed.statement, str(closed.month), closed.level, closed.capacity
-        )'''
-
-[[edit]]
-file = "docs/files.md"
-old = "each line over all bills, the grid's part, the fund's part |"
-new = "each line over all bills, the grid's part, the fund's part, how full the battery is |"
-
-[[edit]]
-file = "tests/test_report.py"
-old = "statement_text(closed.statement, str(closed.month), closed.level)"
-new = "statement_text(closed.statement, str(closed.month), closed.level, closed.capacity)"
+            f"battery at the end of the month: {energy(level)}{full}",
+'''
 
 [[edit]]
 file = "tests/test_report.py"
 old = '''
-"battery at the end of the month: 0.000 kWh",
-    ]
+    text = statement_text(closed.statement, str(closed.month), closed.level)
 '''
 new = '''
-"battery at the end of the month: 0.000 kWh (0%)",
+    text = statement_text(closed.statement, str(closed.month), closed.level, closed.capacity)
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+        "battery at the end of the month: 0.000 kWh",
+'''
+new = '''
+        "battery at the end of the month: 0.000 kWh (0%)",
     ]
 
 
 def test_a_percentage_is_rounded_down_and_left_out_without_a_battery(closed: ClosedMonth) -> None:
     texts = [statement_text(closed.statement, "2026-03", 2, capacity) for capacity in (3, 0)]
-    assert [text.splitlines()[-1].split(": ")[1] for text in texts] == ["0.002 kWh (66%)", "0.002 kWh"]
+    assert [text.splitlines()[-1].split(": ")[1] for text in texts] == [
+        "0.002 kWh (66%)",
+        "0.002 kWh",
 '''

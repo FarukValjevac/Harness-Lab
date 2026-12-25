@@ -1,47 +1,27 @@
 [[edit]]
-file = "src/lumen/metering.py"
+file = "docs/files.md"
 old = '''
-    produced: WattHours
-    used: WattHours
+```
 
-    def'''
-new = '''
-    produced: WattHours
-    used: WattHours
-    is_correction: bool = False
-    """Replaces the reading of the same member and interval (R3.7)."""
-
-    def'''
-
-[[edit]]
-file = "src/lumen/metering.py"
-old = '''
-        for reading in readings:
-            self._add(reading)
+One row per member, day and slot, in any order. Days of other months may be in the file; they are checked but not
 '''
 new = '''
-        for reading in sorted(readings, key=lambda reading: reading.is_correction):
-            self._add(reading)
+```
+
+A sixth column `note` is optional: `correction` in it makes the row a correction (R3.7), otherwise it is empty.
+
+One row per member, day and slot, in any order. Days of other months may be in the file; they are checked but not
 '''
 
 [[edit]]
-file = "src/lumen/metering.py"
-old = "\"\"\"Take in a reading, or refuse it (R3.1, R3.2).\"\"\""
-new = "\"\"\"Take in a reading, or refuse it (R3.1, R3.2, R3.7). Corrections come last.\"\"\""
-
-[[edit]]
-file = "src/lumen/metering.py"
+file = "docs/rules-3-metering.md"
 old = '''
-        if slot in slots:
-            raise ValueError(f"{reading.member}: two readings for {day} slot {slot}")
+  member, one for a slot the day does not have (R1.4), and a second one for the same member, day and slot.
 '''
 new = '''
-        before = slots.get(slot)
-        if reading.is_correction and before is None:
-            raise ValueError(f"{reading.member}: nothing to correct on {day} slot {slot}")
-        if before is not None and reading.is_correction == before.is_correction:
-            what = "corrections" if reading.is_correction else "readings"
-            raise ValueError(f"{reading.member}: two {what} for {day} slot {slot}")
+  member, one for a slot the day does not have (R1.4), and a second one for the same member, day and slot.
+- **R3.7** A **correction** replaces the reading of the same member, day and slot, whichever comes first. It obeys R3.1
+  and R3.2 itself. Refused: a correction without a reading, and a second one for the same reading.
 '''
 
 [[edit]]
@@ -78,28 +58,78 @@ new = '''
 '''
 
 [[edit]]
-file = "docs/rules-3-metering.md"
+file = "src/lumen/metering.py"
 old = '''
-
-## Missing readings'''
+    used: WattHours
+'''
 new = '''
-- **R3.7** A **correction** replaces the reading of the same member, day and slot, whichever comes first. It obeys R3.1
-  and R3.2 itself. Refused: a correction without a reading, and a second one for the same reading.
-
-## Missing readings'''
+    used: WattHours
+    is_correction: bool = False
+    """Replaces the reading of the same member and interval (R3.7)."""
+'''
 
 [[edit]]
-file = "docs/files.md"
-old = "One row per member, day and slot,"
+file = "src/lumen/metering.py"
+old = '''
+        for reading in readings:
+'''
 new = '''
-A sixth column `note` is optional: `correction` in it makes the row a correction (R3.7), otherwise it is empty.
+        for reading in sorted(readings, key=lambda reading: reading.is_correction):
+'''
 
-One row per member, day and slot,'''
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+        """Take in a reading, or refuse it (R3.1, R3.2)."""
+'''
+new = '''
+        """Take in a reading, or refuse it (R3.1, R3.2, R3.7). Corrections come last."""
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+        if slot in slots:
+            raise ValueError(f"{reading.member}: two readings for {day} slot {slot}")
+'''
+new = '''
+        before = slots.get(slot)
+        if reading.is_correction and before is None:
+            raise ValueError(f"{reading.member}: nothing to correct on {day} slot {slot}")
+        if before is not None and reading.is_correction == before.is_correction:
+            what = "corrections" if reading.is_correction else "readings"
+            raise ValueError(f"{reading.member}: two {what} for {day} slot {slot}")
+'''
+
+[[edit]]
+file = "tests/test_files.py"
+old = '''
+
+
+def test_a_correction_replaces_a_reading(path: Path) -> None:
+'''
+new = '''
+
+
+def test_another_note_is_refused(path: Path) -> None:
+    path.write_text(HEADER.strip() + ",note\nada,2026-03-03,0,0,400,fixed\n")
+    with pytest.raises(ValueError, match="line 2: note must be empty or correction"):
+        list(read_readings(path))
+
+
+def test_a_correction_replaces_a_reading(path: Path) -> None:
+'''
 
 [[edit]]
 file = "tests/test_metering.py"
-old = "def test_refused_readings() -> None:"
+old = '''
+
+
+def test_refused_readings() -> None:
+'''
 new = '''
+
+
 def test_a_correction_replaces_its_reading_in_any_order() -> None:
     """R3.7"""
     rows = [Reading("ada", at(DAY), 0, 50), Reading("ada", at(DAY), 0, 70, is_correction=True)]
@@ -116,16 +146,5 @@ def test_refused_corrections() -> None:
         MeterBook([member("ada")], [correction, Reading("ada", at(DAY), 0, 1), correction])
 
 
-def test_refused_readings() -> None:'''
-
-[[edit]]
-file = "tests/test_files.py"
-old = "def test_a_correction_replaces_a_reading("
-new = '''
-def test_another_note_is_refused(path: Path) -> None:
-    path.write_text(HEADER.strip() + ",note\nada,2026-03-03,0,0,400,fixed\n")
-    with pytest.raises(ValueError, match="line 2: note must be empty or correction"):
-        list(read_readings(path))
-
-
-def test_a_correction_replaces_a_reading('''
+def test_refused_readings() -> None:
+'''

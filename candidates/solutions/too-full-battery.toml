@@ -1,29 +1,36 @@
 [[edit]]
 file = "src/lumen/battery.py"
-old = "-((level - self.capacity) * 10 // 9)"
-new = "free_room * 10 // 9"
+old = '''
+        return min(surplus, self.limit, -((level - self.capacity) * 10 // 9))
+'''
+new = '''
+        free_room = self.capacity - level
+        return min(surplus, self.limit, free_room * 10 // 9)
+'''
 
 [[edit]]
 file = "src/lumen/battery.py"
 old = '''
-        """How much of a surplus goes into the battery, before the loss (R5.2)."""
+    return (accepted + 1) // 10
 '''
 new = '''
-        """How much of a surplus goes into the battery, before the loss (R5.2)."""
-        free_room = self.capacity - level
+    return accepted // 10
 '''
 
 [[edit]]
-file = "src/lumen/battery.py"
-old = "    return (accepted + 1) // 10"
-new = "    return accepted // 10"
+file = "tests/test_battery.py"
+old = '''
+    ("room", "accepted"), [(0, 0), (9, 10), (900, 1000)]
+'''
+new = '''
+    ("room", "accepted"), [(0, 0), (1, 1), (8, 8), (9, 10), (10, 11), (900, 1000)]
+'''
 
 [[edit]]
 file = "tests/test_battery.py"
-old = "    (\"room\", \"accepted\"), [(0, 0), (9, 10), (900, 1000)]"
-new = "    (\"room\", \"accepted\"), [(0, 0), (1, 1), (8, 8), (9, 10), (10, 11), (900, 1000)]"
-
-[[edit]]
-file = "tests/test_battery.py"
-old = "[(10, 1), (100, 10)]"
-new = "[(9, 0), (10, 1), (19, 1), (100, 10)]"
+old = '''
+@pytest.mark.parametrize(("accepted", "lost"), [(10, 1), (100, 10)])
+'''
+new = '''
+@pytest.mark.parametrize(("accepted", "lost"), [(9, 0), (10, 1), (19, 1), (100, 10)])
+'''

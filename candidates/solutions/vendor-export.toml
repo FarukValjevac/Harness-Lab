@@ -1,6 +1,46 @@
 [[edit]]
-file = "src/lumen/files.py"
+file = "docs/files.md"
+old = '''
+used. R3.2 says which rows are refused, R3.3 what happens when one is missing.
+
+## Commands
+'''
 new = '''
+used. R3.2 says which rows are refused, R3.3 what happens when one is missing.
+
+Exports of M3 meters are read by `files.read_m3_readings`; their format is in `vendor-m3.md`. The rules for readings are
+the same.
+
+## Commands
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+import csv
+'''
+new = '''
+import csv
+import re
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+READING_COLUMNS = ["member", "day", "slot", "produced_wh", "used_wh"]
+'''
+new = '''
+READING_COLUMNS = ["member", "day", "slot", "produced_wh", "used_wh"]
+M3_ROW = re.compile(r"M3;([^;]+);(\d{4}-\d\d-\d\d)T(\d+);(\d+\.\d{3});(\d+\.\d{3})")
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+            raise ValueError(f"{path.name} line {rows.line_num}: {error}") from None
+'''
+new = '''
+            raise ValueError(f"{path.name} line {rows.line_num}: {error}") from None
 
 
 def read_m3_readings(path: Path) -> Iterator[Reading]:
@@ -25,40 +65,23 @@ def _watt_hours(kwh: str) -> WattHours:
 '''
 
 [[edit]]
-file = "src/lumen/files.py"
+file = "tests/test_files.py"
 old = '''
-READING_COLUMNS = ["member", "day", "slot", "produced_wh", "used_wh"]
+from lumen.files import read_battery, read_members, read_readings
 '''
 new = '''
-READING_COLUMNS = ["member", "day", "slot", "produced_wh", "used_wh"]
-M3_ROW = re.compile(r"M3;([^;]+);(\d{4}-\d\d-\d\d)T(\d+);(\d+\.\d{3});(\d+\.\d{3})")
+from lumen.files import read_battery, read_m3_readings, read_members, read_readings
 '''
-
-[[edit]]
-file = "src/lumen/files.py"
-old = '''
-import csv
-'''
-new = '''
-import csv
-import re
-'''
-
-[[edit]]
-file = "docs/files.md"
-old = '''
-
-## Commands'''
-new = '''
-
-Exports of M3 meters are read by `files.read_m3_readings`; their format is in `vendor-m3.md`. The rules for readings are
-the same.
-
-## Commands'''
 
 [[edit]]
 file = "tests/test_files.py"
+old = '''
+    with pytest.raises(ValueError, match="field larger than field limit"):
+        list(read_readings(path))
+'''
 new = '''
+    with pytest.raises(ValueError, match="field larger than field limit"):
+        list(read_readings(path))
 
 
 def test_reads_an_m3_export(path: Path) -> None:
@@ -66,14 +89,11 @@ def test_reads_an_m3_export(path: Path) -> None:
     assert list(read_m3_readings(path)) == [Reading("ada", at(date(2026, 3, 3), 48), 3000, 400)]
 
 
-@pytest.mark.parametrize("row", ["M3;ada;2026-03-03T48;3.0;0.400", "M3;ada;2026-03-03T96;3.000;0.400"])
+@pytest.mark.parametrize(
+    "row", ["M3;ada;2026-03-03T48;3.0;0.400", "M3;ada;2026-03-03T96;3.000;0.400"]
+)
 def test_a_wrong_m3_row_is_named_with_its_line(path: Path, row: str) -> None:
     path.write_text(f"# M3\n{row}\n")
     with pytest.raises(ValueError, match="input line 2: "):
         list(read_m3_readings(path))
 '''
-
-[[edit]]
-file = "tests/test_files.py"
-old = "from lumen.files import read_battery, read_members,"
-new = "from lumen.files import read_battery, read_m3_readings, read_members,"

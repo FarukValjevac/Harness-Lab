@@ -1,4 +1,13 @@
 [[edit]]
+file = "docs/files.md"
+old = '''
+One row per member, day and slot, in any order. Days of other months may be in the file; they are checked but not
+'''
+new = '''
+One row per member, day and slot, in any order. A byte order mark at the start, as spreadsheets write it, is skipped. Days of other months may be in the file; they are checked but not
+'''
+
+[[edit]]
 file = "src/lumen/files.py"
 old = '''
     with path.open(newline="") as file:
@@ -8,13 +17,14 @@ new = '''
 '''
 
 [[edit]]
-file = "docs/files.md"
-old = "One row per member, day and slot, in any order."
-new = "One row per member, day and slot, in any order. A byte order mark at the start, as spreadsheets write it, is skipped."
-
-[[edit]]
 file = "tests/test_files.py"
+old = '''
+    with pytest.raises(ValueError, match="field larger than field limit"):
+        list(read_readings(path))
+'''
 new = '''
+    with pytest.raises(ValueError, match="field larger than field limit"):
+        list(read_readings(path))
 
 
 def test_a_mark_at_the_start_of_the_readings_is_skipped(path: Path) -> None:

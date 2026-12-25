@@ -1,19 +1,23 @@
 [[edit]]
 file = "src/lumen/clock.py"
-old = "day.weekday() == SUNDAY and day.day >= 24"
-new = "day.weekday() == SUNDAY and (day + timedelta(days=7)).month != day.month"
+old = '''
+    return day.weekday() == SUNDAY and day.day >= 24
+'''
+new = '''
+    return day.weekday() == SUNDAY and (day + timedelta(days=7)).month != day.month
+'''
 
 [[edit]]
 file = "tests/test_clock.py"
 old = '''
-@pytest.mark.parametrize(
-    ("day", "slot", "clock"),'''
+    assert len(list(intervals_of(day))) == slots
+'''
 new = '''
+    assert len(list(intervals_of(day))) == slots
+
+
 @pytest.mark.parametrize("day", [date(2024, 3, 24), date(2027, 10, 24)])
 def test_a_sunday_on_the_24th_is_not_the_last(day: date) -> None:
     """R1.4"""
     assert slots_in(day) == 96
-
-
-@pytest.mark.parametrize(
-    ("day", "slot", "clock"),'''
+'''

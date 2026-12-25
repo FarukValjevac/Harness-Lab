@@ -18,7 +18,10 @@ def read(tmp_path: Path, text: str) -> list[Reading]:
 
 def test_rows(tmp_path: Path) -> None:
     text = "# M3 4.1\nM3;ada;2026-03-03T48;3.000;0.400\n# lost\nM3;bo;2026-03-03T7;0.000;12.005\n"
-    assert read(tmp_path, text) == [Reading("ada", at(DAY, 48), 3000, 400), Reading("bo", at(DAY, 7), 0, 12_005)]
+    assert read(tmp_path, text) == [
+        Reading("ada", at(DAY, 48), 3000, 400),
+        Reading("bo", at(DAY, 7), 0, 12_005),
+    ]
 
 
 @pytest.mark.parametrize(

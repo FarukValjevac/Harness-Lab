@@ -2,7 +2,6 @@ from pathlib import Path
 
 import pytest
 
-from lumen.cli import main
 from lumen.files import read_readings
 from lumen.metering import MeterBook
 from tests.samples import member
@@ -30,7 +29,13 @@ def test_the_mark_makes_no_difference(tmp_path: Path) -> None:
 @pytest.mark.parametrize("mark", [MARK, b""])
 @pytest.mark.parametrize(
     "rows",
-    ["zoe,2026-03-03,48,1,1\n", GOOD, "ada,2026-03-03,49,-1,0\n", "ada,2026-03-03,96,1,0\n", "ada,2026-03-03,49,x,0\n"],
+    [
+        "zoe,2026-03-03,48,1,1\n",
+        GOOD,
+        "ada,2026-03-03,49,-1,0\n",
+        "ada,2026-03-03,96,1,0\n",
+        "ada,2026-03-03,49,x,0\n",
+    ],
 )
 def test_wrong_rows_are_still_refused(tmp_path: Path, rows: str, mark: bytes) -> None:
     with pytest.raises(ValueError, match="."):

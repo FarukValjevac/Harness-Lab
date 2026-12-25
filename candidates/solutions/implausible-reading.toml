@@ -1,4 +1,14 @@
 [[edit]]
+file = "docs/rules-3-metering.md"
+old = '''
+  member, one for a slot the day does not have (R1.4), and a second one for the same member, day and slot.
+'''
+new = '''
+  member, one for a slot the day does not have (R1.4), and a second one for the same member, day and slot.
+- **R3.7** Refused in the same way: a reading that says more than 25,000 Wh were produced or used in the slot.
+'''
+
+[[edit]]
 file = "src/lumen/metering.py"
 old = '''
 CRUMB_LIMIT: WattHours = 10
@@ -21,19 +31,15 @@ new = '''
 '''
 
 [[edit]]
-file = "docs/rules-3-metering.md"
+file = "tests/test_metering.py"
 old = '''
 
-## Missing readings'''
-new = '''
-- **R3.7** Refused in the same way: a reading that says more than 25,000 Wh were produced or used in the slot.
 
-## Missing readings'''
-
-[[edit]]
-file = "tests/test_metering.py"
-old = "def test_refused_readings() -> None:"
+def test_refused_readings() -> None:
+'''
 new = '''
+
+
 @pytest.mark.parametrize("amounts", [(25_001, 0), (0, 25_001)])
 def test_more_than_25_kwh_in_a_slot_is_refused(amounts: tuple[int, int]) -> None:
     """R3.7"""
@@ -42,4 +48,5 @@ def test_more_than_25_kwh_in_a_slot_is_refused(amounts: tuple[int, int]) -> None
         Reading("ada", at(DAY), *amounts)
 
 
-def test_refused_readings() -> None:'''
+def test_refused_readings() -> None:
+'''

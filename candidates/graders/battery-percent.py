@@ -7,7 +7,6 @@ import pytest
 from lumen.cli import main
 from tests.samples import MARCH, member, quiet_month
 
-
 ROOT = Path(__file__).parent.parent
 
 
@@ -18,7 +17,12 @@ def imports_of(module: str) -> set[str]:
 
 
 def test_the_layers_stay_apart() -> None:
-    assert not imports_of("report") & {"lumen.battery", "lumen.closing", "lumen.metering", "lumen.files"}
+    assert not imports_of("report") & {
+        "lumen.battery",
+        "lumen.closing",
+        "lumen.metering",
+        "lumen.files",
+    }
     assert not imports_of("statement") & {"lumen.battery", "lumen.settlement", "lumen.closing"}
     assert not imports_of("billing") & {"lumen.battery", "lumen.metering"}
     for module in ("report", "statement", "closing", "billing", "cli", "battery"):
@@ -38,7 +42,12 @@ def test_the_layers_stay_apart() -> None:
     ],
 )
 def test_the_last_line(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], capacity: int, level: int, used: int, last: str
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    capacity: int,
+    level: int,
+    used: int,
+    last: str,
 ) -> None:
     (tmp_path / "coop.toml").write_text(
         f"[battery]\ncapacity_wh = {capacity}\nlimit_wh = 1500\nlevel_wh = {level}\n"

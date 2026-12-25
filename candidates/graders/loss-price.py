@@ -22,7 +22,12 @@ def test_the_worked_example_is_worked_out_again() -> None:
         for line in text.splitlines()
         if len(cells := line.split("|")) > 3
     }
-    assert [re.split(r"[:=] ?", cell)[-1].strip() for cell in rows["losses"]] == ["3", "1", "1", "5"]
+    assert [re.split(r"[:=] ?", cell)[-1].strip() for cell in rows["losses"]] == [
+        "3",
+        "1",
+        "1",
+        "5",
+    ]
     assert not any("× 15 " in cell for cell in rows["losses"])
     assert rows["Sum of the lines"] == ["727", "415", "451"]
     assert rows["Balance"] == ["667", "565", "451"]

@@ -1,4 +1,240 @@
 [[edit]]
+file = "docs/architecture.md"
+old = '''
+| | `report` | writing text | domain, except `sharing`; `settlement`, `tariff`, `billing`, `statement` |
+'''
+new = '''
+| | `report` | writing text | domain, except `sharing`; `settlement`, `tariff`, `billing`, `statement` |
+| | `export` | writing CSV for other programs | `units`, `billing`, `report` |
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.export",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.export",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.export",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.export",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.export",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.export",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.export",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.export",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.export",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.export",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.export",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.files",
+'''
+new = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.export",
+    "lumen.files",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.export",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.export",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.export"
+must_not_import = [
+    "lumen.clock",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
 file = "src/lumen/export.py"
 new = '''
 """Write bills as CSV for other programs."""
@@ -45,201 +281,4 @@ def test_a_row_for_each_line_in_the_order_of_the_bill() -> None:
     assert rows[0] == "member,month,line,kwh,euros"
     assert rows[3] == "ada,2026-03,grid bought,1.050,0.28"
     assert rows[8] == "ada,2026-03,fee,,5.40"
-'''
-
-[[edit]]
-file = "docs/architecture.md"
-old = "| | `cli` | the commands |"
-new = '''
-| | `export` | writing CSV for other programs | `units`, `billing`, `report` |
-| | `cli` | the commands |'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.units"
-must_not_import = [
-'''
-new = '''
-module = "lumen.units"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.clock"
-must_not_import = [
-'''
-new = '''
-module = "lumen.clock"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.flows"
-must_not_import = [
-'''
-new = '''
-module = "lumen.flows"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.sharing"
-must_not_import = [
-'''
-new = '''
-module = "lumen.sharing"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.members"
-must_not_import = [
-'''
-new = '''
-module = "lumen.members"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.metering"
-must_not_import = [
-'''
-new = '''
-module = "lumen.metering"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.battery"
-must_not_import = [
-'''
-new = '''
-module = "lumen.battery"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.settlement"
-must_not_import = [
-'''
-new = '''
-module = "lumen.settlement"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.tariff"
-must_not_import = [
-'''
-new = '''
-module = "lumen.tariff"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.billing"
-must_not_import = [
-'''
-new = '''
-module = "lumen.billing"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.statement"
-must_not_import = [
-'''
-new = '''
-module = "lumen.statement"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.closing"
-must_not_import = [
-'''
-new = '''
-module = "lumen.closing"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.files"
-must_not_import = [
-'''
-new = '''
-module = "lumen.files"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.report"
-must_not_import = [
-'''
-new = '''
-module = "lumen.report"
-must_not_import = [
-    "lumen.export",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-new = '''
-
-[[imports]]
-module = "lumen.export"
-must_not_import = [
-    "lumen.clock",
-    "lumen.flows",
-    "lumen.sharing",
-    "lumen.members",
-    "lumen.metering",
-    "lumen.battery",
-    "lumen.settlement",
-    "lumen.tariff",
-    "lumen.statement",
-    "lumen.closing",
-    "lumen.files",
-    "lumen.cli",
-]
 '''

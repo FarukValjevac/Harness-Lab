@@ -1,17 +1,31 @@
 [[edit]]
 file = "src/lumen/members.py"
-old = "    return member.beams * sum(member.joined < day for day in month.days())"
-new = "    return member.beams * active_days(member, month)"
+old = '''
+        return self.left is not None and self.left.month == month.number
+'''
+new = '''
+        return self.left is not None and self.left in month
+'''
 
 [[edit]]
 file = "src/lumen/members.py"
-old = "self.left is not None and self.left.month == month.number"
-new = "self.left is not None and self.left in month"
+old = '''
+    return member.beams * sum(member.joined < day for day in month.days())
+'''
+new = '''
+    return member.beams * active_days(member, month)
+'''
 
 [[edit]]
 file = "tests/test_members.py"
-old = "def test_members_come_in"
+old = '''
+
+
+def test_members_come_in_alphabetical_order_of_their_ids() -> None:
+'''
 new = '''
+
+
 def test_beam_days_end_when_the_member_leaves() -> None:
     """R2.5, R2.9"""
     assert beam_days(member("bo", 3, left=date(2026, 3, 10)), MARCH) == 30
@@ -23,4 +37,5 @@ def test_a_member_leaves_in_one_month_of_one_year() -> None:
     assert [bo.leaves_in(Month(year, 3)) for year in (2026, 2027, 2028)] == [False, True, False]
 
 
-def test_members_come_in'''
+def test_members_come_in_alphabetical_order_of_their_ids() -> None:
+'''

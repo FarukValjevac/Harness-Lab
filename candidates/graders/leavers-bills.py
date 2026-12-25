@@ -14,7 +14,6 @@ from lumen.closing import Cooperative, close_month
 from lumen.members import beam_days
 from tests.samples import BATTERY, MARCH, member, quiet_month
 
-
 ROOT = Path(__file__).parent.parent
 
 
@@ -24,7 +23,16 @@ def suite_notices(tmp_path: Path, test_file: str, module: str, bug: str) -> bool
     shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".*", "__pycache__", "*hidden*"))
     source = copy / f"src/lumen/{module}.py"
     source.write_text(source.read_text() + "\n\n" + bug)
-    command = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", f"tests/{test_file}"]
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "-x",
+        "-p",
+        "no:cacheprovider",
+        f"tests/{test_file}",
+    ]
     return subprocess.run(command, cwd=copy, capture_output=True, timeout=120).returncode == 1
 
 
