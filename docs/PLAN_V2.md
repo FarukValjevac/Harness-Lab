@@ -31,7 +31,7 @@ Success criteria:
 
 Build:
 - `harness/parts/`: `Guides`, `CheckGate`, `Reviewer`, `CitationGuard`, `LoopBreaker`, `ContextReset`, `ToolRepair`,
-  `Budget`, `ToolErrors`, plus LangChain's own retry middleware. No module in `parts/` imports from the rest of harness-lab.
+  `Budget`, `ToolErrors`; retries stay in the model's client. No module in `parts/` imports from the rest of harness-lab.
 - `harness.toml`'s `[harness]` switches become the list of middleware; `evals.toml` configurations name middleware to drop.
 - `examples/drop_in.py`: one of the parts used in a plain `create_agent` outside harness-lab.
 

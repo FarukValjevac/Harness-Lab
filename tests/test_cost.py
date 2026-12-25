@@ -8,15 +8,14 @@ import httpx2
 import pytest
 from langchain_core.messages import AIMessage
 from pydantic import ValidationError
-from scripted import ScriptedModel, call, say
+from scripted import ScriptedModel, call, say, used
 
-from harness.agent import Limits, run_agent
+from harness.agent import run_session
 from harness.config import Config, HarnessConfig, ModelConfig, Price, load_config
 from harness.cost import call_record
 from harness.models import chat_model
-from harness.session import run_session
 from harness.task import TaskSpec
-from harness.tools.files import Workspace, file_tools
+from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
 from harness.trace import Tracer, read_trace, render_html, summarize_trace
 
@@ -116,11 +115,6 @@ def test_wrong_prices_are_rejected(tmp_path: Path, table: str) -> None:
         load_config(path, {})
 
 
-def used(reply: AIMessage, prompt: int, completion: int) -> AIMessage:
-    usage = {"input_tokens": prompt, "output_tokens": completion, "total_tokens": prompt + completion}
-    return reply.model_copy(update={"usage_metadata": usage})
-
-
 def review_session(tmp_path: Path, reviewer: ScriptedModel | None, script: list[AIMessage]) -> Any:
     tracer = Tracer(tmp_path / "run", secrets=[])
     config = Config(prices=PRICES, harness=HarnessConfig(checks=[], guides=False))
@@ -163,15 +157,10 @@ def test_an_unreachable_reviewer_has_no_call_to_record(tmp_path: Path) -> None:
 def test_the_call_for_a_handoff_note_is_recorded(tmp_path: Path) -> None:
     tracer = Tracer(tmp_path / "run", secrets=[])
     script = [used(call("list_files"), 1_000_000, 0), used(say("note"), 1_000_000, 100_000)]
-    run_agent(
-        "look around",
-        model=ScriptedModel(script, name="m"),
-        tools=file_tools(Workspace(tmp_path)),
-        system="sys",
-        limits=Limits(reset_at_tokens=80),
-        emit=tracer.emit,
-        prices=PRICES,
-    )
+    config = Config(prices=PRICES, harness=HarnessConfig(checks=[], reviewer=False))
+    task = TaskSpec(id="t", goal="look around in the workspace", acceptance=["an answer"])
+    model = ScriptedModel(script, name="m")
+    run_session(task, Workspace(tmp_path), config, model, runner=LocalRunner(), emit=tracer.emit)
     assert calls(read_trace(tracer.path)) == [("model", "m", 2.0), ("reset", "m", 3.0)]
 
 

@@ -47,6 +47,7 @@ class Patient(BaseChatModel):
     """Waits out rate limits and short failures; every other failure is raised as a `ModelError`.
 
     It sits in the model and not in the agent, because the reviewer, handoff notes and `harness ping` need it too.
+    LangChain's `ModelRetryMiddleware` also ignores how long a provider asks to wait.
     """
 
     endpoint: str

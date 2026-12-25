@@ -1,38 +1,34 @@
-"""Job state that outlives a session: the feature list, progress notes and git history.
+"""Jobs: features worked through one by one, and the state that outlives a session: feature list and notes.
 
 The agent never touches these files (see `PROTECTED` in tools/files.py). Only the harness marks a
 feature as passed, and only after its checks pass, so a session can't talk its way to "done".
 """
 
-import os
-import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, TypeAdapter
 
+from harness.agent import Emit, RunResult, run_session
+from harness.config import Config
+from harness.parts.check_gate import CHECKS_FAILED
+from harness.repo import (
+    KEEP_OUT_OF_NESTED,
+    STATE_DIR,
+    JobError,
+    commit,
+    discard_changes,
+    ensure_repo,
+    git,
+    recent_commits,
+    refuse_uncommitted_work,
+)
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
-
-STATE_DIR = ".harness"
-ALL_BUT_STATE = (".", f":(exclude,literal){STATE_DIR}")
-GIT_IDENTITY = ["-c", "user.name=harness-lab", "-c", "user.email=harness@localhost"]
-GIT_SAFETY = [
-    *("-c", "core.hooksPath=/dev/null"),
-    *("-c", "core.fsmonitor=false"),
-    *("-c", "submodule.recurse=false"),
-    *("-c", "diff.submodule=short"),
-    *("-c", "safe.bareRepository=explicit"),
-]
-"""The harness's own git runs no hooks or file monitor, stays out of repositories nested in the workspace and only
-uses a repository in a `.git` folder."""
-KEEP_OUT_OF_NESTED = "--ignore-submodules=dirty"
-"""For `status` and `diff`: report a nested repository's commit without looking inside it."""
-
-
-class JobError(Exception):
-    """A job that must not start, because that would destroy work."""
+from harness.tools.shell import Runner
 
 
 class Feature(TaskSpec):
@@ -100,111 +96,85 @@ class Job:
         return "\n\n".join(f"## {e.strip()}" for e in entries[-count:])
 
 
-def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """The only way the harness runs git on the host."""
-    command = ["git", "-C", str(root), *GIT_IDENTITY, *GIT_SAFETY, *args]
-    done = subprocess.run(command, capture_output=True)
-    # not text=True: file names may hold any byte, and a carriage return must stay one
-    return subprocess.CompletedProcess(command, done.returncode, os.fsdecode(done.stdout), os.fsdecode(done.stderr))
-
-
-def stage(root: Path, *options: str) -> subprocess.CompletedProcess[str]:
-    """Stage all but the job state. Of a nested repository only its commit: `git add` would enter it.
-
-    Returns the result of `git add`, which fails when it could not stage every file.
-    """
-    entries = git(root, "ls-files", "--stage", "-z").stdout.split("\0")
-    nested = [entry.split("\t", 1)[1] for entry in entries if entry.startswith("160000 ")]
-    added = git(root, "add", *options, "--", ".", *(f":(exclude,literal){path}" for path in (STATE_DIR, *nested)))
-    git(root, "update-index", "--add", "--remove", "--", *nested)
-    return added
-
-
-def or_refuse(done: subprocess.CompletedProcess[str]) -> subprocess.CompletedProcess[str]:
-    """For git calls that a safe start depends on."""
-    if done.returncode != 0:
-        raise JobError(f"the job did not start, because git failed: {done.stderr.strip()[-500:]}")
-    return done
-
-
-def owns_repo(root: Path) -> bool:
-    """True only if root is the top of its own repository, never a folder inside someone else's repo."""
-    top = git(root, "rev-parse", "--show-toplevel")
-    git_dir = git(root, "rev-parse", "--absolute-git-dir")
-    root = root.resolve()
-    is_top = top.returncode == 0 and Path(top.stdout.strip()).resolve() == root
-    return is_top and Path(git_dir.stdout.strip()).resolve() != root  # git before 2.38 accepts root as a git folder
-
-
-def refuse_uncommitted_work(root: Path) -> None:
-    """Without a commit yet, only edits git is told to skip count: the rest goes into the starting commit."""
-    if not owns_repo(root):
-        return
-    tracked = or_refuse(git(root, "ls-files", "-v", "-z")).stdout.split("\0")
-    skipped = [entry[2:] for entry in tracked if entry[:1].islower()]  # lowercase: marked assume-unchanged
-    if skipped:
-        raise JobError(
-            f"git does not report edits to {skipped[0]} in {root}, so a job could discard them; "
-            "run git update-index --no-assume-unchanged on it first"
-        )
-    if git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
-        return
-    status = git(root, "status", "--porcelain", "--untracked-files=normal", KEEP_OUT_OF_NESTED, "--", *ALL_BUT_STATE)
-    if or_refuse(status).stdout:
-        raise JobError(f"{root} has uncommitted changes a job could discard; commit or stash them (git stash -u) first")
-
-
-def ensure_repo(root: Path) -> None:
-    """Version control is part of the harness: every finished feature becomes one commit.
-
-    The workspace always gets a repository of its own. Reusing an enclosing repository would let the
-    harness commit, reset and clean files that have nothing to do with the job.
-    """
-    if not owns_repo(root):
-        or_refuse(git(root, "init", "-q"))
-    exclude = root / ".git" / "info" / "exclude"
-    exclude.parent.mkdir(parents=True, exist_ok=True)
-    current = exclude.read_text() if exclude.exists() else ""
-    if f"{STATE_DIR}/" not in current:
-        exclude.write_text(f"{current}\n{STATE_DIR}/\n")
-    if git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
-        or_refuse(stage(root))  # a file missing from this commit would be lost with the first failed attempt
-        or_refuse(git(root, "commit", "-q", "--allow-empty", "-m", "chore: starting point for the harness"))
-
-
-def commit(root: Path, message: str) -> bool:
-    if not owns_repo(root):
-        raise RuntimeError(f"refusing to commit in {root}: it is not the top of its own git repository")
-    stage(root)
-    if git(root, "diff", "--cached", "--quiet").returncode == 0:
-        return False
-    return git(root, "commit", "-q", "-m", message).returncode == 0
-
-
-def discard_changes(root: Path) -> None:
-    """Throw away a failed attempt so the next one starts clean."""
-    if not owns_repo(root):
-        raise RuntimeError(f"refusing to reset {root}: it is not the top of its own git repository")
-    git(root, "restore", "-q", "--source=HEAD", "--staged", "--worktree", "--", *ALL_BUT_STATE)
-    git(root, "clean", "-q", "-fd", "-e", f"/{STATE_DIR}/")
-
-
-def workspace_diff(ws: Workspace) -> str:
-    """All changes since the last commit, including new files. The harness owns git, not the agent."""
-    if not owns_repo(ws.root):
-        return ""
-    stage(ws.root, "--intent-to-add")
-    diff = git(ws.root, "diff", "HEAD", KEEP_OUT_OF_NESTED, "--").stdout
-    return os.fsencode(diff).decode(errors="replace")  # a model only takes valid text
-
-
-def recent_commits(root: Path, count: int = 5) -> str:
-    return git(root, "log", "--oneline", f"-{count}").stdout.strip()
-
-
 class JobSummary(BaseModel):
     passed: list[str] = []
     failed: list[str] = []
     remaining: list[str] = []
     paused: str = ""
     """Why the job stopped early without failing (a provider's rate limit); resume it later."""
+
+
+def memory_context(job: Job) -> str:
+    notes, commits = job.recent_notes(), recent_commits(job.root)
+    pending = git(job.root, "status", "--short", KEEP_OUT_OF_NESTED).stdout.strip()
+    parts = []
+    if notes:
+        parts.append(f"## Notes from earlier sessions\n{notes}")
+    if commits:
+        parts.append(f"## Recent commits\n{commits}")
+    if pending:
+        parts.append(f"## Uncommitted work in progress (from the previous session)\n{pending}")
+    return "\n\n".join(parts)
+
+
+def save_research(job: Job, feature: TaskSpec, answer: str) -> None:
+    path = Workspace(job.root).resolve(f"research/{feature.id}.md")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# {feature.goal}\n\n{answer.strip()}\n")
+
+
+def run_job(
+    job: Job,
+    config: Config,
+    model: BaseChatModel,
+    *,
+    reviewer: BaseChatModel | None = None,
+    session: Callable[..., RunResult] = run_session,
+    runner: Runner | None = None,
+    emit: Emit = lambda *_: None,
+) -> JobSummary:
+    """Work through open features until all pass or one fails. Resumable: state lives in `.harness/`.
+
+    The reviewer uses the worker's model unless `reviewer` is given.
+    """
+    ws = Workspace(job.root)
+    summary = JobSummary()
+    resets = 0
+    while (feature := job.next_open()) is not None:
+        emit("feature", {"id": feature.id, "goal": feature.goal})
+        context = memory_context(job) if config.harness.memory else ""
+        result = session(feature, ws, config, model, reviewer=reviewer, runner=runner, extra_context=context, emit=emit)
+        if result.status == "rate_limited":  # not the agent's fault: no attempt counted, resume later
+            discard_changes(job.root)
+            job.note(feature.id, "paused (rate limit)", f"{result.reason}\nResume the job later with --resume.")
+            summary.paused = result.reason
+            break
+        if result.status == "reset" and resets < config.harness.max_resets:
+            resets += 1  # the next session starts from the handoff note
+            facts = "Harness: this feature is NOT done yet; the checks have not passed."
+            if result.last_feedback:
+                facts += f" Last time the work was sent back because:\n{result.last_feedback[:600]}"
+            if result.last_feedback.startswith(CHECKS_FAILED):
+                discard_changes(job.root)  # don't hand broken code to the next session
+                facts += "\nThe unfinished changes broke the checks and were discarded: start again from clean code."
+            job.note(
+                feature.id,
+                f"handoff after a context reset ({resets}/{config.harness.max_resets})",
+                f"{result.answer}\n\n{facts}",
+            )
+            continue
+        resets = 0
+        passed = result.ok
+        if passed and feature.kind == "research":
+            save_research(job, feature, result.answer)  # first, so a feature only passes with its answer saved
+        job.update(feature.id, passed=passed)
+        job.note(feature.id, "passed" if passed else f"stopped ({result.status}: {result.reason})", result.answer)
+        if passed:
+            commit(job.root, f"feat({feature.id}): {feature.goal}")
+            summary.passed.append(feature.id)
+            continue
+        discard_changes(job.root)
+        summary.failed.append(feature.id)
+        break
+    summary.remaining = [f.id for f in job.features() if not f.passes and f.id not in summary.failed]
+    return summary

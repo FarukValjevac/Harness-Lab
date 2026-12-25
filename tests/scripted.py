@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from itertools import chain, repeat
 from typing import Any
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.exceptions import ModelError
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, BaseMessage, convert_to_openai_messages
@@ -45,3 +46,19 @@ def say(text: str) -> AIMessage:
 def call(name: str, /, **arguments: Any) -> AIMessage:
     """A reply with a single tool call."""
     return AIMessage("", tool_calls=[tool_call(name=name, args=arguments, id=f"call_{name}")])
+
+
+def used(reply: AIMessage, prompt: int, completion: int = 0) -> AIMessage:
+    """The reply with the tokens it took."""
+    usage = {"input_tokens": prompt, "output_tokens": completion, "total_tokens": prompt + completion}
+    return reply.model_copy(update={"usage_metadata": usage})
+
+
+class Events(BaseCallbackHandler):
+    """What the parts report."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, Any]] = []
+
+    def on_custom_event(self, name: str, data: Any, **kwargs: Any) -> None:
+        self.seen.append((name, data))

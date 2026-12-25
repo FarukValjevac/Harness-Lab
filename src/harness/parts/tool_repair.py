@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
@@ -89,12 +89,28 @@ class ToolRepair(AgentMiddleware[Any, Any, Any]):
     def wrap_model_call(
         self, request: ModelRequest[Any], handler: Callable[[ModelRequest[Any]], ModelResponse[Any]]
     ) -> ModelResponse[Any]:
-        response = handler(request)
+        return self._repaired(request, handler(request))
+
+    async def awrap_model_call(
+        self, request: ModelRequest[Any], handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]]
+    ) -> ModelResponse[Any]:
+        return self._repaired(request, await handler(request))
+
+    def wrap_tool_call(self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], Any]) -> Any:
+        return self._refusal(request) or handler(request)
+
+    async def awrap_tool_call(
+        self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], Awaitable[Any]]
+    ) -> Any:
+        return self._refusal(request) or await handler(request)
+
+    def _repaired(self, request: ModelRequest[Any], response: ModelResponse[Any]) -> ModelResponse[Any]:
         names = {tool.name for tool in request.tools if isinstance(tool, BaseTool)}
         response.result = [repaired(m, names) if isinstance(m, AIMessage) else m for m in response.result]
         return response
 
-    def wrap_tool_call(self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], Any]) -> Any:
+    def _refusal(self, request: ToolCallRequest) -> ToolMessage | None:
+        """The answer to a call that cannot be run."""
         call = request.tool_call
         if request.tool is None:
             available = ", ".join(tool.name for tool in request.runtime.tools)
@@ -102,5 +118,5 @@ class ToolRepair(AgentMiddleware[Any, Any, Any]):
         else:
             error = argument_error(request.state["messages"][-1], call)
         if error is None:
-            return handler(request)
+            return None
         return ToolMessage(f"error: {error}", tool_call_id=call["id"], name=call["name"], status="error")

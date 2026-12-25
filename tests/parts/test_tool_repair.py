@@ -1,8 +1,15 @@
-import pytest
-from langchain_core.messages import AIMessage
-from langchain_core.messages.tool import invalid_tool_call, tool_call
+import asyncio
+from typing import Any
 
-from harness.repair import argument_error, repaired
+import pytest
+from langchain.agents import create_agent
+from langchain.tools import tool
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages.tool import invalid_tool_call, tool_call
+from scripted import ScriptedModel, call, say
+
+from harness.parts import ToolRepair
+from harness.parts.tool_repair import argument_error, repaired
 
 
 def repair(message: AIMessage) -> AIMessage:
@@ -57,3 +64,28 @@ def test_broken_tool_call_for_a_known_tool_becomes_an_error() -> None:
 def test_calls_without_an_id_get_one_each(missing: str | None) -> None:
     calls = [tool_call(name="read_file", args={}, id=missing) for _ in range(2)]
     assert [c["id"] for c in repair(AIMessage("", tool_calls=calls)).tool_calls] == ["call_0", "call_1"]
+
+
+@pytest.mark.parametrize("run_async", [False, True])
+def test_an_agent_runs_repaired_calls_and_reads_why_others_cannot_run(run_async: bool) -> None:
+    @tool
+    def read_file(path: str) -> str:
+        """Read a file."""
+        return f"text of {path}"
+
+    model = ScriptedModel(
+        [
+            say('{"name": "read_file", "arguments": {"path": "a.py"}}'),
+            with_arguments("{path: a.py"),
+            call("write", path="a.py"),
+            say("done"),
+        ]
+    )
+    agent = create_agent(model, [read_file], middleware=[ToolRepair()])
+    go: Any = {"messages": [HumanMessage("go")]}
+    messages = (asyncio.run(agent.ainvoke(go)) if run_async else agent.invoke(go))["messages"]
+    assert [(m.content, m.status) for m in messages if isinstance(m, ToolMessage)] == [
+        ("text of a.py", "success"),
+        ("error: arguments are not valid JSON (Expecting property name enclosed in double quotes)", "error"),
+        ("error: unknown tool 'write'. Available: read_file", "error"),
+    ]

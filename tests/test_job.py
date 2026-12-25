@@ -6,17 +6,17 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from conftest import NestedRepo
-from langchain_core.messages import AIMessage
-from scripted import ScriptedModel, call, say
+from scripted import ScriptedModel, call, say, used
 
-from harness.agent import RunResult
+from harness.agent import RunResult, run_session
 from harness.config import Config, HarnessConfig, SandboxConfig
-from harness.job import Job, JobError, commit, discard_changes, git, workspace_diff
+from harness.job import Job, memory_context, run_job
 from harness.models import RateLimited
 from harness.parts.tools import ToolError
-from harness.session import memory_context, run_job, run_session
+from harness.repo import JobError, commit, discard_changes, git, workspace_diff
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
@@ -165,16 +165,11 @@ def test_agent_cannot_touch_job_state_or_git(job: Job) -> None:
     assert len(json.loads(job.features_file.read_text())) == 2
 
 
-def big(reply: AIMessage) -> AIMessage:
-    usage = {"input_tokens": 9_000, "output_tokens": 0, "total_tokens": 9_000}
-    return reply.model_copy(update={"usage_metadata": usage})
-
-
 def test_context_reset_hands_off_to_a_fresh_session(job: Job) -> None:
     write = call("write_file", path="one.py", content="x = 1\n")
     model = ScriptedModel(
         [
-            big(write),
+            used(write, 9_000),
             say("Created one.py; still need to double-check it."),  # session 1: full context, handoff
             say("one is done"),
             say("two is done"),  # session 2 finishes one, session 3 does two
@@ -195,7 +190,9 @@ def test_context_reset_hands_off_to_a_fresh_session(job: Job) -> None:
 
 def test_resets_are_limited(job: Job) -> None:
     config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"max_resets": 1})})
-    model = ScriptedModel([big(call("list_files")), say("note 1"), big(call("list_files")), say("note 2")])
+    model = ScriptedModel(
+        [used(call("list_files"), 9_000), say("note 1"), used(call("list_files"), 9_000), say("note 2")]
+    )
     summary = run_job(job, config, model, runner=LocalRunner())
     assert summary.failed == ["one"]
 
@@ -340,7 +337,7 @@ def test_only_the_git_folder_makes_the_workspace_a_repository(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, older_git: bool
 ) -> None:
     if older_git:  # versions before 2.38 ignore safe.bareRepository
-        monkeypatch.setattr("harness.job.GIT_SAFETY", [])
+        monkeypatch.setattr("harness.repo.GIT_SAFETY", [])
     (tmp_path / "objects").mkdir()
     (tmp_path / "refs").mkdir()
     (tmp_path / "HEAD").write_text("ref: refs/heads/main\n")
@@ -577,3 +574,35 @@ def test_the_reviewer_uses_its_own_model(job: Job) -> None:
     run_job(job, REVIEWED, worker, reviewer=reviewer, runner=LocalRunner())
     assert "strict reviewer" in reviewer.calls[0][0]["content"]
     assert job.features()[0].passes
+
+
+ADA = "https://en.wikipedia.org/wiki/Ada_Lovelace"
+
+
+def handler(request: httpx.Request) -> httpx.Response:
+    page = {"title": "Ada Lovelace", "extract": "She is often regarded as the first computer programmer."}
+    return httpx.Response(200, json={"query": {"pages": {"1": page}}})
+
+
+def test_research_job_is_gated_by_citations_and_saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("socket.getaddrinfo", lambda *_: [(2, 1, 6, "", ("93.184.216.34", 0))])
+    job = Job(tmp_path)
+    job.start([TaskSpec(id="ada", kind="research", goal="Who was Ada Lovelace?", acceptance=["cited answer"])])
+    model = ScriptedModel(
+        [
+            say("Ada was a programmer."),  # rejected: no sources
+            call("fetch_page", url=ADA),
+            say(f"Ada is often regarded as the first computer programmer [1].\n\nSources:\n[1] {ADA}"),
+        ]
+    )
+    config = Config(harness=HarnessConfig(reviewer=False))
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    def session(*args: Any, **kwargs: Any) -> Any:
+        return run_session(*args, **kwargs, web_client=client)
+
+    summary = run_job(job, config, model, session=session)
+    assert summary.passed == ["ada"]
+    assert "you have not read any source yet" in model.calls[1][-1]["content"]
+    saved = (tmp_path / "research" / "ada.md").read_text()
+    assert saved.startswith("# Who was Ada Lovelace?") and "[1] https://en.wikipedia.org" in saved

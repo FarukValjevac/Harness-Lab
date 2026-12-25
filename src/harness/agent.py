@@ -1,61 +1,59 @@
-"""The agent loop: LangChain's `create_agent`, with one middleware per behaviour of the harness.
+"""One agent session: LangChain's `create_agent` with the configured harness parts as its middleware.
 
 Everything that makes the agent *reliable* plugs in here: through the middleware in `parts` and through `emit`
 (what happened?).
 """
 
-import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any, Literal, NotRequired
+from typing import Any, Literal
 
-from langchain.agents import AgentState, create_agent
-from langchain.agents.middleware import (
-    AgentMiddleware,
-    ModelRequest,
-    ModelResponse,
-    ToolErrorMiddleware,
-    hook_config,
-)
+import httpx
+from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse, hook_config
 from langchain.agents.middleware.types import ToolCallRequest
 from langchain.tools import ToolRuntime
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.config import get_config
 from langgraph.runtime import Runtime
 
-from harness.config import Price
+from harness.checks import standard_checks
+from harness.config import Config, Price
 from harness.cost import call_record
 from harness.models import RateLimited
-from harness.parts import Guides, LoopBreaker
+from harness.parts import (
+    Budget,
+    CheckGate,
+    CitationGuard,
+    ContextReset,
+    Guides,
+    LoopBreaker,
+    Reviewer,
+    ToolErrors,
+    ToolRepair,
+    TrimHistory,
+)
 from harness.parts.answer_gate import steps
-from harness.parts.loop_breaker import LoopBreakerState
-from harness.parts.tools import ToolError
-from harness.repair import ToolRepair
+from harness.parts.check_gate import EDIT_TOOLS
+from harness.parts.context_reset import prompt_tokens
+from harness.parts.ending import ending
+from harness.repo import workspace_diff
+from harness.task import RESEARCH_FORMAT, ROLES, TaskSpec, task_prompt
+from harness.tools.files import Workspace, file_tools
+from harness.tools.shell import Runner, command_tool, make_runner
+from harness.tools.web import PageCache, web_tools
 
 Status = Literal["done", "max_steps", "timeout", "model_error", "rate_limited", "reset"]
 
 Emit = Callable[[str, dict[str, Any]], None]
 
 NUDGE = "You replied with nothing. Call a tool, or give your final answer as plain text."
-HANDOFF = (
-    "Your context is almost full, so this session ends now and a fresh one continues your work. "
-    "Write a short handoff note for it: what is done, what is left, and anything you learned "
-    "(file names, errors, decisions). Reply with the note only, no tool calls."
-)
-
-
-@dataclass(frozen=True)
-class Limits:
-    max_steps: int = 40
-    max_seconds: float = 900.0
-    reset_at_tokens: int | None = None
-    """End the session with a handoff note once a prompt reaches this many tokens."""
 
 
 @dataclass
@@ -73,36 +71,8 @@ class RunResult:
         return self.status == "done"
 
 
-class RunState(AgentState[Any]):
-    """The conversation, plus why the run ended."""
-
-    status: NotRequired[Status]
-    reason: NotRequired[str]
-    answer: NotRequired[str]
-
-
 Hook = dict[str, Any] | None
 """What a middleware hook changes in the state."""
-
-
-def ending(status: Status, reason: str, answer: str = "") -> dict[str, Any]:
-    return {"jump_to": "end", "status": status, "reason": reason, "answer": answer}
-
-
-def prompt_tokens(message: AIMessage) -> int:
-    return message.usage_metadata["input_tokens"] if message.usage_metadata else 0
-
-
-MAX_HISTORY_CHARS = 1_500
-"""Long prose from the model (often repetition) is cut in the history so the context stays useful."""
-
-
-def trimmed(message: AnyMessage) -> AnyMessage:
-    text = message.text
-    if not isinstance(message, AIMessage) or len(text) <= MAX_HISTORY_CHARS:
-        return message
-    cut = len(text) - MAX_HISTORY_CHARS
-    return message.model_copy(update={"content": f"{text[:MAX_HISTORY_CHARS]}\n… [{cut} characters of your reply cut]"})
 
 
 class Trace(AgentMiddleware[Any, Any, Any]):
@@ -147,6 +117,22 @@ class Trace(AgentMiddleware[Any, Any, Any]):
         return result
 
 
+class TraceStart(AgentMiddleware[Any, Any, Any]):
+    """Reports the start of the run with the system prompt as the model reads it. Belongs last in the list."""
+
+    def __init__(self, emit: Emit, task: str) -> None:
+        super().__init__()
+        self.emit = emit
+        self.task = task
+
+    def wrap_model_call(
+        self, request: ModelRequest[Any], handler: Callable[[ModelRequest[Any]], ModelResponse[Any]]
+    ) -> ModelResponse[Any]:
+        if not steps(request.messages):
+            self.emit("start", {"system": request.system_prompt, "task": self.task, "model": request.model.name})
+        return handler(request)
+
+
 class PartEvents(BaseCallbackHandler):
     """Passes on what the parts report.
 
@@ -163,72 +149,6 @@ class PartEvents(BaseCallbackHandler):
         self.emit(name, data)
 
 
-class TracedLoopBreaker(LoopBreaker):
-    """Reports every time the loop breaker steps in."""
-
-    def __init__(self, emit: Emit) -> None:
-        super().__init__()
-        self.emit = emit
-
-    def before_model(self, state: LoopBreakerState, runtime: Runtime[Any]) -> Hook:
-        update = super().before_model(state, runtime)
-        if update and "messages" in update:
-            self.emit("stuck", {"step": steps(state["messages"]), "repeats": update["loop_repeats"]})
-        return update
-
-
-class ContextReset(AgentMiddleware[RunState, Any, Any]):
-    """Ends the session with a handoff note before the context window overflows and the model loses the start."""
-
-    state_schema = RunState
-
-    def __init__(
-        self, model: BaseChatModel, system: str, reset_at_tokens: int, emit: Emit, prices: Mapping[str, Price]
-    ) -> None:
-        super().__init__()
-        self.model = model
-        self.system = system
-        self.reset_at_tokens = reset_at_tokens
-        self.emit = emit
-        self.prices = prices
-
-    @hook_config(can_jump_to=["end"])
-    def before_model(self, state: RunState, runtime: Runtime[Any]) -> Hook:
-        messages = state["messages"]
-        tokens = next((prompt_tokens(m) for m in reversed(messages) if isinstance(m, AIMessage)), 0)
-        if tokens < self.reset_at_tokens:
-            return None
-        history = [SystemMessage(self.system), *map(trimmed, messages), HumanMessage(HANDOFF)]
-        call = None
-        try:
-            reply = self.model.invoke(history)
-            note, call = reply.text.strip(), call_record(self.model, reply, self.prices)
-        except ModelError as exc:
-            note = f"(no handoff note: {exc})"
-        self.emit("reset", {"step": steps(messages), "prompt_tokens": tokens, "note": note, "call": call})
-        return ending("reset", f"context reached {tokens} tokens", note)
-
-
-class RunLimits(AgentMiddleware[RunState, Any, Any]):
-    """Ends the run when its steps or its time are used up."""
-
-    state_schema = RunState
-
-    def __init__(self, limits: Limits, clock: Callable[[], float]) -> None:
-        super().__init__()
-        self.limits = limits
-        self.clock = clock
-        self.started = clock()
-
-    @hook_config(can_jump_to=["end"])
-    def before_model(self, state: RunState, runtime: Runtime[Any]) -> Hook:
-        if steps(state["messages"]) >= self.limits.max_steps:
-            return ending("max_steps", f"step limit of {self.limits.max_steps} reached")
-        if self.clock() - self.started > self.limits.max_seconds:
-            return ending("timeout", f"time limit of {self.limits.max_seconds:.0f}s reached")
-        return None
-
-
 class EmptyReply(AgentMiddleware[Any, Any, Any]):
     """Asks again when the model says nothing."""
 
@@ -238,15 +158,6 @@ class EmptyReply(AgentMiddleware[Any, Any, Any]):
         if reply.tool_calls or reply.text.strip():
             return None
         return {"jump_to": "model", "messages": [HumanMessage(NUDGE)]}
-
-
-class TrimHistory(AgentMiddleware[Any, Any, Any]):
-    """Shows the model its own long replies cut short."""
-
-    def wrap_model_call(
-        self, request: ModelRequest[Any], handler: Callable[[ModelRequest[Any]], ModelResponse[Any]]
-    ) -> ModelResponse[Any]:
-        return handler(request.override(messages=[trimmed(m) for m in request.messages]))
 
 
 class ToolsInOrder(AgentMiddleware[Any, Any, Any]):
@@ -281,13 +192,6 @@ def call_tool(request: ToolCallRequest) -> Any:
     return request.tool.invoke(request.tool_call)
 
 
-def tool_failure(exc: Exception, request: ToolCallRequest) -> str:
-    """A bug in a tool must not end the run. A `ToolError` can come from a check that runs after the tool."""
-    if isinstance(exc, ToolError):
-        return f"error: {exc}"
-    return f"error: {request.tool_call['name']} failed unexpectedly: {type(exc).__name__}: {exc}"
-
-
 def _ignore(event: str, data: dict[str, Any]) -> None:
     pass
 
@@ -298,37 +202,31 @@ def run_agent(
     model: BaseChatModel,
     tools: Sequence[BaseTool],
     system: str,
-    limits: Limits = Limits(),
     parts: Sequence[AgentMiddleware[Any, Any, Any]] = (),
     emit: Emit = _ignore,
     prices: Mapping[str, Price] = {},
-    clock: Callable[[], float] = time.monotonic,
 ) -> RunResult:
-    """Run the agent until it gives a final answer that every one of the `parts` accepts, or until a limit."""
-    guides = [part.prompt for part in parts if isinstance(part, Guides) and part.prompt]
-    full_system = "\n\n".join([system, *guides])
+    """Run the agent until it gives a final answer that every one of the `parts` accepts, or until one ends the run."""
     # `before_model` runs in this order and `after_model` in reverse; around a model or tool call, the first one is
     # the outermost
-    middleware: list[AgentMiddleware[Any, Any, Any]] = [Trace(emit, prices), TracedLoopBreaker(emit)]
-    if limits.reset_at_tokens:
-        middleware.append(ContextReset(model, full_system, limits.reset_at_tokens, emit, prices))
-    middleware += [
-        RunLimits(limits, clock),
+    middleware: list[AgentMiddleware[Any, Any, Any]] = [
+        Trace(emit, prices),
+        LoopBreaker(),
         TrimHistory(),
-        ToolErrorMiddleware(tool_failure),
+        ToolErrors(),
         *parts,
         ToolRepair(),
         EmptyReply(),
+        TraceStart(emit, task),
     ]
     middleware.insert(0, ToolsInOrder(tools, middleware))  # the tools run once every part has seen the reply
     agent = create_agent(model, system_prompt=system, middleware=middleware)
-    emit("start", {"system": full_system, "task": task, "model": model.name})
     state: dict[str, Any] = {}
     try:
         config: RunnableConfig = {"callbacks": [PartEvents(emit)]}
         for update in agent.stream({"messages": [HumanMessage(task)]}, config, stream_mode="values"):
             state = update
-        if "status" not in state:  # no limit ended the run, so the last message is an answer that was accepted
+        if not state.get("status"):  # no part ended the run, so the last message is an answer that was accepted
             state |= ending("done", "final answer accepted", str(state["messages"][-1].text))
     except RateLimited as exc:
         state |= ending("rate_limited", str(exc))
@@ -344,3 +242,62 @@ def run_agent(
     )
     emit("stop", {"status": result.status, "reason": result.reason, "steps": result.steps})
     return result
+
+
+def run_session(
+    spec: TaskSpec,
+    ws: Workspace,
+    config: Config,
+    model: BaseChatModel,
+    *,
+    reviewer: BaseChatModel | None = None,
+    runner: Runner | None = None,
+    web_client: httpx.Client | None = None,
+    extra_context: str = "",
+    emit: Emit = _ignore,
+) -> RunResult:
+    """Work on one task in the workspace, with the parts that the config switches on."""
+    h = config.harness
+    tools: list[StructuredTool]
+    parts: list[AgentMiddleware[Any, Any, Any]] = []
+    if h.guides:
+        research = spec.kind == "research"  # AGENTS.md is about code; the research guide is the answer format
+        parts.append(Guides(text=RESEARCH_FORMAT) if research else Guides(ws.root, may_read=ws.contains))
+    if h.context_reset:  # before the limits: a fresh session gets its own
+        record = partial(call_record, model, prices=config.prices)
+        parts.append(ContextReset(model, int(h.context_tokens * h.reset_at), call_record=record))
+    parts.append(Budget(h.max_steps, max_seconds=h.max_minutes * 60))
+    if h.reviewer:
+        review_model = reviewer or model
+        parts.append(
+            Reviewer(
+                review_model,
+                task_prompt(spec),
+                kind=spec.kind,
+                work=lambda answer: answer if spec.kind == "research" else workspace_diff(ws),
+                rounds=h.review_rounds,
+                call_record=partial(call_record, review_model, prices=config.prices),
+            )
+        )
+    # the last part judges an answer first: the cheap, deterministic checks before the reviewer
+    if spec.kind == "research":
+        cache = PageCache()
+        tools = web_tools(cache, web_client)
+        if "citations" in h.checks:
+            parts.append(CitationGuard(cache.texts))
+    else:
+        runner = runner or make_runner(config.sandbox)
+        tools = [*file_tools(ws), command_tool(ws, runner, config.sandbox)]
+        if checks := standard_checks([c for c in h.checks if c != "citations"], ws, runner):
+            parts.append(CheckGate(checks, edit_tools=EDIT_TOOLS if h.check_after_edit else ()))
+
+    task = task_prompt(spec) + (f"\n\n{extra_context}" if extra_context else "")
+    return run_agent(
+        task,
+        model=model,
+        tools=tools,
+        system=ROLES[spec.kind],
+        parts=parts,
+        emit=emit,
+        prices=config.prices,
+    )

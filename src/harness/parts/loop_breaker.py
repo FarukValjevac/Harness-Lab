@@ -3,8 +3,11 @@
 from typing import Any, NotRequired
 
 from langchain.agents.middleware import AgentMiddleware, AgentState
+from langchain_core.callbacks import dispatch_custom_event
 from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.runtime import Runtime
+
+from harness.parts.answer_gate import steps
 
 REPEAT_LIMIT = 2
 
@@ -66,5 +69,6 @@ class LoopBreaker(AgentMiddleware[LoopBreakerState, Any, Any]):
             "loop_scanned": len(messages),
         }
         if results and repeats >= self.repeat_limit:
+            dispatch_custom_event("stuck", {"step": steps(messages), "repeats": repeats})
             return {**update, "messages": [HumanMessage(content=STUCK.format(n=repeats))]}
         return update

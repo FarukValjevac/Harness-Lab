@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
+from harness.agent import run_agent
 from harness.clients import retry_after
 from harness.config import Config, ModelConfig
 from harness.models import (
@@ -23,7 +24,7 @@ from harness.models import (
     role_model,
     worker_and_reviewer,
 )
-from harness.repair import argument_error, repaired
+from harness.parts.tool_repair import argument_error, repaired
 from harness.tools.files import Workspace, WriteArgs, file_tools
 
 KEYS = {"ANTHROPIC_API_KEY": "a-key", "OPENROUTER_API_KEY": "o-key", "LOCAL_KEY": "l-key"}
@@ -231,6 +232,23 @@ def test_sends_tools_and_auth_header(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_retries_server_errors_then_succeeds(ask: Ask, clock: Clock) -> None:
     responses = iter([httpx2.Response(503, text="busy"), completion({"content": "ok"})])
     assert ask(lambda _: next(responses)).content == "ok"
+    assert clock.sleeps == [1.0]
+
+
+def test_an_agent_whose_model_times_out_once_still_finishes(monkeypatch: pytest.MonkeyPatch, clock: Clock) -> None:
+    replies: Iterator[httpx2.Response | Exception] = iter(
+        [httpx2.ReadTimeout("too slow"), completion({"content": "done"})]
+    )
+
+    def handler(_: Any, request: httpx2.Request) -> httpx2.Response:
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", handler)
+    result = run_agent("t", model=chat_model(ModelConfig(**OPENAI), {}), tools=[], system="s")
+    assert result.ok and result.answer == "done" and result.steps == 1
     assert clock.sleeps == [1.0]
 
 

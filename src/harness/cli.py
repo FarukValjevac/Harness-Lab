@@ -14,12 +14,12 @@ from harness import __version__
 from harness.config import CONFIG_FILE, Config, load_config
 from harness.evals import Outcome, eval_dir, load_configs, run_eval, write_results
 from harness.grading import load_suite
-from harness.job import STATE_DIR, Job, JobError
+from harness.job import Job, run_job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.models import MissingKeyError, RateLimited, role_model, worker_and_reviewer
+from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import ToolError
-from harness.repair import argument_error, repaired
-from harness.session import run_job
+from harness.repo import STATE_DIR, JobError
 from harness.task import SpecError, load_task
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
 
