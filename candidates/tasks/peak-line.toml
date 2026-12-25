@@ -1,8 +1,0 @@
-id = "peak-line"
-goal = "The grid now also charges for peaks. A bill gets a new line `peak`, right before the fee: the most Wh that the member bought from the grid in any four slots that follow each other, times 5 cents per kWh. The money goes to the grid. `tests/test_billing.py` has a first test, which fails today."
-acceptance = [
-  "The four slots may be on two days, but all of them are slots of this month in which the member is active",
-  "The line is rounded like the other lines, cent round included, and shows its Wh on the printed bill",
-  "The statement passes the line on to the grid",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

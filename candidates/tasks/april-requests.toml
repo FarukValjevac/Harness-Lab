@@ -1,7 +1,0 @@
-id = "april-requests"
-goal = "Carry out the members' requests in `data/requests.md`: change the cooperative's file `data/cooperative.toml` for April."
-acceptance = [
-  "The file is in the form of `docs/files.md` and has everything that may be changed on request",
-  "Nothing else in it changes",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

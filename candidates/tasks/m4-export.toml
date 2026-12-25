@@ -1,7 +1,0 @@
-id = "m4-export"
-goal = "Some meters are now of the type M4, whose export looks different. `docs/vendor-m4.md` has the maker's description. Add `read_m4_readings(path: Path) -> Iterator[Reading]` to `lumen.files`, which reads such an export."
-acceptance = [
-  "The rows of an export become readings, in the order of the file; remarks are skipped",
-  "A row that cannot be read is refused with the name of the file and the number of the line, like in `read_readings`",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

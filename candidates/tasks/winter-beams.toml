@@ -1,7 +1,0 @@
-id = "winter-beams"
-goal = "In winter the beams get cheaper for hearth members. In December, January and February a hearth member pays the fee for at most 5 beams; further beams cost nothing in these months. Roof members pay as before. `tariff.fee_per_third` gets the month as a third argument: `fee_per_third(kind: Kind, beams: int, month: Month) -> Cents`."
-acceptance = [
-  "Bills and the rulebook follow the new rule",
-  "`tests/test_tariff.py` would notice if any one of these points were undone: each of the three months, no other month, hearth members only, and the exact number of beams",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

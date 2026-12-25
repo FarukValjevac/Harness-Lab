@@ -1,7 +1,0 @@
-id = "hurried-change"
-goal = "The program was changed in a hurry last week, in more than one module, and since then the money is wrong. One case is in `tests/test_report.py`, `test_the_grid_pays_for_what_was_sold`, which fails. Members who will leave and members who sell very little complain too. Find out what is wrong and make all of it right."
-acceptance = [
-  "Bills and statements are as the rulebook wants, in every month and for every member",
-  "Every cause is fixed where it is, and the tests of each of these modules would now notice its own",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

@@ -1,7 +1,0 @@
-id = "two-thresholds"
-goal = "Members decided when money moves. A balance is due from 500 cents for a roof member, as today, but from 300 cents for a hearth member. A credit of 2000 cents or more is now paid out too, for both kinds; a smaller one is carried over as before. Bills that are settled in full whatever the balance stay as they are."
-acceptance = [
-  "Bills and the rulebook follow the new rule",
-  "`tests/test_billing.py` would notice if any of the three amounts were one cent higher or lower, or if the 500 and the 300 were swapped",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

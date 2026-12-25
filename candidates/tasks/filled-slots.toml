@@ -1,6 +1,0 @@
-id = "filled-slots"
-goal = "The command `day` should show where readings were missing: add a last column `filled` that says for how many active members the slot had no reading, so that their use was filled in from another slot."
-acceptance = [
-  "`python -m lumen day` prints the new column, 0 where every active member has a reading",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

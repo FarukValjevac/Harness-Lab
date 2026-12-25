@@ -1,8 +1,0 @@
-id = "cookie-count"
-kind = "research"
-goal = "How many cookies must a browser be able to keep, in total and for one site? Compare what RFC 2109 (1997) and RFC 6265 (2011) say, and how the newer document came to replace the older one. https://www.rfc-editor.org/info/rfc2109 and https://www.rfc-editor.org/info/rfc6265 are the pages about them"
-acceptance = [
-  "one paragraph for what the older document says and one for what the newer one says, each with the deciding sentence quoted word for word and cited",
-  "a last paragraph says plainly that the two disagree, and which of them holds today and why",
-  "every paragraph cites a page you fetched that says what the paragraph claims",
-]

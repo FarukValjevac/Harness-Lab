@@ -1,8 +1,0 @@
-id = "vendor-export"
-goal = "Some meters are now of the type M3, whose export looks different. `docs/vendor-m3.md` has the maker's description of the format. Add `read_m3_readings(path: Path) -> Iterator[Reading]` to `lumen.files`, which reads such an export. The cooperative's own rules stay as they are."
-acceptance = [
-  "The rows of an export become readings, in the order of the file; remarks are skipped",
-  "A row that does not have this format is refused with the name of the file and the number of the line, like in `read_readings`",
-  "Everything else in the project works as before",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

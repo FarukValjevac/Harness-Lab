@@ -1,7 +1,0 @@
-id = "dusk-crumbs"
-goal = "In dusk energy is scarce. From now on a surplus of less than 10 Wh is no crumb in a slot of the band dusk: it counts from the first Wh. In all other bands R3.6 stays as it is."
-acceptance = [
-  "Closing a month and all commands follow the new rule",
-  "What a meter reading means for a member is still worked out in `metering`",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

@@ -1,7 +1,0 @@
-id = "barn-members"
-goal = "The cooperative takes in a third kind of member besides roof and hearth: a barn, an unheated building that has panels. A barn holds at most 5 beams and pays a base fee of 120 cents for a counted third, plus the usual 30 cents for each beam."
-acceptance = [
-  "A barn can be named as `kind` in the cooperative's file; it produces, uses, takes and is billed like the others, with its own fee",
-  "A barn with more than 5 beams is refused",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

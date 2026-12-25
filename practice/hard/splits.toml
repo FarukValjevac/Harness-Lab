@@ -1,6 +1,37 @@
 # Every hard task is in exactly one of `eval`, which whoever improves the harness may study, and `held-out`, of which
 # they only see the scores. The answers of held-out tasks (graders, solutions, setups) are in `held-out/`.
 # `tiny` is five tasks from `eval` for a quick check.
-eval = []
-held-out = []
-tiny = []
+eval = [
+  "bills-csv",
+  "leavers-bills",
+  "beam-deposit",
+  "mail-port",
+  "m6-export",
+  "public-holidays",
+  "battery-reserve",
+  "saved-carbon",
+  "eight-drifts",
+  "solidarity",
+  "reading-gaps",
+  "email-length",
+  "meter-swaps",
+]
+held-out = [
+  "grid-peaks",
+  "energy-by-band",
+  "letters",
+  "wrong-fund",
+  "own-power",
+  "silent-meters",
+  "several-months",
+  "longest-url",
+  "script-type",
+  "sun-forecast",
+]
+tiny = [
+  "bills-csv",
+  "leavers-bills",
+  "beam-deposit",
+  "mail-port",
+  "m6-export",
+]

@@ -1,8 +1,0 @@
-id = "paused-members"
-goal = "A member can pause, for example during a long absence. In the cooperative's file a member may have `paused_from` and `paused_until`, two days that both belong to the pause; either both are there or none. On a paused day the member is not active. `tests/test_files.py` has a first test, which fails today."
-acceptance = [
-  "Everything that depends on active days (settling, beam-days, thirds, bills) respects the pause",
-  "Refused: one day without the other, a pause that ends before it starts, and a pause that is not wholly after the joining day and before the leaving day",
-  "Whoever is a member for the whole of December but paused all through it still gets a December bill, which settles their balance in full",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

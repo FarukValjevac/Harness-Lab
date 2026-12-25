@@ -1,8 +1,0 @@
-id = "borrowed-days"
-goal = "A whole day without readings no longer stops the month. If an active member has no reading at all on a day, their production counts as 0 and their use is borrowed from the same weekday one week before, after gaps in that day were filled by R3.3. It is borrowed by clock time, not by slot number: a slot takes the use of the slot that started at the same clock time. `tests/test_metering.py` has a first test, which fails today."
-acceptance = [
-  "Where the clock changes: the second 02:00 to 03:00 in October borrows like the first; an hour that the day before did not have takes the use of the last slot before it; and of an hour that the day before had twice, the first one counts",
-  "The month is still refused if the day one week before has no reading either, or the member was not active on it; the message names the day that was to be filled, not the one before it",
-  "Nothing is borrowed for a day that has at least one reading",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

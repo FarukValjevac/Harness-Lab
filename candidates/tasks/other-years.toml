@@ -1,7 +1,0 @@
-id = "other-years"
-goal = "The program was only tried out with this year's bills, and in other years some are wrong. One case is in `tests/test_billing.py`, `test_who_leaves_next_year_is_not_settled_yet`, which fails; members who look at the prices of single hours say there is more. Find out what is wrong and make all of it right."
-acceptance = [
-  "Every bill is as the rulebook wants, in every year",
-  "Every cause is fixed where it is, and the tests of that module would now notice it",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

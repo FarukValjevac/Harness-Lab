@@ -1,7 +1,0 @@
-id = "hourly-meter"
-goal = "Some old meters write one row an hour. Add `read_hourly_readings(path: Path) -> Iterator[Reading]` to `lumen.files`. The file has the columns `member,day,hour,produced_wh,used_wh`; `hour` is the clock time at which the hour starts, such as `07:00`. An hour becomes four readings, one for each slot, in order. Produced and used energy are each split into four equal parts, rounded down, and the Wh left over go one each to the first of the four slots. On the day with 25 hours, the second 02:00 is written `02:00b`."
-acceptance = [
-  "An hour that the day does not have, a time that is not a full hour, a `b` anywhere else, an amount that is not a whole number and other columns are refused; a refused row is named like in `read_readings`",
-  "`tests/test_files.py` would notice if the Wh left over went to the last slots, if the hours after a change of the clock were an hour off, or if `02:00b` were read like `02:00`",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

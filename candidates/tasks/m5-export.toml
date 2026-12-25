@@ -1,7 +1,0 @@
-id = "m5-export"
-goal = "Some meters are now of the type M5, which writes clock times instead of slots. `docs/vendor-m5.md` has the maker's description. Add `read_m5_readings(path: Path) -> Iterator[Reading]` to `lumen.files`, which reads such an export."
-acceptance = [
-  "Readings from an M5 lead to the same bills as the same readings in our own format, on every day of the year",
-  "A row that cannot be read, or whose clock time the day does not have, is refused with the name of the file and the number of the line, like in `read_readings`",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

@@ -1,4 +1,0 @@
-[[edit]]
-file = "src/lumen/members.py"
-old = "    return sorted((m for m in members if active_days(m, month)), key=lambda m: m.id)"
-new = "    return [m for m in members if active_days(m, month)]"

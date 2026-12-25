@@ -1,7 +1,0 @@
-id = "late-meter"
-goal = "Some bills for March 2026 are wrong. One case is in `tests/test_closing.py`, `test_the_hour_after_the_bridge_hour_is_night`, which fails. The bookkeeper found another wrong bill, of a member whose meter sent nothing before noon on one day, and can't say whether there are more. Find out what is wrong and make all of them right."
-acceptance = [
-  "Every bill follows the rulebook, also on days when the clock changes and when readings are missing",
-  "Every cause is fixed where it is, and the tests of that module would now notice it",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]

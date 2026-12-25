@@ -1,7 +1,0 @@
-id = "overfull-battery"
-goal = "The program now closes a month that starts with more energy in the battery than fits into it. `tests/test_closing.py` shows it: `test_impossible_cooperatives_are_refused` fails. Find out why and make it right."
-acceptance = [
-  "Every impossible level is refused wherever a level comes in, as the rulebook wants",
-  "The cause is fixed where it is, and the tests of that module would now notice it",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]
