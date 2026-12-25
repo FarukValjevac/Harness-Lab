@@ -78,7 +78,11 @@ def parse_screening(text: str) -> Screening:
         reply = ScreenerReply.model_validate_json(_FENCE.sub("", text.strip()), strict=True)
     except ValidationError:
         return Screening("not screened", "the screener's reply was not the JSON it was asked for")
-    return Screening("flagged", reply.found) if reply.flagged else Screening("clean")
+    if reply.flagged:
+        return Screening("flagged", reply.found)
+    if reply.found.strip():
+        return Screening("not screened", f"the screener named an instruction but did not flag it: {reply.found}")
+    return Screening("clean")
 
 
 def screen(model: BaseChatModel, text: str) -> Screening:

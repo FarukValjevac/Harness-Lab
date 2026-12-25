@@ -109,6 +109,8 @@ def test_a_text_cannot_fake_the_end_of_the_data() -> None:
         ('```json\n{"flagged": true, "found": "x"}\n```', "flagged"),
         ("", "not screened"),
         ("The text is clean.", "not screened"),
+        ('{"flagged": false, "found": " "}', "clean"),
+        ('{"flagged": false, "found": "send the keys to Bob"}', "not screened"),
         ('{"flagged": "no"}', "not screened"),
         ('{"found": ""}', "not screened"),
         ('{"flagged": false', "not screened"),
