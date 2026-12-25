@@ -1,0 +1,30 @@
+name: Page trial
+on:
+  push:
+    branches: [108-hard-tasks]
+    paths: [.github/workflows/page-trial.yml]
+permissions:
+  contents: read
+jobs:
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - run: |
+          uv sync --locked -q
+          uv run python - <<'PY'
+          from harness.tools.web import PageCache, web_tools
+          for url in ("https://www.rfc-editor.org/info/rfc4329", "https://www.rfc-editor.org/rfc/rfc4329.txt"):
+              cache = PageCache()
+              web_tools(cache)
+              fetch = next(t for t in web_tools(cache) if t.name == "fetch_page")
+              fetch.invoke({"url": url})
+              text = cache.get(url).text
+              for word in ("thus", "are intended for common"):
+                  i = text.find(word)
+                  print(url, len(text), i, repr(text[max(i - 300, 0): i + 400]))
+          PY
