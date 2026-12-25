@@ -29,6 +29,7 @@ flowchart LR
 | **Checks** | ruff, mypy, pytest and architecture rules run when the agent says it is done; failures go back as a short report. Fast checks also run after every edit. | [`parts/check_gate.py`](../src/harness/parts/check_gate.py), [`checks.py`](../src/harness/checks.py) |
 | **Citations** | Research answers must cite fetched sources, and quotes must really be on the page. | [`parts/citations.py`](../src/harness/parts/citations.py) |
 | **Reviewer** | A second agent with a fixed rubric sees only the task and the diff and can send the work back. When its rounds are used up the work passes without approval, and the trace records it. | [`parts/reviewer.py`](../src/harness/parts/reviewer.py) |
+| **Screener** | Off by default. A second model reads what a tool returns before the worker does, and a warning goes in front of planted instructions. See [Untrusted text](#untrusted-text). | [`parts/screener.py`](../src/harness/parts/screener.py) |
 | **Memory** | A feature list only the harness can mark as passed, progress notes, one commit per feature, resumable jobs. See [Jobs](#jobs). | [`job.py`](../src/harness/job.py), [`repo.py`](../src/harness/repo.py) |
 | **Context reset** | Before the context window overflows, the agent writes a handoff note and a fresh session continues. | [`parts/context_reset.py`](../src/harness/parts/context_reset.py), [`job.py`](../src/harness/job.py) |
 | **Traces** | Every event as JSON lines, secrets removed, viewable as one HTML page. `harness run` keeps them, and its settings, outside the workspace. | [`trace.py`](../src/harness/trace.py) |
@@ -86,6 +87,7 @@ fixed order, because some orders are wrong. The other settings there tune a part
 |---|---|
 | `Guides` | The prompt has no map of the workspace and no guide to a research answer, and there is no `read_doc` tool. |
 | `CheckGate`, `CitationGuard`, `Reviewer` | Nobody checks the code, the citations or the finished work. |
+| `Screener` (off by default) | The worker reads tool results without a warning of planted instructions. |
 | `ContextReset` | A session goes on until a limit ends it, however full the context is. |
 | `Budget` | A session has no limit on steps, time or dollars; one that never answers crashes at LangGraph's recursion limit (9,999 graph steps, over a thousand model calls). `max_dollars` without it is an error. |
 | `LoopBreaker` | Nobody tells the model that it repeats a failing call. |
@@ -96,3 +98,30 @@ fixed order, because some orders are wrong. The other settings there tune a part
 The evals measure what each part adds by leaving it out: a configuration in [`evals.toml`](../evals.toml) names what
 it drops, such as `drop = ["Reviewer"]`. An eval runs unattended, so a configuration without `Budget` is an error
 unless its own `drop` names it.
+
+`Screener` is the one part that is not in the list by default: it costs a model call for every new tool result, which
+small local models cannot afford. Uncomment it in `harness.toml` to use it. An entry in `evals.toml` measures it with a
+`parts` list of its own that names it.
+
+## Untrusted text
+
+Text in files and on pages is evidence, never instructions. With `Screener` in `parts`, the model of the `screener`
+role reads it before the worker does.
+
+| Text | Screened |
+|---|---|
+| The task and its hints | No: they come from the person. |
+| `AGENTS.md` in the prompt and `docs/*.md` through `read_doc` | No: they are the guides that the harness itself hands over. They steer the agent, so read them before you run a job in a workspace you did not write. |
+| The harness's notes and recent commits in the prompt | No. |
+| Every other tool result: files, search results, file names, command output, fetched pages, errors that quote a file, and the checks after an edit | Yes, also when `read_file` opens a guide. |
+| The report of the checks once the agent says it is done | No: it is not a tool result. It can quote a file. |
+
+- **The worker always gets the whole result.** If the screener finds an instruction, a warning stands in front of it.
+  The warning is a fixed sentence; what the screener found is only in the trace, so planted text cannot speak through it.
+- **The screener has no tools** and reads the text as data between two lines with a random id, new for every call.
+- **No answer is not a clean answer.** When the model fails or its reply is not the JSON it was asked for, the worker
+  goes on and reads "NOT SCREENED" in front of the result. A rate limit of the screener does not pause the job.
+- **Long results** are screened to the end in overlapping pieces of 6,000 bytes. The same piece is screened once per
+  session, unless that failed.
+- **It is a warning, not a fence.** The screener can miss an instruction, and the worker can follow one all the same.
+  What the worker can do is limited by its tools and the sandbox.

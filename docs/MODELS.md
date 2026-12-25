@@ -1,7 +1,8 @@
 # Models
 
 Each role has its own model, set in [`harness.toml`](../harness.toml): the `worker` writes the code and the research
-answers, the `reviewer` reviews them, and later phases add the `judge`, the `screener` and the `improver`. A role
+answers, the `reviewer` reviews them, the `screener` looks for planted instructions in what tools return (off by
+default, see [HARNESS.md](HARNESS.md#untrusted-text)), and later phases add the `judge` and the `improver`. A role
 without its own `[models.<role>]` table uses the worker's. Local Ollama is the default and costs nothing.
 
 ```toml
@@ -72,8 +73,8 @@ cache and more for writing it, so there the table gives an estimate and the prov
 `max_dollars` in the `[harness]` table of `harness.toml` limits what one feature may cost. It is off by default.
 The part `Budget` keeps it, so that has to be in `parts`.
 
-- **Every model call counts:** the worker's, the reviewer's and those for handoff notes, over all attempts and
-  sessions of the feature. The next feature starts at $0, and so does one that continues with `--resume`.
+- **Every model call counts:** the worker's, the reviewer's, the screener's and those for handoff notes, over all
+  attempts and sessions of the feature. The next feature starts at $0, and so does one that continues with `--resume`.
 - **The harness looks before each call of the worker.** Once the limit is reached the feature stops as `max_dollars`
   and its changes are discarded, as with `max_steps`, but it gets no second attempt. A call's cost is only known
   afterwards, so the last one can go over the limit, and so can a review that directly follows it. Finished work that
