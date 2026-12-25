@@ -112,7 +112,7 @@ def run_one(
     started = time.monotonic()
     tracer = Tracer(run_dir, meta=meta)
     try:
-        ws = fresh_copy(suite, run_dir / "workspace")
+        ws = fresh_copy(suite, run_dir / "workspace", task)
         job = Job(ws)
         job.start([task])
         summary = run_job(
@@ -238,6 +238,7 @@ def results_table(outcomes: list[Outcome], meta: dict[str, Any], date: str | Non
     tasks = list(dict.fromkeys(o.task for o in outcomes))
     lines = [
         f"### Results · {meta['model']} via {meta['provider']} · {date}"
+        + (f" · split {meta['split']}" if "split" in meta else "")
         + (f" · {workers} runs at once" if workers > 1 else ""),
         "",
         f"Harness version: {meta['harness']}",

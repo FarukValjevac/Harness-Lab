@@ -1,0 +1,6 @@
+# Every hard task is in exactly one of `eval`, which whoever improves the harness may study, and `held-out`, of which
+# they only see the scores. The answers of held-out tasks (graders, solutions, setups) are in `held-out/`.
+# `tiny` is five tasks from `eval` for a quick check.
+eval = []
+held-out = []
+tiny = []

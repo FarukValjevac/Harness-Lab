@@ -20,7 +20,7 @@ from harness.config import CONFIG_FILE, Config, Part, Role, load_config
 from harness.cost import Spending
 from harness.evals import EvalStopped, Outcome, eval_dir, load_configs, run_eval, write_results
 from harness.gen import KINDS, GeneratedKind, NoCandidateError, NoProjectError, generate
-from harness.grading import Suite, load_suite
+from harness.grading import Split, Suite, load_suite
 from harness.job import Job, run_job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.models import MissingKeyError, role_model, session_models
@@ -60,10 +60,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="where traces are written, outside the workspace (default: runs/)",
     )
     ev = commands.add_parser("eval", help="run the task suite under several harness configurations")
-    ev.add_argument("--suite", type=Path, default=Path("practice/easy"), help="task suite (default: practice/easy/)")
+    ev.add_argument("--suite", type=Path, help="task suite (default: practice/easy/, with --split practice/hard/)")
     ev.add_argument("--configs", type=Path, default=Path("evals.toml"), help="configurations to compare")
     ev.add_argument("--only", default="", help="comma-separated config names, e.g. bare,full")
-    ev.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
+    chosen = ev.add_mutually_exclusive_group()
+    chosen.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
+    chosen.add_argument("--split", choices=get_args(Split), help="run only the tasks of this split")
     ev.add_argument("--repeat", type=int, default=1, help="runs per task and config")
     ev.add_argument("--workers", type=at_least_one, default=1, help="runs at the same time (default: 1)")
     ev.add_argument("--runs", type=Path, default=Path("runs"))
@@ -294,21 +296,34 @@ def evaluate(args: argparse.Namespace) -> int:
     def split(value: str) -> list[str] | None:
         return [v.strip() for v in value.split(",") if v.strip()] or None
 
-    paths = (args.suite, args.configs, args.runs, args.results)
+    suite_path = args.suite or Path("practice/hard" if args.split else "practice/easy")
+    paths = (suite_path, args.configs, args.runs, args.results)
     if (config := settings()) is None or any(in_a_job(path) for path in paths):
         return 2
-    suite = load_suite(args.suite)
+    try:
+        suite = load_suite(suite_path)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     try:
         configs = load_configs(args.configs, config.harness, split(args.only))
     except (OSError, ValueError) as exc:
         print_invalid(args.configs, exc)
         return 2
+    try:
+        tasks = suite.splits().get(args.split, []) if args.split else split(args.tasks)
+    except (OSError, ValueError) as exc:
+        print_invalid(suite.root / "splits.toml", exc)
+        return 2
+    if args.split and not tasks:
+        print(f"error: {suite.root / 'splits.toml'}: there are no tasks in {args.split}", file=sys.stderr)
+        return 2
     if (models := chat_models(config, {part for c in configs for part in c.harness.parts})) is None:
         return 2
     model, reviewer, screener = models
-    meta = run_meta(config, version_in_use(config, suite.workspace))
+    meta = run_meta(config, version_in_use(config, suite.workspace)) | ({"split": args.split} if args.split else {})
     out = eval_dir(args.runs, config.model().model)
-    print(f"{len(configs)} configs × {len(suite.tasks(split(args.tasks)))} tasks × {args.repeat} · traces in {out}")
+    print(f"{len(configs)} configs × {len(suite.tasks(tasks))} tasks × {args.repeat} · traces in {out}")
 
     def progress(o: Outcome) -> None:
         mark = "✓" if o.passed else "✗"
@@ -336,7 +351,7 @@ def evaluate(args: argparse.Namespace) -> int:
                 config,
                 model,
                 out,
-                split(args.tasks),
+                tasks,
                 args.repeat,
                 reviewer=reviewer,
                 screener=screener,
