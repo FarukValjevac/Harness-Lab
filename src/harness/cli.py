@@ -9,6 +9,7 @@ import sys
 import tempfile
 import traceback
 from collections.abc import Callable, Collection, Sequence
+from math import isfinite
 from pathlib import Path
 from typing import Any, get_args
 
@@ -38,6 +39,7 @@ from harness.purse import Cost
 from harness.repo import STATE_DIR, JobError, NotDiscardedError, user_identity
 from harness.results import Outcome, total, write_results
 from harness.rounds import Bench, Lab, RoundError, only_one
+from harness.study import Limit, load_models, study_text, unpriced, write_study
 from harness.task import SpecError, load_task
 from harness.tools.shell import STOP_SIGNALS, make_runner, stopped_once
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
@@ -47,6 +49,12 @@ from harness.versions import FIRST, diff, load_version, version_in_use, version_
 def at_least_one(value: str) -> int:
     if (number := int(value)) < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def positive(value: str) -> float:
+    if not isfinite(number := float(value)) or number <= 0:
+        raise argparse.ArgumentTypeError("must be above 0")
     return number
 
 
@@ -93,6 +101,18 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--workers", type=at_least_one, default=1, help="runs at the same time (default: 1)")
     ev.add_argument("--runs", type=Path, default=Path("runs"))
     ev.add_argument("--results", type=Path, default=Path("results"))
+    study = commands.add_parser("study", help="compare what each part adds under several worker models")
+    study.add_argument("--models", required=True, help="comma-separated names of models in the models file")
+    study.add_argument("--models-file", type=Path, default=Path("study.toml"), help="default: study.toml")
+    study.add_argument("--configs", type=Path, default=Path("evals.toml"), help="configurations to compare")
+    study.add_argument("--only", default="", help="comma-separated config names, e.g. full,no-guides")
+    study.add_argument("--split", choices=get_args(Split), default="held-out", help="default: held-out")
+    study.add_argument("--repeat", type=at_least_one, default=1, help="runs per task, config and model")
+    study.add_argument("--limit-usd", type=positive, help="stop before all runs together cost more")
+    study.add_argument("--workers", type=at_least_one, default=1, help="runs at the same time (default: 1)")
+    study.add_argument("--suite", type=Path, default=Path("practice/hard"))
+    study.add_argument("--runs", type=Path, default=Path("runs"))
+    study.add_argument("--results", type=Path, default=Path("results"))
     gen = commands.add_parser("gen-tasks", help="let a model write a candidate for a hard task")
     gen.add_argument("--kind", choices=KINDS, required=True, help="the kind of task, each testing one harness part")
     gen.add_argument("--seed", type=int, required=True, help="picks which rules of the project the task is about")
@@ -448,6 +468,106 @@ def evaluate(args: argparse.Namespace) -> int:
     )
 
 
+def run_study(args: argparse.Namespace) -> int:
+    paths = (args.suite, args.configs, args.models_file, args.runs, args.results)
+    if (config := settings()) is None or any(in_a_job(path) for path in paths):
+        return 2
+    names = list(dict.fromkeys(names_in(args.models) or []))
+    file = args.models_file
+    try:
+        found = load_models(file, names, config)
+        file = args.configs
+        configs = {name: load_configs(file, own.harness, names_in(args.only)) for name, own in found.items()}
+        file = args.suite
+        suite = load_suite(file)
+        tasks = suite.splits()[args.split]
+    except (OSError, ValueError) as exc:
+        print_invalid(file, exc)
+        return 2
+    if not names or not tasks or not all(configs.values()):
+        print("error: there is nothing to run: check --models, --only and --split", file=sys.stderr)
+        return 2
+    unknown = sorted({model for own in found.values() for model in unpriced(own)})
+    if unknown and args.limit_usd is not None:
+        print(f"error: --limit-usd needs a price in harness.toml for {', '.join(unknown)}", file=sys.stderr)
+        return 2
+    judged = has_references(suite, tasks)
+    if judged and "judge" not in config.models:
+        print("note: every model judges its own answers, as harness.toml has no [models.judge]")
+    models = {}
+    try:
+        for name, own in found.items():
+            parts = {part for c in configs[name] for part in c.harness.parts}
+            models[name] = (*session_models(own, parts), role_model(own, "judge") if judged else None)
+    except (MissingKeyError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    version = version_in_use(config, suite.workspace)
+    metas = {name: {**run_meta(own, version), "split": args.split} for name, own in found.items()}
+    outcomes: dict[str, list[Outcome]] = {name: [] for name in names}
+    finished: list[Outcome] = []
+    each = next(iter(configs.values()))
+    limit = Limit(args.limit_usd, len(names) * len(each) * len(tasks) * args.repeat, args.workers)
+    out = eval_dir(args.runs, "study")
+    print(f"{len(names)} models × {len(each)} configs × {len(tasks)} tasks × {args.repeat} · traces in {out}")
+
+    def count(outcome: Outcome) -> None:
+        finished.append(outcome)
+        show_run(outcome)
+        limit.add(outcome)
+
+    def work() -> None:
+        for name, (model, reviewer, screener, judge_model) in models.items():
+            print(name)
+            run_eval(
+                suite,
+                limit.for_run(configs[name]),
+                found[name],
+                model,
+                out / name,
+                tasks,
+                args.repeat,
+                reviewer=reviewer,
+                screener=screener,
+                judge_model=judge_model,
+                progress=count,
+                workers=args.workers,
+                outcomes=outcomes[name],
+                meta=metas[name],
+            )
+
+    def report(ending: str, nothing_finished: int) -> int:
+        if ending:
+            print(f"\n{ending}")
+        if not finished:
+            return nothing_finished
+        text = study_text(
+            each,
+            outcomes,
+            metas,
+            tasks=len(tasks),
+            repeat=args.repeat,
+            workers=args.workers,
+            ending=ending,
+            command=study_command(args, names),
+        )
+        print(f"\nresults: {write_study(text, names, args.results)}")
+        return 0
+
+    return until_stopped(work, report, finished, args.workers)
+
+
+def study_command(args: argparse.Namespace, names: list[str]) -> str:
+    """The command that repeats the study, without the paths."""
+    parts = ["harness study --models", ",".join(names), "--split", args.split, "--repeat", str(args.repeat)]
+    if args.only:
+        parts += ["--only", args.only]
+    if args.limit_usd is not None:
+        parts += ["--limit-usd", f"{args.limit_usd:g}"]
+    return " ".join([*parts, "--workers", str(args.workers)])
+
+
 def until_stopped(
     work: Callable[[], object], report: Callable[[str, int], int], finished: list[Outcome], workers: int
 ) -> int:
@@ -752,6 +872,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 130
     if args.command == "eval":
         return evaluate(args)
+    if args.command == "study":
+        return run_study(args)
     if args.command == "gen-tasks":
         return gen_task(args.kind, args.seed, args.generator, args.project, args.out)
     if args.command == "calibrate":

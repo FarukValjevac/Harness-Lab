@@ -1,0 +1,13 @@
+# Worker models for `harness study --models <names>`. A table has the settings of [models.worker] in harness.toml, and
+# can say how much the model reads at once (`context_tokens`). Everything else, also the other roles, is harness.toml's.
+# Give the judge a table there: without one, every model judges its own answers.
+
+[models.harness-coder]         # qwen2.5-coder:3b with 8192 tokens, see Modelfile
+model = "harness-coder"
+
+[models.haiku]                 # needs ANTHROPIC_API_KEY, and for --limit-usd its price in harness.toml
+provider = "anthropic"
+model = "claude-haiku-5-5"
+effort = "low"
+max_tokens = 16000
+context_tokens = 100000
