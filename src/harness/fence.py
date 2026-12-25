@@ -46,9 +46,10 @@ MINIMUM = (
     "src/harness/fence.py",
     "src/harness/improve.py",
     "src/harness/improver.py",
+    "src/harness/rounds.py",
     "src/harness/improve_code.py",
 )
-"""What the fence has to cover, whatever `improve.toml` says. The last three are names kept for later."""
+"""What the fence has to cover, whatever `improve.toml` says. The last one is a name kept for later."""
 OPEN_TABLES = {"harness", "instructions"}
 OPEN_MODEL_SETTINGS = {"model", "temperature", "effort", "max_tokens"}
 """What a proposal may change: these tables of `harness.toml` and, for an allowed role, these settings."""

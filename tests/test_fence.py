@@ -12,7 +12,7 @@ from harness.parts.tools import problems
 ROOT = Path(__file__).parent.parent
 SETTINGS = load_settings()
 TEXT = (ROOT / "improve.toml").read_text()
-LATER = {"src/harness/improve.py", "src/harness/improver.py", "src/harness/improve_code.py"}
+LATER = {"src/harness/improve_code.py"}
 
 
 def rejected(tmp_path: Path, old: str, new: str) -> list[str]:

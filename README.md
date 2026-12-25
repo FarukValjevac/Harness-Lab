@@ -108,6 +108,7 @@ The first command in the sandbox builds a small Docker image with pytest, ruff, 
 | `harness trace RUN_DIR` | Prints a one-line summary of a trace and turns it into one HTML page. |
 | `harness calibrate [--tasks …] [--repeat N] [--split eval\|held-out]` | Runs the candidates without the harness on the worker's model, three times each unless `--repeat` says otherwise. Those that the model fails in most runs join the hard tasks; [DATA.md](DATA.md) gets the outcome of every candidate that had all its runs. |
 | `harness lessons [RUNS_DIR] [--workspace W]` | Writes `failures.md` and proposes rules for repeated failures. |
+| `harness improve [--approve ID \| --reject ID "reason" \| --stop \| --status]` | Work in progress: lets the `improver` model study failed runs of the hard tasks and propose a better [version](docs/HARNESS.md#rounds-of-improvement). Every proposal waits for your approval, then code measures it and keeps it or rolls it back. |
 | `harness versions [v001 v002]` | Lists the harness's [versions](docs/HARNESS.md#versions) with what changed and who approved it. With two names it shows the diff between them. |
 
 ## Models

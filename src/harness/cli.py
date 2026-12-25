@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import getpass
 import os
 import signal
 import sys
@@ -18,19 +19,22 @@ from pydantic import ValidationError
 
 from harness import __version__
 from harness.calibrate import Calibration, Place, calibrations, settle, unusable
-from harness.config import CONFIG_FILE, Config, Part, Role, load_config
+from harness.config import CONFIG_FILE, Config, Part, Role, load_config, parse_config
 from harness.cost import Spending
 from harness.evals import EvalStopped, eval_dir, load_configs, run_eval
+from harness.fence import load_settings
 from harness.gen import KINDS, GeneratedKind, NoCandidateError, NoProjectError, generate
 from harness.grading import Split, Suite, load_suite
+from harness.improve import Decision, Status, Steps, go_on, status, stop
 from harness.job import Job, run_job
 from harness.langfuse import Langfuse, connect
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.models import MissingKeyError, role_model, session_models
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import SandboxError, ToolError, problems
-from harness.repo import STATE_DIR, JobError, NotDiscardedError
+from harness.repo import STATE_DIR, JobError, NotDiscardedError, git
 from harness.results import Outcome, total, write_results
+from harness.rounds import Bench, Lab, RoundError, only_one
 from harness.task import SpecError, load_task
 from harness.tools.shell import STOP_SIGNALS, make_runner, stopped_once
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
@@ -47,6 +51,12 @@ def at_least_two(value: str) -> int:
     if (number := int(value)) < 2:
         raise argparse.ArgumentTypeError("must be at least 2: one run can be luck")
     return number
+
+
+def some_text(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must not be empty: name the proposal and, to reject it, say why")
+    return value.strip()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -104,6 +114,20 @@ def build_parser() -> argparse.ArgumentParser:
     lessons.add_argument("--min-runs", type=int, default=2, help="propose a rule after this many failing runs")
     versions = commands.add_parser("versions", help="list the harness's versions, or show what changed between two")
     versions.add_argument("names", nargs="*", metavar="VERSION", help="two versions to compare, e.g. v001 v002")
+    imp = commands.add_parser("improve", help="let a model propose a better version, and measure it once you approve")
+    answer = imp.add_mutually_exclusive_group()
+    answer.add_argument("--approve", metavar="ID", type=some_text, help="approve the proposal with this id, and go on")
+    answer.add_argument(
+        "--reject", nargs=2, metavar=("ID", "REASON"), type=some_text, help="send it back with your reason"
+    )
+    answer.add_argument("--stop", action="store_true", help="end the round; without a verdict nothing changes")
+    answer.add_argument("--status", action="store_true", help="show where the round stands")
+    imp.add_argument(
+        "--study",
+        choices=("eval", "tiny"),
+        default="eval",
+        help="the split it may study in a new round (default: eval)",
+    )
     trace = commands.add_parser("trace", help="turn a run's trace into one HTML page")
     trace.add_argument("path", type=Path, help="a run directory or its trace.jsonl")
     return parser
@@ -599,6 +623,77 @@ def show_versions(names: list[str]) -> int:
     return 0
 
 
+def improve(args: argparse.Namespace, lab: Lab) -> int:
+    if in_a_job(lab.root):
+        return 2
+    workers = 1
+    if not (args.stop or args.status):  # these two work whatever is in the files
+        file = lab.root / "improve.toml"
+        try:
+            workers = load_settings(file).round.workers
+            file = lab.settings
+            parse_config(file.read_text(), env={})  # in a round only the file counts, as it is what gets measured
+        except (OSError, ValueError) as exc:
+            print_invalid(file, exc)
+            return 2
+    bench = Bench(lab, lab.round_folder().name, eval_models, workers, show_run)
+    steps = Steps(lab, bench, lambda config: role_model(config, "improver"), args.study, console)
+    try:
+        if args.status:
+            show_round(status(steps))
+            return 0
+        with only_one(lab.runs), stopped_once():
+            if args.stop:
+                found = stop(steps)
+                print(f"{found.round} is over: {found.state['ended']}")
+                return 0
+            decision = None
+            if args.approve or args.reject:
+                proposal, reason = args.reject or (args.approve, "")
+                decision = Decision(proposal, bool(args.approve), person(lab.root), reason)
+            show_round(go_on(steps, decision))
+        return 0
+    except KeyboardInterrupt:
+        print("\nstopped; go on with: harness improve", file=sys.stderr)
+        sys.stdout.flush()
+        os._exit(130)  # Python itself would wait for the threads that are still in a model call
+    except (EvalStopped, ModelError, RoundError, JobError, MissingKeyError, SandboxError, ValueError) as exc:
+        print(f"error: {exc}\nThe round stays where it is; go on with: harness improve", file=sys.stderr)
+        return 1
+
+
+def eval_models(config: Config) -> dict[str, BaseChatModel | None]:
+    model, reviewer, screener = session_models(config, config.harness.parts)
+    return {"model": model, "reviewer": reviewer, "screener": screener, "judge_model": role_model(config, "judge")}
+
+
+def person(root: Path) -> str:
+    """Whose decision it is, as git knows them."""
+    return git(root, "config", "user.name").stdout.strip() or getpass.getuser()
+
+
+def show_round(found: Status | None) -> None:
+    if not found:
+        print("no round in progress; start one with: harness improve")
+        return
+    state = found.state
+    print(f"\n{found.round} · started {state['started']} with {state['version']} · recipe {state['recipe']}")
+    if (tried := state["tried"]) and (result := state["verdict"]):
+        print(f"{tried['name']} was {'kept' if result['kept'] else 'rolled back'}: {'; '.join(result['reasons'])}")
+    elif tried:
+        print(f"{tried['name']} is approved and not measured yet")
+    if found.waiting:
+        proposal = found.waiting["id"]
+        print(f"\nThe improver proposes {found.waiting['what']}.\n\n{found.waiting['text']}\n")
+        print(
+            f'Nothing happens until you decide: harness improve --approve {proposal}, or --reject {proposal} "<reason>"'
+        )
+    elif state["ended"]:
+        print(f"the round is over: {state['ended']}")
+    else:
+        print("go on with: harness improve")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)  # show progress live, also when piped to a file
@@ -626,6 +721,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return calibrate(args)
     if args.command == "lessons":
         return learn(args.runs, args.workspace, args.min_runs)
+    if args.command == "improve":
+        return improve(args, Lab())
     if args.command == "versions":
         return show_versions(args.names)
     if args.command == "trace":

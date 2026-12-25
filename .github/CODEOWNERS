@@ -32,4 +32,5 @@
 /src/harness/fence.py @FarukValjevac
 /src/harness/improve.py @FarukValjevac
 /src/harness/improver.py @FarukValjevac
+/src/harness/rounds.py @FarukValjevac
 /src/harness/improve_code.py @FarukValjevac

@@ -167,7 +167,7 @@ v1's `lessons.py` (failures in, proposed `AGENTS.md` rules out, a person accepts
    their traces and grader output, earlier rounds, the objectives, noise and tolerances, what is left of the
    spending limit and the allowed models. From `held-out` it gets scores only.
 3. **Propose.** It proposes a new version with its reason. The round pauses (a LangGraph interrupt) and shows the
-   diff. A person approves or rejects it with `harness improve --approve` or `--reject "reason"`. A rejection goes
+   diff. A person approves or rejects it with `harness improve --approve ID` or `--reject ID "reason"`. A rejection goes
    back to the improver with the reason. A proposal that touches the fence or names a model outside the allowed
    list goes back without reaching the person.
 4. **Evaluate** the new version once on `eval` and twice on `held-out`.
