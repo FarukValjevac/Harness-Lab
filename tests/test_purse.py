@@ -103,7 +103,8 @@ def test_without_an_old_price_an_estimate_goes_by_the_tokens(lab: Lab, model: st
     new = config("big", prices + "[prices.big]\ninput = 3\noutput = 20\n")
     assert Purse(lab, DOLLARS).estimate(new, 2) == pytest.approx(2 * 10_000 * 20 / 1_000_000)
     ran(lab, "b", 0.0, model=model, tokens=None)
-    assert Purse(lab, DOLLARS).estimate(config("no-price", prices), 1) is None
+    unknown = parse_config('[models.worker]\nprovider = "anthropic"\nmodel = "no-price"\n', env={})
+    assert Purse(lab, DOLLARS).estimate(unknown, 1) is None
 
 
 def test_an_estimate_counts_a_dearer_reviewer(lab: Lab) -> None:
