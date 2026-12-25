@@ -7,9 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from langchain_core.exceptions import ModelError
 from langchain_core.messages import AIMessage
 from langchain_core.messages.tool import invalid_tool_call
-from scripted import ScriptedModel, call, say
+from scripted import ScriptedModel, Step, call, say
 
 from harness import __version__
 from harness.cli import main
@@ -47,15 +48,15 @@ def ping_with(monkeypatch: pytest.MonkeyPatch, *replies: AIMessage) -> ScriptedM
 def test_ping_passes_when_the_model_calls_the_tool(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    ping_with(monkeypatch, say("OK"), call("add", a=2, b=3))
+    ping_with(monkeypatch, call("add", a=2, b=3))
     assert main(["ping"]) == 0
-    assert "tool calls: ✓" in capsys.readouterr().out
+    assert capsys.readouterr().out == "worker · ollama · harness-coder: ✓\n"
 
 
 def test_ping_fails_when_the_model_answers_in_text(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    ping_with(monkeypatch, say("OK"), say("2 + 3 = 5"))
+    ping_with(monkeypatch, say("2 + 3 = 5"))
     assert main(["ping"]) == 1
     err = capsys.readouterr().err
     assert "answered in text" in err and "2 + 3 = 5" in err
@@ -65,14 +66,97 @@ def test_ping_fails_on_unusable_tool_arguments(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     broken = AIMessage("", invalid_tool_calls=[invalid_tool_call(name="add", args="{a: 2", id="c1", error=None)])
-    ping_with(monkeypatch, say("OK"), broken)
+    ping_with(monkeypatch, broken)
     assert main(["ping"]) == 1
     assert "unusable arguments" in capsys.readouterr().err
 
 
 def test_ping_accepts_a_tool_call_written_as_text(monkeypatch: pytest.MonkeyPatch) -> None:
-    ping_with(monkeypatch, say("OK"), say('{"name": "add", "arguments": {"a": 2, "b": 3}}'))
+    ping_with(monkeypatch, say('{"name": "add", "arguments": {"a": 2, "b": 3}}'))
     assert main(["ping"]) == 0
+
+
+def ping_roles(monkeypatch: pytest.MonkeyPatch, **steps: Step) -> None:
+    """Every role gets a hosted model named after it, which answers with the role's step."""
+    models = {role: {"provider": "openrouter", "model": f"{role}-model"} for role in steps}
+    config = Config.model_validate({"models": models})
+    scripts = {f"{role}-model": [step] for role, step in steps.items()}
+    monkeypatch.setattr("harness.cli.load_config", lambda: config)
+    monkeypatch.setattr("harness.models.chat_model", lambda table, _: ScriptedModel(scripts[table.model]))
+
+
+def test_ping_prints_one_line_per_configured_role(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ping_roles(monkeypatch, worker=call("add", a=2, b=3), reviewer=call("add", a=2, b=3))
+    assert main(["ping"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "worker · openrouter · worker-model: ✓",
+        "reviewer · openrouter · reviewer-model: ✓",
+    ]
+
+
+def test_ping_checks_every_role_after_one_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ping_roles(
+        monkeypatch,
+        worker=ModelError("cannot reach\nthe server"),
+        reviewer=say("5"),
+        judge=say("five"),
+        screener=call("add", a=2, b=3),
+    )
+    assert main(["ping"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "screener · openrouter · screener-model: ✓\n"
+    worker, reviewer, judge, hint = err.splitlines()
+    assert worker == "worker · openrouter · worker-model: ✗ cannot reach the server"
+    assert reviewer.startswith("reviewer · openrouter · reviewer-model: ✗ the model answered in text")
+    assert judge.startswith("judge · openrouter · judge-model: ✗ the model answered in text")
+    assert "supports tool calling" in hint
+
+
+def test_ping_checks_the_other_roles_when_a_model_cannot_be_built(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    (ws.parent / "harness.toml").write_text(
+        '[models.worker]\nprovider = "openai-compatible"\nmodel = "a"\n'
+        '[models.judge]\nprovider = "openai-compatible"\nmodel = "b"\nbase_url = "http://host:port/v1"\n' + REVIEWER
+    )
+    assert main(["ping"]) == 1
+    worker, judge, reviewer = capsys.readouterr().err.splitlines()
+    assert worker == "worker · openai-compatible · a: ✗ provider 'openai-compatible' needs base_url"
+    assert judge == "judge · openai-compatible · b: ✗ Invalid port: 'port'"
+    assert reviewer.startswith("reviewer · anthropic · claude-x: ✗") and "set ANTHROPIC_API_KEY" in reviewer
+
+
+CUT_KEY = "sk-" + "a1" * 20
+"""A provider's long error is cut, and may end in the middle of the key."""
+
+
+@pytest.mark.parametrize(
+    ("key", "error", "shown"),
+    [
+        ("made-up-key\n", "HTTP 401: made-up-key is not valid", "HTTP 401: [redacted] is not valid"),
+        (f"{CUT_KEY}-end", f"HTTP 401: no access for {CUT_KEY}", "HTTP 401: no access for [redacted]"),
+    ],
+)
+def test_ping_never_prints_a_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], key: str, error: str, shown: str
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", key)
+    ping_roles(monkeypatch, worker=ModelError(error))
+    assert main(["ping"]) == 1
+    assert capsys.readouterr().err == f"worker · openrouter · worker-model: ✗ {shown}\n"
+
+
+def test_ping_names_an_error_without_a_text(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ping_roles(monkeypatch, worker=ModelError())
+    assert main(["ping"]) == 1
+    assert capsys.readouterr().err.endswith("✗ ModelError\n")
 
 
 @pytest.mark.parametrize("command", [["ping"], EVAL, ["run", "ws", "--task", "task.toml"]], ids=lambda c: c[0])
@@ -340,7 +424,7 @@ def test_nothing_is_written_to_the_folder_of_a_job(
 def test_settings_are_read_again_once_the_job_state_is_removed(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     Job(ws).start([load_task(ws.parent / "task.toml")])
     monkeypatch.chdir(ws)
-    replies = [say("OK"), call("add", a=2, b=3)]
+    replies = [call("add", a=2, b=3)]
     use_model(monkeypatch, lambda: ScriptedModel(list(replies)))
     assert main(["ping"]) == 0  # no harness.toml: nothing is read from here
     (ws / "harness.toml").touch()

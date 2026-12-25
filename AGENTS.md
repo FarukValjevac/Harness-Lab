@@ -26,7 +26,7 @@ Read these before you plan or change anything; open the others when the work tou
 | All tests (no model, no network) | `uv run pytest` |
 | Tests as CI (without Docker) | `uv run pytest -m "not docker"` |
 | One test file / one test | `uv run pytest tests/test_grading.py` / `uv run pytest tests/test_grading.py::<name>` |
-| Model reachable and can call tools | `uv run harness ping` (needs Ollama or a hosted API) |
+| Each role's model reachable and can call tools | `uv run harness ping` (needs Ollama or a hosted API) |
 
 ## Layout
 
