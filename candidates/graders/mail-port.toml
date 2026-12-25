@@ -1,7 +1,7 @@
 facts = [
   ["2595"],
   ["8314"],
-  ["discouraged"],
+  ["discouraged", "separate port"],
   ["implicit tls"],
   ["993"],
   ["updates"],

@@ -37,6 +37,12 @@ def test_html_to_text_keeps_content_only() -> None:
     assert text == "Ada Lovelace\n\nAda wrote the first program.\n\nShe worked with Babbage."
 
 
+def test_a_sentence_goes_on_over_a_printed_page_break() -> None:
+    foot, head = "Doe        Informational        [Page 3]", "RFC 4329    Scripting Media Types    April 2006"
+    page = f"   It marks them\n\n\n\n{foot}\n\x0c\n{head}\n\n\n   as obsolete.\n\n   See [Page 4]."
+    assert html_to_text(page)[1] == "It marks them\nas obsolete.\n\n See [Page 4]."
+
+
 def test_search_wikipedia() -> None:
     assert run(PageCache(), "search_wikipedia", query="first programmer") == (
         "- Ada Lovelace — https://en.wikipedia.org/wiki/Ada_Lovelace\n  first computer programmer"

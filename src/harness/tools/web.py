@@ -49,6 +49,10 @@ class PageCache:
         return {url: page.text for url, page in self.pages.items()}
 
 
+PAGE_BREAK = re.compile(r"\s*\n[^\n]*\[Page \d+\]\s*\n\s*(RFC \d+[^\n]*\n\s*)?")
+"""The foot of one printed page and the head of the next, which older RFCs have in the middle of a sentence."""
+
+
 class _TextExtractor(HTMLParser):
     SKIP = frozenset({"script", "style", "noscript", "svg", "head", "nav", "footer", "form"})
     BLOCK = frozenset({"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "section", "article", "blockquote"})
@@ -87,7 +91,7 @@ def html_to_text(html: str) -> tuple[str, str]:
     parser = _TextExtractor()
     parser.feed(html)
     text = re.sub(r"[ \t\r\f\v]+", " ", "".join(parser.parts))
-    text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
+    text = re.sub(r"\n\s*\n+", "\n\n", PAGE_BREAK.sub("\n", text)).strip()
     return parser.title.strip(), text
 
 
