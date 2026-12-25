@@ -120,6 +120,13 @@ def test_emits_events() -> None:
     assert events == ["start", "model", "tool", "model", "stop"]
 
 
+def test_a_run_that_ends_before_its_first_call_has_a_start_too() -> None:
+    events: list[tuple[str, dict[str, Any]]] = []
+    run([say("5")], parts=[Budget(0)], emit=lambda name, data: events.append((name, data)))
+    assert [name for name, _ in events] == ["start", "stop"]
+    assert events[0][1]["model"] == "fake" and events[0][1]["task"] and events[0][1]["system"]
+
+
 def test_repeating_a_failing_call_triggers_a_change_of_approach() -> None:
     result, model = run([call("add", a=-1, b=1), call("add", a=-1, b=1), call("add", a=2, b=3), say("5")])
     assert result.ok

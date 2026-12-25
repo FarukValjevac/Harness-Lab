@@ -118,18 +118,23 @@ class Trace(AgentMiddleware[Any, Any, Any]):
 
 
 class TraceStart(AgentMiddleware[Any, Any, Any]):
-    """Reports the start of the run with the system prompt as the model reads it. Belongs last in the list."""
+    """Reports the start of the run, once, with the system prompt as the model reads it. Belongs last in the list."""
 
     def __init__(self, emit: Emit, task: str) -> None:
         super().__init__()
         self.emit = emit
         self.task = task
+        self.started = False
+
+    def report(self, system: str | None, model: BaseChatModel) -> None:
+        if not self.started:
+            self.started = True
+            self.emit("start", {"system": system, "task": self.task, "model": model.name})
 
     def wrap_model_call(
         self, request: ModelRequest[Any], handler: Callable[[ModelRequest[Any]], ModelResponse[Any]]
     ) -> ModelResponse[Any]:
-        if not steps(request.messages):
-            self.emit("start", {"system": request.system_prompt, "task": self.task, "model": request.model.name})
+        self.report(request.system_prompt, request.model)
         return handler(request)
 
 
@@ -210,6 +215,7 @@ def run_agent(
 
     `spending` records the agent's own calls.
     """
+    start = TraceStart(emit, task)
     # `before_model` runs in this order and `after_model` in reverse; around a model or tool call, the first one is
     # the outermost
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
@@ -220,7 +226,7 @@ def run_agent(
         *parts,
         ToolRepair(),
         EmptyReply(),
-        TraceStart(emit, task),
+        start,
     ]
     middleware.insert(0, ToolsInOrder(tools, middleware))  # the tools run once every part has seen the reply
     agent = create_agent(model, system_prompt=system, middleware=middleware)
@@ -243,6 +249,7 @@ def run_agent(
         state["messages"],
         state.get("last_feedback", ""),
     )
+    start.report(system, model)  # a part may end the run before the first call
     emit("stop", {"status": result.status, "reason": result.reason, "steps": result.steps})
     return result
 
