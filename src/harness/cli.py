@@ -385,7 +385,8 @@ def show_versions(names: list[str]) -> int:
     if not names:
         for version in all_versions():
             record = version.record
-            print(f"{version.name} · {record.when} · approved by {record.approved_by} · {record.changed}")
+            approval = f"approved by {record.approved_by}" if record.approved_by else "not approved"
+            print(f"{version.name} · {record.when} · {approval} · {record.changed}")
         return 0
     if len(names) != 2:
         print("error: name two versions to compare, or none to list them all", file=sys.stderr)

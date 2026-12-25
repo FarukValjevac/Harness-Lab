@@ -26,7 +26,8 @@ class Record(Strict):
     changed: str
     why: str
     proposed_by: str
-    approved_by: str
+    approved_by: str | None = None
+    """None while nobody has approved it."""
     when: date
     based_on: str | None = None
 
@@ -68,17 +69,19 @@ def diff(old: str, new: str) -> str:
 
 
 def version_in_use(config: Config, workspace: Path) -> str:
-    """The version with these settings and this workspace's `AGENTS.md`, else the commit of harness-lab.
-
-    Without a repository, as in an installed package, it is the package's version.
-    """
+    """The version with these settings and this workspace's `AGENTS.md`, if there is one, and the code it ran with."""
     ws = Workspace(workspace)
     agents_md = ws.root / "AGENTS.md"
     if ws.contains(agents_md) and agents_md.is_file():
         rules = agents_md.read_text(errors="replace")
         for version in all_versions():
             if (version.config, version.rules) == (config, rules):
-                return version.name
+                return f"{version.name} at {code_version()}"
+    return code_version()
+
+
+def code_version() -> str:
+    """The commit of harness-lab. Without a repository, as in an installed package, it is the package's version."""
     if not owns_repo(CHECKOUT):
         return __version__
     commit = git(CHECKOUT, "rev-parse", "--short", "HEAD").stdout.strip()

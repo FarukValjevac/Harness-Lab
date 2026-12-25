@@ -11,7 +11,7 @@ from harness.config import Config, load_config
 from harness.evals import Outcome
 from harness.repo import JobError, commit, ensure_repo, git, last_commit
 from harness.trace import read_trace
-from harness.versions import all_versions, diff, load_version, version_in_use
+from harness.versions import all_versions, code_version, diff, load_version, version_in_use
 
 ROOT = Path(__file__).parent.parent
 HARD = ROOT / "practice/hard/workspace"
@@ -41,7 +41,7 @@ def test_version_1_is_todays_configuration() -> None:
     first = load_version("v001")
     assert first.config == TODAY
     assert first.rules == (HARD / "AGENTS.md").read_text()
-    assert version_in_use(TODAY, HARD) == "v001"
+    assert version_in_use(TODAY, HARD) == f"v001 at {code_version()}"
 
 
 def test_every_version_in_the_repository_loads_and_says_who_approved_it() -> None:
@@ -60,10 +60,17 @@ def test_diff_shows_what_changed_in_every_file(checkout: Path) -> None:
     assert diff("v001", "v001") == ""
 
 
+def test_a_version_that_waits_for_approval_is_listed_as_such(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    record = checkout / "versions/v002/version.toml"
+    record.write_text(record.read_text().replace('approved_by = "Ada"\n', ""))
+    assert main(["versions"]) == 0
+    assert "v002 · 2027-01-02 · not approved · More steps." in capsys.readouterr().out
+
+
 def test_the_version_in_use_has_the_same_settings_and_rules(checkout: Path) -> None:
     second = checkout / "versions/v002"
     config = load_config(second / "harness.toml", env={})
-    assert version_in_use(config, second) == "v002"
+    assert version_in_use(config, second) == f"v002 at {__version__}"
     assert version_in_use(TODAY, second) == __version__  # its rules with other settings
     assert version_in_use(config, checkout / "versions/v001") == __version__
     assert version_in_use(config, checkout) == __version__  # no AGENTS.md
@@ -131,8 +138,8 @@ def test_an_eval_records_the_version_in_its_results_and_traces(in_lab: Path, mon
     monkeypatch.setattr("harness.cli.run_eval", finish)
     assert main(["eval", "--suite", "suite", "--configs", str(ROOT / "evals.toml"), "--only", "bare"]) == 0
     [results] = (in_lab / "results").iterdir()
-    assert "\nHarness version: v001\n" in results.read_text()
-    assert [meta["harness"] for meta in metas] == ["v001"]
+    assert f"\nHarness version: v001 at {code_version()}\n" in results.read_text()
+    assert [meta["harness"] for meta in metas] == [f"v001 at {code_version()}"]
 
 
 def test_a_run_records_the_version_in_its_trace(in_lab: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -140,7 +147,7 @@ def test_a_run_records_the_version_in_its_trace(in_lab: Path, monkeypatch: pytes
     main(["run", "suite/workspace", "--task", "suite/tasks/one.toml"])
     [trace] = in_lab.glob("runs/*/trace.jsonl")
     start = read_trace(trace)[0]
-    assert start["harness"] == "v001"
+    assert start["harness"] == f"v001 at {code_version()}"
     assert start["roles"]["judge"] == {
         "provider": "ollama",
         "model": "harness-coder",

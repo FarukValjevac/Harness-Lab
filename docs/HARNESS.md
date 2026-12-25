@@ -164,22 +164,19 @@ A version is a folder in [`versions/`](../versions):
 
 - `harness.toml`: the settings;
 - `AGENTS.md`: the rules the worker reads in the hard practice project;
-- `version.toml`: what changed, why, who proposed and approved it, when, and the version it is based on, if any.
+- `version.toml`: what changed, why, who proposed it, who approved it (missing until somebody has), when, and the
+  version it is based on, if any.
 
 `harness versions` lists them, and `harness versions v001 v002` shows what changed between two. `v001` is where versions
 began. [`recipes/`](../recipes) holds how an improver finds the next one; `r001.md` is what `harness lessons` does, in
 words.
 
 Every results file and the first event of every trace name the harness version and, for each role, the provider, model
-and endpoint. A user name, password or query in an endpoint is left out. The version is:
-
-- the name of the version in use, if its settings and its `AGENTS.md` are exactly those of the run. Settings from
-  environment variables count, and in an eval it is the settings before a configuration in `evals.toml` drops
-  anything;
-- otherwise the git commit of harness-lab, with `+ uncommitted changes` if there are any outside `results/`;
-- without a git repository, the version of the package.
-
-A name says which settings and rules a run had, not which code: the code is that of the checkout.
+and endpoint. A user name, password or query in an endpoint is left out. The version is the git commit of harness-lab,
+with `+ uncommitted changes` if there are any outside `results/`, or the version of the package without a repository. If
+the settings and the `AGENTS.md` of the run are exactly those of a version, its name stands in front: `v001 at 1a2b3c4`.
+Settings from environment variables count, and in an eval it is the settings before a configuration in `evals.toml` drops
+anything.
 
 ## Untrusted text
 
