@@ -1,6 +1,6 @@
 # Results
 
-> **WIP (work in progress):** the final results are still to come. The tables on this page are from early, small runs, and later runs don't confirm them yet. The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness, and most runs with the harness ended at the time or step limit. Stronger models pass almost all of these tasks without the harness too. Tests with harder tasks are under way.
+> **WIP (work in progress):** the final results are still to come. The tables on this page are from early, small runs, and later runs don't confirm them yet. The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness, and most runs with the harness ended at the time or step limit. Stronger models pass almost all of these tasks without the harness too. A first small run on harder tasks shows no clear difference between the configurations. More runs are to come.
 
 Results are written by `harness eval` to this folder. Each file names the model and provider, the harness version and, in a table of roles, the provider, model and endpoint of every role (files from before versions existed name only the model and provider); it shows the averages per run with their noise ([how to read them](../docs/HARNESS.md#running-an-eval); older files have fewer measures, count only the worker's tokens and have no noise) and how many attempts a task had (`max_attempts`; the tables without that column had one), and every trace starts with the same version, providers, models and endpoints, so results from hosted models stay comparable when a model name later points elsewhere. The run of 29 November 2026 ([`2026-11-29-harness-coder-bare+full.md`](2026-11-29-harness-coder-bare+full.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
 
@@ -49,7 +49,18 @@ Each configuration is the full harness with one part removed ([`2026-11-30-harne
 - *How it does on new tasks.* These 4 tasks are the ones the first eval run exposed problems on, and the harness was fixed against them ([#43](https://github.com/FarukValjevac/Harness-Lab/issues/43)). Later runs covered all 12 tasks in the suite and don't confirm the early result yet.
 - *How stable it is.* Each task ran once, and the full harness averaged 7.9 minutes against an 8-minute limit per session, so some passes were close to timing out. In later runs on slower machines, each task ran three times and most runs with the harness ended at the time or step limit.
 - *A fair research comparison.* In the runs above, the model without guides was never told the `Sources:` answer format that the grader requires, so bare research failed on format, whatever the model knew. Runs from now on name the format in every research task, in every configuration; the results above are unchanged.
-- *Whether the harness matters more than the model.* The tables above cover one model. Later runs with stronger models pass almost all of these tasks without the harness, so the tasks are too easy to tell. That needs harder tasks, which are under way.
+- *Whether the harness matters more than the model.* The tables above cover one model. Later runs with stronger models pass almost all of these tasks without the harness, so the tasks are too easy to tell. That needs harder tasks, like those of the [first run on hard tasks](#the-first-run-on-hard-tasks).
 - *How often the reviewer approved.* After two rejections the reviewer lets the work through. The hidden graders still decide pass or fail, but the runs above don't record how often that happened. Runs from now on do: each time is a `review_passthrough` event in the trace, and the *Pass-throughs* column counts them per configuration.
 
 To reproduce: `uv run harness eval --only bare,full --tasks fix-word-count,research-python,slugify,title-small-words`, and for the ablations `--only no-guides,no-checks,no-reviewer,no-reset` with the same tasks.
+
+## The first run on hard tasks
+
+**WIP:** a first small run; more are to come. Claude Haiku 5.5 with low effort on the five tasks of the split `tiny`, three runs of each per configuration, on a GitHub-hosted runner ([`2026-12-25-claude-haiku-5-5-bare+full+no-guides+no-checks+no-reviewer+no-reset.md`](2026-12-25-claude-haiku-5-5-bare+full+no-guides+no-checks+no-reviewer+no-reset.md)).
+
+- *No configuration stands out.* Every one passed fewer than half of its runs, and the differences are within the noise ([how to read it](../docs/HARNESS.md#running-an-eval)).
+- *Single tasks can't be compared yet.* With the full harness some tasks passed more often than without it and others less often. With three runs of each, that can be chance.
+- *The reviewer costs something.* The full harness cost more per run than the same harness without the reviewer, by more than the noise. Against the bare model the difference is too small to be sure.
+- *The tasks were picked with this model.* A task was kept only if the model failed at least two of three tries without the harness ([how](../DATA.md#the-hard-tasks)), so this says little about how often it fails in general.
+
+To reproduce: make `claude-haiku-5-5` the worker as in [docs/MODELS.md](../docs/MODELS.md#claude), with `effort = "low"`, `max_tokens = 16000`, `context_tokens = 100000`, `max_steps = 60`, `max_minutes = 15`, `max_dollars = 0.15` and the model's prices. Then run `uv run harness eval --split tiny --repeat 3 --workers 6`.
