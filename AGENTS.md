@@ -41,8 +41,9 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/trace.py`, `evals.py`, `grading.py`, `lessons.py`: traces, eval runner, hidden graders, lessons.
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,
   a chat model per role, the providers' clients, what each call cost, commands.
-- `practice/`: the eval suite: `workspace/` project, `tasks/`, hidden `graders/`, reference `solutions/`.
-  `hard/workspace/` is Lumen Collective, the project for v2's hard tasks: an environment and checks of its own.
+- `practice/easy/`: the eval suite, v1's tasks: `workspace/` project, `tasks/`, hidden `graders/`, reference
+  `solutions/`. Frozen byte for byte: never edit, add or remove a file there.
+- `practice/hard/workspace/`: Lumen Collective, the project for v2's hard tasks: an environment and checks of its own.
 - `DATA.md`: how the practice data was made and checked.
 - `harness.toml`: settings and the list of `parts` in use. `evals.toml`: the configurations an eval compares, each
   with the parts it drops.

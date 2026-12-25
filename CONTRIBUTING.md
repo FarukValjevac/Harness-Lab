@@ -56,22 +56,29 @@ Every pull request should include a test and keep the suite green.
 
 ## Practice tasks
 
-The eval suite lives in `practice/`: a small project (`practice/workspace/`), task specs (`practice/tasks/`), hidden
-graders (`practice/graders/`) and reference solutions (`practice/solutions/`). Adding a task needs no harness code.
-`practice/hard/workspace/` is the larger project for v2's hard tasks. It has its own environment: run its checks from its
-folder (`uv run ruff check`, `uv run ruff format --check`, `uv run mypy .`, `uv run pytest`). [DATA.md](DATA.md) says how
-it was made.
+The eval suite, `practice/easy/`, is v1's 12 tasks: a small project (`workspace/`), task specs (`tasks/`), hidden graders
+(`graders/`) and reference solutions (`solutions/`). It is frozen, so that v2 can be compared with v1's results: a test
+fails when any file in it is changed, added or removed.
+
+New tasks belong to the hard tier, on the larger project in `practice/hard/workspace/`. There are none yet; the issues of
+[US-14](https://github.com/FarukValjevac/Harness-Lab/issues/100) plan them. The project has its own environment: run its
+checks from its folder (`uv run ruff check`, `uv run ruff format --check`, `uv run mypy .`, `uv run pytest`).
+[DATA.md](DATA.md) says how the data was made.
+
+A task needs no harness code. The easy tasks show the format:
 
 - **A code task** is three files with the same id: `tasks/<id>.toml` (`id`, `goal`, `acceptance`),
   `graders/<id>.py` (hidden pytest tests the agent never sees) and `solutions/<id>.toml` (`[[edit]]` entries that
-  solve it). Copy `roman` as the example.
+  solve it). `roman` is an example.
 - **A research task** is `tasks/<id>.toml` with `kind = "research"` and `graders/<id>.toml` with the `facts` the
-  answer must contain. Copy `research-python`.
-- `tests/test_grading.py` checks every code task: its reference solution must pass its grader, and the untouched
-  workspace must fail it. For a research task, check by hand that the facts are on the cited public page. `uv run pytest tests/test_grading.py` is the quickest check.
+  answer must contain. `research-python` is an example.
+- `tests/test_grading.py` checks the easy code tasks, and every code task has to meet the same rule: its reference
+  solution must pass its grader, and the untouched workspace must fail it. For a research task, check by hand that the
+  facts are on the cited public page. `uv run pytest tests/test_grading.py` is the quickest check.
 
-Rules for every task: the acceptance criteria say what the graders check, without giving the tests away; the task is
-small enough for a 3B model in 25 steps; a research task has facts that are stable and on a public page.
+Rules for every task: the acceptance criteria say what the graders check, without giving the tests away; a research
+task has facts that are stable and on a public page. A hard task is one that a strong model without the harness fails
+in most runs.
 
 ## Eval results
 

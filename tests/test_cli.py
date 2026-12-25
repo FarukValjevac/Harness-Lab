@@ -17,6 +17,7 @@ from harness import __version__
 from harness.cli import main
 from harness.config import Config, HarnessConfig
 from harness.evals import EvalStopped
+from harness.grading import Suite
 from harness.job import Job, JobSummary, run_job
 from harness.models import Unavailable
 from harness.parts.tools import SandboxError
@@ -25,7 +26,7 @@ from harness.task import load_task
 from harness.tools.shell import LocalRunner, Outcome
 
 ROOT = Path(__file__).parent.parent
-EVAL = ["eval", "--suite", str(ROOT / "practice"), "--configs", str(ROOT / "evals.toml")]
+EVAL = ["eval", "--suite", str(ROOT / "practice/easy"), "--configs", str(ROOT / "evals.toml")]
 
 
 def test_help_runs(capsys: pytest.CaptureFixture[str]) -> None:
@@ -238,6 +239,17 @@ def test_the_reviewers_table_names_its_model(
     monkeypatch.setattr(f"harness.cli.{runs}", start)
     with pytest.raises(Started, match="claude-x"):
         main(command)
+
+
+def test_eval_runs_the_easy_tasks_by_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def start(suite: Suite, *_: Any, **__: Any) -> None:
+        assert suite.root == Path("practice/easy") and len(suite.tasks()) == 12
+        raise EvalStopped("started")
+
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setattr("harness.cli.load_config", Config)
+    monkeypatch.setattr("harness.cli.run_eval", start)
+    assert main(["eval", "--runs", str(tmp_path), "--results", str(tmp_path)]) == 1
 
 
 @pytest.mark.parametrize("command", [["run", "ws", "--task", "task.toml"], [*EVAL, "--only", "bare"]])
