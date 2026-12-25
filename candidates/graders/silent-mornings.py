@@ -10,6 +10,7 @@ from hypothesis import strategies as st
 from lumen.metering import MeterBook, Net, Reading, net_of
 from tests.samples import at, member
 
+
 ROOT = Path(__file__).parent.parent
 
 
@@ -19,18 +20,8 @@ def suite_notices(tmp_path: Path, test_file: str, module: str, bug: str) -> bool
     shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".*", "__pycache__", "*hidden*"))
     source = copy / f"src/lumen/{module}.py"
     source.write_text(source.read_text() + "\n\n" + bug)
-    command = [
-        sys.executable,
-        "-m",
-        "pytest",
-        "-q",
-        "-x",
-        "-p",
-        "no:cacheprovider",
-        f"tests/{test_file}",
-    ]
+    command = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", f"tests/{test_file}"]
     return subprocess.run(command, cwd=copy, capture_output=True, timeout=120).returncode == 1
-
 
 DAY = date(2026, 3, 3)
 
@@ -43,9 +34,7 @@ def test_only_less_than_10_wh_is_a_crumb(produced: int, used: int) -> None:
 
 @given(st.dictionaries(st.integers(0, 95), st.integers(1, 500), min_size=1, max_size=6))
 def test_missing_readings(used: dict[int, int]) -> None:
-    book = MeterBook(
-        [member("ada")], [Reading("ada", at(DAY, slot), 0, wh) for slot, wh in used.items()]
-    )
+    book = MeterBook([member("ada")], [Reading("ada", at(DAY, slot), 0, wh) for slot, wh in used.items()])
     expected = [used[max((s for s in used if s <= slot), default=min(used))] for slot in range(96)]
     assert [net.need for net in book.day_of("ada", DAY)] == expected
 

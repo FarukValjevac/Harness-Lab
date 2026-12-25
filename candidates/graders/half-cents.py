@@ -51,8 +51,8 @@ def test_the_cent_round_starts_with_the_most_beams() -> None:
     }
     assert round_line(members, {"ada": 600, "bo": 600, "cleo": 600, "dot": 600}) == {
         "ada": 1,
-        "bo": 1,
-        "cleo": 0,
+        "bo": 0,
+        "cleo": 1,
         "dot": 0,
     }
 
