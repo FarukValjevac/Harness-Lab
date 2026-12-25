@@ -4,6 +4,7 @@ A round is a LangGraph graph: measure the version in use, then let the improver 
 its proposals stop the graph at an interrupt until a person decides. No model has a say in the rule.
 """
 
+import time
 import tomllib
 from collections.abc import Callable
 from contextvars import Context
@@ -36,11 +37,12 @@ from harness.checkpoint import open_checkpoint
 from harness.config import Config, parse_config
 from harness.cost import Spending
 from harness.fence import ImproveSettings, refused_settings
+from harness.grading import Split
 from harness.improver import Averages, Study, first_call, improver, improver_tools, instructions
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import ToolError, problems
 from harness.results import MEASURES, UNGRADED, Outcome, average
-from harness.rounds import Bench, Lab, RoundError, following
+from harness.rounds import Bench, Cost, Lab, Purse, RoundError, TooExpensive, following
 from harness.trace import Tracer
 
 RULED = {
@@ -178,14 +180,24 @@ class Steps:
             "ended": "",
         }
 
-    def baseline(self, state: State) -> None:
-        self.measured(state, state["version"], state["settings"], state["rules"])
+    def baseline(self, state: State) -> State:
+        try:
+            self.measured(state, state["version"], state["settings"], state["rules"])
+        except TooExpensive as exc:
+            return {"ended": f"stopped: the version in use could not be measured: {exc}"}
+        return {}
 
     def think(self, state: State) -> State:
+        try:
+            self.purse(state).check()
+        except TooExpensive as exc:
+            return {"ended": f"stopped: {exc}"}
+        started = time.monotonic()
         tools, config = self.tools(state, {}), parse_config(state["settings"], env={})
         model, system = self.model(config), SystemMessage(instructions(state["recipe_text"]))
         reply = improver(model, tools).invoke([system, HumanMessage(BEGIN), *messages(state)])
-        self.trace("model", {"content": reply.text, "call": Spending(config.prices).record(model, reply)})
+        call, seconds = Spending(config.prices).record(model, reply), round(time.monotonic() - started, 1)
+        self.trace("model", {"content": reply.text, "call": call, "seconds": seconds})
         reply = first_call(repaired(reply, {tool.name for tool in tools}))
         new: list[AnyMessage] = [reply] if reply.tool_calls else [HumanMessage(GO_ON)]
         if not reply.tool_calls and reply.text.strip():
@@ -207,14 +219,14 @@ class Steps:
         else:
             answer = str(tools[call["name"]].invoke(call["args"]))
         ok = not answer.startswith("error: ")
-        self.trace("tool", {"name": call["name"], "arguments": call["args"], "ok": ok, "output": answer})
+        self.trace("tool", {"name": call["name"], "arguments": call["args"], "ok": ok, "output": answer, "seconds": 0})
         update["messages"] = added(state, [ToolMessage(answer, tool_call_id=call["id"], name=call["name"])])
         if state["replies"] >= MAX_REPLIES and not update.get("ended"):
             update["ended"] = out_of_replies()
         return update
 
     def record(self, state: State) -> None:
-        write_record(self.lab, state)
+        write_record(self.lab, state, self.purse(state))
 
     def tools(self, state: State, update: State) -> list[StructuredTool]:
         """The improver's tools in this state. What they decide goes into `update`."""
@@ -253,8 +265,12 @@ class Steps:
                 raise ToolError("there is no approved version; propose a change first")
             if state["verdict"]:
                 raise ToolError("it is measured already; propose a better recipe now")
-            in_use = self.measured(state, state["version"], state["settings"], state["rules"])
-            new = self.measured(state, tried["name"], tried["harness_toml"], tried["agents_md"])
+            try:
+                in_use = self.measured(state, state["version"], state["settings"], state["rules"])
+                new = self.measured(state, tried["name"], tried["harness_toml"], tried["agents_md"])
+            except TooExpensive as exc:
+                update["verdict"] = {"kept": False, "reasons": [f"it could not be measured: {exc}"]}
+                return f"{tried['name']} was rolled back, because it could not be measured: {exc}"
             limits = parse_settings(state["limits"])
             found = verdict(in_use.held_out, new.held_out, limits)
             update["verdict"] = {
@@ -301,16 +317,24 @@ class Steps:
             return [f"harness.toml: {exc}"]
         if current == proposed and rules == state["rules"]:
             return ["it changes nothing"]
-        return refused_settings(current, proposed, parse_settings(state["limits"]))
+        reasons = refused_settings(current, proposed, parse_settings(state["limits"]))
+        if "Budget" in current.harness.parts and "Budget" not in proposed.harness.parts:
+            reasons.append('harness.parts: "Budget" has to stay, because it limits what a run costs')
+        return reasons
 
     def measured(self, state: State, name: str, settings: str, rules: str) -> "Scores":
         config = parse_config(settings, env={})
 
-        def runs(split: Literal["eval", "tiny", "held-out"], repeat: int) -> list[Outcome]:
+        purse, found = self.purse(state), []
+        wanted: list[tuple[Split, int]] = [(state["study"], 1), ("held-out", HELD_OUT_RUNS)]
+        for n, (split, repeat) in enumerate(wanted):
+            purse.fits(config, sum(self.bench.missing(config, rules, *later) for later in wanted[n:]))
             # an empty context, or LangGraph would make the graphs of the jobs a part of this one
-            return Context().run(self.bench.measure, name, config, rules, split, repeat)
+            found.append(Context().run(self.bench.measure, name, config, rules, split, repeat, purse.check))
+        return Scores(*found)
 
-        return Scores(runs(state["study"], 1), runs("held-out", HELD_OUT_RUNS))
+    def purse(self, state: State) -> Purse:
+        return Purse(self.lab, parse_settings(state["limits"]).round)
 
     def known(self, state: State) -> Study:
         """All that the improver may know: of the held-out tasks only the averages."""
@@ -323,12 +347,19 @@ class Steps:
             state["version"],
             state["settings"],
             state["rules"],
-            limits_text(parse_settings(state["limits"]), config),
+            f"{limits_text(parse_settings(state['limits']), config)}\n{self.money_text(state, config)}",
             per_task(study),
             Averages(**averages(held_out)),
             self.bench.failures(config, state["rules"], state["study"]),
             earlier(self.lab.past()),
         )
+
+    def money_text(self, state: State, config: Config) -> str:
+        purse, splits = self.purse(state), self.lab.suite.splits()
+        runs = len(splits[state["study"]]) + HELD_OUT_RUNS * len(splits["held-out"])
+        estimate = purse.estimate(config, runs)
+        cost = "unknown" if estimate is None else f"about {purse.show(estimate)} with the worker's model of now"
+        return f"Left of the round's limit: {purse.show(purse.left())}. Measuring a new version: {cost}"
 
     def trace(self, event: str, data: dict[str, Any]) -> None:
         Tracer(self.lab.round_folder()).emit(event, data)
@@ -443,10 +474,10 @@ def unchanged(lab: Lab, state: State) -> None:
             raise RoundError(f"{path} was changed since the round began; change it back, or end the round with --stop")
 
 
-def write_record(lab: Lab, state: State) -> None:
+def write_record(lab: Lab, state: State, purse: Purse) -> None:
     kept = {key: value for key, value in state.items() if key not in {"messages", "recipe_text"}}
-    name = lab.round_folder().name
-    lab.write_record(name, {"round": name, **kept, "finished": now()})
+    name, spent = lab.round_folder().name, {part: asdict(cost) for part, cost in purse.spent().items()}
+    lab.write_record(name, {"round": name, **kept, "spent": spent, "finished": now()})
 
 
 def round_graph(steps: Steps, checkpointer: SqliteSaver) -> CompiledStateGraph[State, None, State, State]:
@@ -461,7 +492,7 @@ def round_graph(steps: Steps, checkpointer: SqliteSaver) -> CompiledStateGraph[S
         graph.add_node(step.__name__, step)
     graph.add_edge(START, "begin")
     graph.add_edge("begin", "baseline")
-    graph.add_edge("baseline", "think")
+    graph.add_conditional_edges("baseline", lambda state: "record" if state["ended"] else "think", ["think", "record"])
     graph.add_conditional_edges("think", after, ["act", "think", "record"])
     graph.add_conditional_edges("act", after, ["think", "record"])
     graph.add_edge("record", END)
@@ -476,6 +507,7 @@ class Status:
     state: State
     waiting: dict[str, str] | None
     """The proposal that waits for a person."""
+    spent: dict[str, Cost]
 
 
 def checkpoint(lab: Lab) -> Path:
@@ -495,7 +527,8 @@ def _status(steps: Steps, graph: CompiledStateGraph[State, None, State, State]) 
     if "started" not in saved.values:
         return None
     waiting = saved.interrupts[0].value if saved.interrupts else None
-    return Status(steps.lab.round_folder().name, cast(State, saved.values), waiting)
+    state = cast(State, saved.values)
+    return Status(steps.lab.round_folder().name, state, waiting, steps.purse(state).spent())
 
 
 def go_on(steps: Steps, decision: Decision | None = None) -> Status:
@@ -523,5 +556,5 @@ def stop(steps: Steps) -> Status:
     """End the round where it is. A version without a verdict changes nothing."""
     if not (found := status(steps)):
         raise RoundError("there is no round in progress")
-    write_record(steps.lab, {**found.state, "ended": "stopped by a person"})
+    write_record(steps.lab, {**found.state, "ended": "stopped by a person"}, steps.purse(found.state))
     return found

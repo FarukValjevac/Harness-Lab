@@ -34,7 +34,7 @@ from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import SandboxError, ToolError, problems
 from harness.repo import STATE_DIR, JobError, NotDiscardedError, git
 from harness.results import Outcome, total, write_results
-from harness.rounds import Bench, Lab, RoundError, only_one
+from harness.rounds import Bench, Cost, Lab, RoundError, only_one
 from harness.task import SpecError, load_task
 from harness.tools.shell import STOP_SIGNALS, make_runner, stopped_once
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
@@ -667,12 +667,18 @@ def person(root: Path) -> str:
     return git(root, "config", "user.name").stdout.strip() or getpass.getuser()
 
 
+def show_cost(cost: Cost) -> str:
+    dollars = "unknown cost" if cost.dollars is None else f"${cost.dollars:.2f}"
+    return f"{dollars} in {cost.minutes:.0f} min"
+
+
 def show_round(found: Status | None) -> None:
     if not found:
         print("no round in progress; start one with: harness improve")
         return
     state = found.state
     print(f"\n{found.round} · started {state['started']} · {state['version']} in use · recipe {state['recipe']}")
+    print("spent: " + ", ".join(f"{part} {show_cost(cost)}" for part, cost in found.spent.items()))
     if (tried := state["tried"]) and (result := state["verdict"]):
         print(f"{tried['name']} was {'kept' if result['kept'] else 'rolled back'}: {'; '.join(result['reasons'])}")
     elif tried:
