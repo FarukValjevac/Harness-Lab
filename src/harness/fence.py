@@ -28,6 +28,9 @@ MINIMUM = (
     "src/harness/checks.py",
     "src/harness/grading.py",
     "src/harness/parts/citations.py",
+    "src/harness/parts/check_gate.py",
+    "src/harness/parts/answer_gate.py",
+    "src/harness/parts/tools.py",
     "src/harness/tools/",
     "src/harness/judge.py",
     "src/harness/evals.py",
@@ -50,10 +53,10 @@ OPEN_TABLES = {"harness", "instructions"}
 OPEN_MODEL_SETTINGS = {"model", "temperature", "effort", "max_tokens"}
 """What a proposal may change: these tables of `harness.toml` and, for an allowed role, these settings."""
 
-Rate = Annotated[float, Field(ge=0, le=1)]
-Score = Annotated[float, Field(ge=0, le=3)]
-Amount = Annotated[float, Field(ge=0, allow_inf_nan=False)]
-Limit = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+Rate = Annotated[float, Field(ge=0, le=1, strict=True)]
+Score = Annotated[float, Field(ge=0, le=3, strict=True)]
+Amount = Annotated[float, Field(ge=0, allow_inf_nan=False, strict=True)]
+Limit = Annotated[float, Field(gt=0, allow_inf_nan=False, strict=True)]
 
 
 class Objectives(Strict):
@@ -73,7 +76,7 @@ class Margins(Strict):
 class Round(Strict):
     spending_limit_usd: Limit | None = None
     minutes_limit: Limit | None = None
-    workers: Annotated[int, Field(ge=1)]
+    workers: Annotated[int, Field(ge=1, strict=True)]
     allowed_models: list[Literal["worker", "reviewer", "screener"]]
 
     @model_validator(mode="after")
@@ -92,6 +95,8 @@ class Fence(Strict):
         for path in paths:
             if not is_plain(path):
                 raise ValueError(not_plain(path))
+            if set("*?[") & set(path):  # CODEOWNERS takes patterns, but here it would match nothing
+                raise ValueError(f"{path!r} is a pattern; name the file or the whole folder instead")
         parts = [PurePosixPath(path) for path in paths]
         if missing := [path for path in MINIMUM if not any(PurePosixPath(path).is_relative_to(p) for p in parts)]:
             raise ValueError(f"has to include {', '.join(missing)}")

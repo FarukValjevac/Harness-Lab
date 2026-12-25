@@ -14,6 +14,9 @@
 /src/harness/checks.py @FarukValjevac
 /src/harness/grading.py @FarukValjevac
 /src/harness/parts/citations.py @FarukValjevac
+/src/harness/parts/check_gate.py @FarukValjevac
+/src/harness/parts/answer_gate.py @FarukValjevac
+/src/harness/parts/tools.py @FarukValjevac
 /src/harness/tools/ @FarukValjevac
 /src/harness/judge.py @FarukValjevac
 /src/harness/evals.py @FarukValjevac

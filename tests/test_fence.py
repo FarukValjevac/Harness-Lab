@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 from typing import Any
 
@@ -34,13 +35,29 @@ def rejected(tmp_path: Path, old: str, new: str) -> list[str]:
         ("judge_score = 2.0", "judge_score = 3.1", "objectives.judge_score: Input should be less than or equal to 3"),
         ("judge_score = 2.0", "", "objectives.judge_score: Field required"),
         ("pass_rate = 0.05", "pass_rate = -0.1", "noise.pass_rate: Input should be greater than or equal to 0"),
+        ("judge_score = 2.0", "judge_score = -1", "objectives.judge_score: Input should be greater than or equal to 0"),
         ("dollars_per_task = 0.02", "", "tolerance.dollars_per_task: Field required"),
+        (
+            "dollars_per_task = 0.02",
+            "dollars_per_task = -0.02",
+            "tolerance.dollars_per_task: Input should be greater than or equal to 0",
+        ),
         (
             "minutes_per_task = 1.0",
             "minutes_per_task = inf",
             "tolerance.minutes_per_task: Input should be a finite number",
         ),
         ("usd = 5.00", "usd = 0", "round.spending_limit_usd: Input should be greater than 0"),
+        ("usd = 5.00", "usd = inf", "round.spending_limit_usd: Input should be a finite number"),
+        ("usd = 5.00", "usd = true", "round.spending_limit_usd: Input should be a valid number"),
+        ("workers = 3", "workers = true", "round.workers: Input should be a valid integer"),
+        ("pass_rate = 0.60", 'pass_rate = "0.6"', "objectives.pass_rate: Input should be a valid number"),
+        ("judge_score = 2.0", "judge_score = true", "objectives.judge_score: Input should be a valid number"),
+        (
+            "dollars_per_task = 0.02",
+            "dollars_per_task = true",
+            "tolerance.dollars_per_task: Input should be a valid number",
+        ),
         ("spending_limit_usd = 5.00", "", "round: set spending_limit_usd or minutes_limit, and not both"),
         (
             "usd = 5.00",
@@ -89,6 +106,44 @@ def test_a_fenced_path_that_would_never_match_is_an_error(tmp_path: Path, path: 
     assert problem.startswith("fence.paths: ") and "is not a plain path from the top of the repository" in problem
 
 
+@pytest.mark.parametrize("path", ["recipes/*.md", "recipes/r00?.md", "recipes/r[0-9].md"])
+def test_a_pattern_in_the_fence_is_an_error(tmp_path: Path, path: str) -> None:
+    [problem] = rejected(tmp_path, '"evals.toml"', f'"evals.toml", "{path}"')
+    assert problem == f"fence.paths: {path!r} is a pattern; name the file or the whole folder instead"
+
+
+def imports(path: str) -> set[tuple[str, str]]:
+    """The files of the harness that this one imports from, each with a name that it takes."""
+    found = set()
+    for node in ast.walk(ast.parse((ROOT / path).read_text())):
+        if isinstance(node, ast.ImportFrom):
+            assert node.level == 0, f"{path}: this test cannot follow a relative import"
+            found |= {(node.module or "", alias.name) for alias in node.names}
+        elif isinstance(node, ast.Import):
+            found |= {(alias.name, "") for alias in node.names}
+    files = set()
+    for module, name in found:
+        if module.split(".")[0] == "harness":
+            file = "src/" + module.replace(".", "/")
+            files.add((f"{file}/__init__.py" if (ROOT / file).is_dir() else f"{file}.py", name))
+    return files
+
+
+NOT_FOR_GRADES = {("src/harness/parts/reviewer.py", name) for name in ("Kind", "RUBRICS")}
+"""Reached through the task and the settings: the kinds of tasks, and what the reviewer reads."""
+
+
+@pytest.mark.parametrize("start", ["src/harness/grading.py", "src/harness/judge.py"])
+def test_every_part_that_decides_a_grade_is_in_the_fence(tmp_path: Path, start: str) -> None:
+    used, waiting = {start}, [start]
+    while waiting:
+        new = {file for file, _ in imports(waiting.pop()) - NOT_FOR_GRADES} - used
+        used |= new
+        waiting += new
+    parts = {file for file in used if file.startswith("src/harness/parts/")}
+    assert {part for part in parts if not refused_paths([part], SETTINGS, tmp_path)} == set()
+
+
 def test_every_fenced_path_exists_or_is_kept_for_later() -> None:
     assert {path for path in SETTINGS.fence.paths if not (ROOT / path).exists()} <= LATER
 
@@ -123,7 +178,7 @@ def test_a_proposal_that_touches_the_fence_is_refused(tmp_path: Path, path: str)
     [
         ("Improve.TOML", "improve.toml"),
         ("PRACTICE/hard/splits.toml", "practice/"),
-        ("practice", "practice/"),  # a file or a link in place of the folder
+        ("practice", "practice/"),  # a file in place of the folder
         ("src/harness/judge/__init__.py", "src/harness/judge.py"),  # Python would import it instead of judge.py
         ("src/harness/judge.abi3.so", "src/harness/judge.py"),
     ],
@@ -172,6 +227,13 @@ def test_a_link_into_the_fence_or_out_of_the_repository_is_refused(
     (tree / "docs").symlink_to(tree / target)
     [reason] = refused_paths([path], SETTINGS, tree)
     assert reason == f"{path}: {problem}"
+
+
+@pytest.mark.parametrize(("path", "fenced"), [("improve.toml", "improve.toml"), ("practice", "practice/")])
+def test_a_link_in_place_of_a_fenced_path_is_refused(tmp_path: Path, path: str, fenced: str) -> None:
+    (tmp_path / path).symlink_to("docs")
+    [reason] = refused_paths([path], SETTINGS, tmp_path)
+    assert reason == f"{path}: no proposal may change this, because {fenced} is in the fence"
 
 
 def test_a_link_to_a_free_path_is_not_refused(tmp_path: Path) -> None:

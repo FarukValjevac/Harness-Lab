@@ -4,6 +4,7 @@ It only adds a grade to the results: whether a run passed is decided by the grad
 hears of the grade.
 """
 
+import re
 import secrets
 from dataclasses import dataclass
 from typing import Literal, Self
@@ -12,8 +13,6 @@ from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, ValidationError, model_validator
-
-from harness.parts.screener import FENCE
 
 Grade = Literal["A", "B", "C", "F"]
 SCORES: dict[Grade, float] = {"A": 3, "B": 2, "C": 1, "F": 0}
@@ -59,9 +58,13 @@ class Judgement:
     """The model's reply that was read, to record what it cost."""
 
 
+CODE_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
+"""Around the JSON of some replies. Not shared with the parts, which a proposal may change: it decides a grade."""
+
+
 def parse_judgement(text: str) -> JudgeReply:
     """The whole reply has to be the JSON: a grade amid other text may be one that the answer dictates."""
-    return JudgeReply.model_validate_json(FENCE.sub("", text.strip()), strict=True)
+    return JudgeReply.model_validate_json(CODE_FENCE.sub("", text.strip()), strict=True)
 
 
 def judge(model: BaseChatModel, question: str, reference: str, answer: str) -> Judgement:

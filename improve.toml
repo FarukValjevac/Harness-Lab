@@ -43,8 +43,13 @@ paths = [
     "src/harness/gen.py",
     "src/harness/checks.py",
     "src/harness/grading.py",
-    "src/harness/parts/citations.py", # grading checks an answer's citations with it
-    "src/harness/tools/",             # the sandbox that graders run in, and what a session can reach
+    # parts that decide a grade too: grading checks an answer's citations with the first, which is built on the others,
+    # and fetches the sources and runs the checks through them
+    "src/harness/parts/citations.py",
+    "src/harness/parts/check_gate.py",
+    "src/harness/parts/answer_gate.py",
+    "src/harness/parts/tools.py",
+    "src/harness/tools/", # the sandbox that graders run in, and what a session can reach
     "src/harness/judge.py",
     "src/harness/evals.py",
     "src/harness/results.py",
