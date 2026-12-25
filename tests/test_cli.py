@@ -674,3 +674,8 @@ def test_nohup_keeps_the_harness_alive_when_the_terminal_closes() -> None:
         assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
     finally:
         signal.signal(signal.SIGHUP, before)
+
+
+def test_a_folder_that_is_no_suite_is_an_error_message(ws: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["eval", "--suite", str(ws)]) == 2
+    assert "is not a task suite" in capsys.readouterr().err

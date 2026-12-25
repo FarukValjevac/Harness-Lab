@@ -28,8 +28,6 @@ NO_TESTS_RAN = 5
 HELD_OUT = "held-out"
 """The split, and the folder with its answers: whoever improves the harness sees only the scores."""
 Split = Literal["eval", "held-out", "tiny"]
-
-
 SPLITS = TypeAdapter(dict[Split, list[str]])
 
 

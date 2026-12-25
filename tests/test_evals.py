@@ -390,7 +390,7 @@ def wrong_splits(suite: Suite) -> list[str]:
     splits, ids = suite.splits(), [task.id for task in suite.tasks()]
     studied, held_out, tiny = splits["eval"], splits["held-out"], splits["tiny"]
     wrong = []
-    if sorted(studied + held_out) != ids:
+    if sorted(studied + held_out) != sorted(ids):
         wrong.append("not every task is in exactly one of eval and held-out")
     if not set(tiny) <= set(studied) or len(set(tiny)) != len(tiny) or len(tiny) != min(5, len(studied)):
         wrong.append("tiny is not five tasks from eval")
@@ -419,6 +419,17 @@ def split_suite(tmp_path: Path) -> Suite:
     return suite
 
 
+def test_the_order_of_the_files_does_not_matter(tmp_path: Path) -> None:
+    (tmp_path / "tasks").mkdir()
+    for name in ("bonus", "bonus-cap"):  # sorted as files, the second comes first
+        spec = f'id = "{name}"\ngoal = "Change something"\nacceptance = ["done"]\n'
+        (tmp_path / f"tasks/{name}.toml").write_text(spec)
+    (tmp_path / "splits.toml").write_text(
+        'eval = ["bonus", "bonus-cap"]\nheld-out = []\ntiny = ["bonus", "bonus-cap"]\n'
+    )
+    assert wrong_splits(Suite(tmp_path)) == []
+
+
 def write_splits(suite: Suite, **changes: list[int]) -> None:
     splits = {"eval": [0, 1, 2, 3, 4, 5], "held-out": [6, 7], "tiny": [0, 1, 2, 3, 4]}
     splits |= {name.replace("_", "-"): ids for name, ids in changes.items()}
@@ -442,6 +453,20 @@ def write_splits(suite: Suite, **changes: list[int]) -> None:
 def test_wrong_splits_are_noticed(split_suite: Suite, changes: dict[str, list[int]], wrong: bool) -> None:
     write_splits(split_suite, **changes)
     assert bool(wrong_splits(split_suite)) == wrong
+
+
+@pytest.mark.parametrize("folder", ["graders", "solutions", "setups"])
+@pytest.mark.parametrize(
+    ("place", "task", "wrong"), [("", "t7", "shows a held-out"), ("held-out", "t1", "hides an answer")]
+)
+def test_an_answer_in_the_wrong_folder_is_noticed(
+    split_suite: Suite, folder: str, place: str, task: str, wrong: str
+) -> None:
+    path = split_suite.root / place / folder / f"{task}.toml"
+    path.parent.mkdir(exist_ok=True)
+    path.touch()
+    [problem] = wrong_splits(split_suite)
+    assert folder in problem and wrong in problem
 
 
 def test_the_answers_of_held_out_tasks_are_found_in_their_own_folder(split_suite: Suite) -> None:

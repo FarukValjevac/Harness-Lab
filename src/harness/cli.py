@@ -300,7 +300,11 @@ def evaluate(args: argparse.Namespace) -> int:
     paths = (suite_path, args.configs, args.runs, args.results)
     if (config := settings()) is None or any(in_a_job(path) for path in paths):
         return 2
-    suite = load_suite(suite_path)
+    try:
+        suite = load_suite(suite_path)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     try:
         configs = load_configs(args.configs, config.harness, split(args.only))
     except (OSError, ValueError) as exc:
