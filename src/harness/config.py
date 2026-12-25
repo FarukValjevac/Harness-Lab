@@ -48,13 +48,25 @@ class ModelConfig(Strict):
     base_url: str | None = None
     api_key_env: str | None = None
     temperature: float = 0.2
+    """Not sent to Anthropic, whose API refuses it."""
+    effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
+    """How much a Claude model thinks. None: the model's own default."""
     max_tokens: int = 1500
-    """Cap on one reply. Small models sometimes never stop writing; without a cap one reply can take minutes."""
+    """Cap on one reply. Small models sometimes never stop writing; without a cap one reply can take minutes.
+
+    A Claude model's thinking counts too, so it needs far more (see docs/MODELS.md).
+    """
     timeout_s: float = 300.0
     requests_per_minute: float | None = None
     """Space requests out to stay under a free tier's per-minute limit. None (local models): no spacing."""
     max_wait_s: float = 120.0
     """Longest wait for a rate limit to reset. A longer one (a daily cap) pauses the job, to be resumed later."""
+
+    @model_validator(mode="after")
+    def _effort_is_for_claude(self) -> Self:
+        if self.effort and self.provider != "anthropic":
+            raise ValueError('effort works only with provider "anthropic"')
+        return self
 
     def url(self) -> str:
         if self.base_url:
@@ -80,6 +92,9 @@ class Price(Strict):
 
     input: Dollars
     output: Dollars
+    cache_read: Dollars | None = None
+    cache_write: Dollars | None = None
+    """Input tokens read from and written to the provider's prompt cache. None: they cost the same as `input`."""
 
 
 DEFAULT_ALLOW = [

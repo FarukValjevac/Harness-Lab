@@ -101,6 +101,23 @@ def test_anthropic_counts_cached_input_at_the_full_price(monkeypatch: pytest.Mon
     assert recorded["prompt_tokens"] == 1000 and recorded["cost"] == pytest.approx(0.003)
 
 
+@pytest.mark.parametrize("lifetime", [None, "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"])
+def test_cached_input_has_its_own_prices(monkeypatch: pytest.MonkeyPatch, lifetime: str | None) -> None:
+    usage: dict[str, Any] = {
+        "input_tokens": 100,
+        "cache_read_input_tokens": 700,
+        "cache_creation_input_tokens": 200,
+        "output_tokens": 100,
+    }
+    if lifetime:
+        usage["cache_creation"] = {lifetime: 200}
+    head = {"id": "1", "type": "message", "role": "assistant", "model": "m-2026", "stop_reason": "end_turn"}
+    answer = {**head, "content": [{"type": "text", "text": "ok"}], "usage": usage}
+    prices = {"m": Price(input=2, output=10, cache_read=0, cache_write=3)}
+    recorded = record(monkeypatch, answer, prices, provider="anthropic")
+    assert recorded["cost"] == pytest.approx((100 * 2 + 200 * 3 + 100 * 10) / 1_000_000)
+
+
 def test_prices_are_read_from_the_config_file(tmp_path: Path) -> None:
     path = tmp_path / "harness.toml"
     path.write_text('[prices."vendor/model-1.5"]\ninput = 1.5\noutput = 0\n')

@@ -12,6 +12,8 @@ temperature = 0.2
 # Free hosted tiers: space requests out, and pause the job when a limit needs a longer wait (see docs/MODELS.md).
 # requests_per_minute = 20
 # max_wait_s = 120
+# Claude models: set max_tokens and context_tokens too (see docs/MODELS.md).
+# effort = "medium"            # low, medium, high, xhigh or max: how much the model thinks
 
 # [models.reviewer]            # reviews a diff or an answer against the rubric
 # provider = "anthropic"
@@ -24,6 +26,7 @@ temperature = 0.2
 # [prices."<model id>"]        # the same id as in the model's table
 # input = <dollars>            # fill in the provider's current prices
 # output = <dollars>
+# cache_read = <dollars>       # optional, as is cache_write: without them, cached input counts at the full price
 
 [sandbox]
 # "docker": every command runs in a throwaway container without network (default).

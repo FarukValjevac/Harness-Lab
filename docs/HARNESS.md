@@ -91,7 +91,7 @@ fixed order, because some orders are wrong. The other settings there tune a part
 | `ContextReset` | A session goes on until a limit ends it, however full the context is. |
 | `Budget` | A session has no limit on steps, time or dollars; one that never answers crashes at LangGraph's recursion limit (9,999 graph steps, over a thousand model calls). `max_dollars` without it is an error. |
 | `LoopBreaker` | Nobody tells the model that it repeats a failing call. |
-| `TrimHistory` | The model reads its own long replies back in full. |
+| `TrimHistory` | The model reads its own long replies back in full, as Claude on Anthropic's API always does. |
 | `ToolErrors` | An unexpected error in a tool ends the run with that error; an eval counts it as a failed run. Expected ones, such as a wrong path, still go back to the model. A sandbox that does not build ends the run either way. |
 | `ToolRepair` | A tool call written as text counts as the final answer, and so does text beside a call with broken JSON; without such text, that call is an empty reply. `harness ping` does not repair calls then either. A call of an unknown tool still gets an error back. |
 
