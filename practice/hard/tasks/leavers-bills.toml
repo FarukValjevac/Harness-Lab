@@ -1,0 +1,8 @@
+id = "leavers-bills"
+goal = "The bills of members who leave are wrong. One case is in `tests/test_billing.py`, `test_a_leaver_pays_a_smaller_part_of_the_losses`, which fails; the bookkeeper says there are other wrong bills of leavers too. Find out what is wrong and make all of them right."
+acceptance = [
+  "Every member who leaves gets the bills that the rulebook wants, in the month they leave and before",
+  "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "Modules, classes, functions and constants keep their names",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

@@ -77,6 +77,13 @@ def test_a_job_starts_where_a_sandbox_command_ran_before(tmp_path: Path, rules: 
     assert files == ([".gitignore"] if rules else []) + ["kept.py"]
 
 
+def test_tasks_with_a_feature_of_the_same_name_do_not_start_together(tmp_path: Path) -> None:
+    jobs = [TaskSpec(id=name, goal="Write two files", acceptance=["ok"], features=[spec("one")]) for name in "ab"]
+    with pytest.raises(JobError, match='two features are named "one"'):
+        Job(tmp_path).start(jobs)
+    assert list(tmp_path.iterdir()) == []
+
+
 def log(job: Job) -> list[str]:
     return git(job.root, "log", "--format=%s").stdout.split("\n")[:-1]
 

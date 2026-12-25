@@ -1,0 +1,271 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| | `settlement` | settling a slot, a day, a month | domain, `metering`, `battery` |
+'''
+new = '''
+| | `settlement` | settling a slot, a day, a month | domain, `metering`, `battery` |
+| | `peaks` | hours in which most is bought | `units`, `clock`, `flows`, `settlement` |
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.peaks",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.peaks",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.peaks",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.peaks",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.peaks",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.peaks",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.peaks",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.peaks",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.peaks",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.peaks",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.peaks",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.peaks",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.peaks"
+must_not_import = [
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
+file = "src/lumen/peaks.py"
+new = '''
+"""When the members together buy the most from the grid."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from lumen.clock import SLOTS_PER_HOUR, Interval
+from lumen.flows import Flow
+from lumen.settlement import SettledInterval
+from lumen.units import WattHours
+
+
+@dataclass(frozen=True)
+class Peak:
+    """An hour, by its first slot, and what was bought in it."""
+
+    start: Interval
+    bought: WattHours
+
+
+def peak_hours(settled: Sequence[SettledInterval], count: int) -> list[Peak]:
+    """The hours with the most energy bought, the largest first, equal ones in order of time."""
+    if count < 1:
+        raise ValueError(f"the number of hours must be at least 1, not {count}")
+    bought: dict[Interval, WattHours] = {}
+    for result in settled:
+        interval = result.interval
+        start = Interval(interval.day, interval.slot - interval.slot % SLOTS_PER_HOUR)
+        bought[start] = bought.get(start, 0) + result.total(Flow.GRID_BOUGHT)
+    peaks = [Peak(start, amount) for start, amount in bought.items() if amount]
+    return sorted(peaks, key=lambda peak: (-peak.bought, peak.start))[:count]
+'''
+
+[[edit]]
+file = "tests/test_peaks.py"
+new = '''
+from datetime import date
+
+import pytest
+
+from lumen.closing import Cooperative, close_month
+from lumen.peaks import Peak, peak_hours
+from tests.samples import BATTERY, MARCH, at, member, quiet_month
+
+DAY = date(2026, 3, 3)
+
+
+def test_the_largest_hour_comes_first_and_a_tie_in_order_of_time() -> None:
+    members = [member("ada")]
+    use = {("ada", DAY, slot): (0, used) for slot, used in ((1, 5), (2, 5), (40, 11), (95, 10))}
+    settled = close_month(
+        Cooperative(members, BATTERY), MARCH, quiet_month(members, MARCH, use)
+    ).settled
+    peaks = [Peak(at(DAY, 40), 11), Peak(at(DAY, 0), 10), Peak(at(DAY, 92), 10)]
+    assert peak_hours(settled, 5) == peaks
+    assert peak_hours(settled, 1) == peaks[:1]
+
+
+def test_at_least_one_hour_must_be_asked_for() -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        peak_hours([], 0)
+'''

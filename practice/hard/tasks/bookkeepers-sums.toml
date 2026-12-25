@@ -1,0 +1,7 @@
+id = "bookkeepers-sums"
+goal = "The bookkeeper works out some bills by hand, from the rulebook, and gets other results than the program. One case is in `tests/test_closing.py`, `test_the_first_reading_counts_not_the_first_row`, which fails. There are more, in other modules, which no test notices. Compare the program with the rulebook, and make all of it right."
+acceptance = [
+  "The program does what each rule in `docs/rules-1-time.md` to `docs/rules-7-billing.md` says",
+  "Every cause is fixed where it is, and the tests of its module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

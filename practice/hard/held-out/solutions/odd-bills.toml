@@ -1,0 +1,125 @@
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+        return self.balance if is_final or self.balance > COLLECTED_FROM else 0
+'''
+new = '''
+        return self.balance if is_final or self.balance >= COLLECTED_FROM else 0
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+    in_turn = sorted(members, key=lambda m: (-m.beams, m.id))
+'''
+new = '''
+    in_turn = sorted((m for m in members if exact[m.id]), key=lambda m: (-m.beams, m.id))
+'''
+
+[[edit]]
+file = "src/lumen/members.py"
+old = '''
+    return min(day.day // DAYS_PER_THIRD, 2)
+'''
+new = '''
+    return min((day.day - 1) // DAYS_PER_THIRD, 2)
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+                last_used = reading.used or last_used
+'''
+new = '''
+                last_used = reading.used
+'''
+
+[[edit]]
+file = "src/lumen/sharing.py"
+old = '''
+    smallest_first = sorted(sorted(needs, reverse=True), key=lambda member: needs[member])
+'''
+new = '''
+    smallest_first = sorted(needs, key=lambda member: (needs[member], member))
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+    ("carried", "due", "carried_out"), [(-41, 0, 499), (-900, 0, -360), (0, 540, 0)]
+'''
+new = '''
+    ("carried", "due", "carried_out"), [(-41, 0, 499), (-40, 500, 0), (-900, 0, -360), (0, 540, 0)]
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+    assert round_line(members, exact) == {"ada": 1, "bo": 0, "cleo": 0, "dot": 1}
+'''
+new = '''
+    assert round_line(members, exact) == {"ada": 1, "bo": 0, "cleo": 0, "dot": 1}
+
+
+def test_the_cent_round_leaves_out_who_has_nothing_on_the_line() -> None:
+    """R7.6"""
+    members = [member("ada", 20), member("bo")]
+    assert round_line([*members, member("cleo")], {"ada": 0, "bo": 400, "cleo": 400}) == {
+        "ada": 0,
+        "bo": 1,
+        "cleo": 0,
+    }
+'''
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+        (date(2026, 2, 28), None, 3),
+'''
+new = '''
+        (date(2026, 2, 28), None, 3),
+        (date(2026, 3, 9), None, 3),
+'''
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+        (date(2026, 3, 10), None, 2),
+'''
+new = '''
+        (date(2026, 3, 10), None, 2),
+        (date(2026, 3, 19), None, 2),
+'''
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+        Reading("ada", at(DAY), 0, -1)
+'''
+new = '''
+        Reading("ada", at(DAY), 0, -1)
+
+
+def test_a_missing_reading_after_a_use_of_zero_is_zero() -> None:
+    """R3.3"""
+    readings = [Reading("ada", at(DAY, 0), 0, 50), Reading("ada", at(DAY, 1), 0, 0)]
+    assert MeterBook([member("ada")], readings).day_of("ada", DAY)[:3] == [
+        Net(need=50),
+        Net(),
+        Net(),
+    ]
+'''
+
+[[edit]]
+file = "tests/test_sharing.py"
+old = '''
+    assert split_by_weight(0, {}) == {}
+'''
+new = '''
+    assert split_by_weight(0, {}) == {}
+
+
+def test_equal_needs_are_served_in_alphabetical_order() -> None:
+    """R4.4"""
+    assert share_equally(5, {"bo": 9, "ada": 9}) == {"ada": 2, "bo": 3}
+'''

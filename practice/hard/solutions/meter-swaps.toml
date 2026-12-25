@@ -1,0 +1,313 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| Edges | `files` | reading TOML and CSV | `units`, `clock`, `members`, `metering`, `battery` |
+'''
+new = '''
+| Edges | `files` | reading TOML and CSV | `units`, `clock`, `members`, `metering`, `battery` |
+| | `swaps` | reading the list of swapped meters | `units` |
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.files",
+'''
+new = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.files",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.swaps",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.swaps"
+must_not_import = [
+    "lumen.clock",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
+file = "src/lumen/swaps.py"
+new = '''
+"""Read the electrician's list of swapped meters; docs/samples/swaps.txt is one."""
+
+import re
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+from lumen.units import WattHours
+
+
+@dataclass(frozen=True)
+class Swap:
+    """One meter that was replaced by a new one."""
+
+    member: str
+    day: date
+    old_end: WattHours
+    """The counter of the old meter when it was taken out."""
+    new_start: WattHours
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[a-z0-9]+", self.member):
+            raise ValueError(f"member id must be lowercase letters and digits: {self.member!r}")
+        if self.old_end < 0 or self.new_start < 0:
+            raise ValueError(f"{self.member}: a counter must not be negative")
+
+
+def read_swaps(path: Path) -> list[Swap]:
+    """Every swap of the list, by day and member id."""
+    swaps: dict[tuple[date, str], Swap] = {}
+    for number, line in enumerate(path.read_text().splitlines(), start=1):
+        if line.startswith(";"):
+            continue
+        try:
+            member, day, old_end, new_start = line.split()
+            swap = Swap(member, date.fromisoformat(day), int(old_end), int(new_start))
+            if (swap.day, member) in swaps:
+                raise ValueError(f"{member}: two swaps on {day}")
+            swaps[swap.day, member] = swap
+        except ValueError as error:
+            raise ValueError(f"{path.name} line {number}: {error}") from None
+    return [swaps[key] for key in sorted(swaps)]
+'''
+
+[[edit]]
+file = "tests/test_swaps.py"
+new = '''
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from lumen.swaps import Swap, read_swaps
+
+
+def test_swaps_come_by_day_and_member(tmp_path: Path) -> None:
+    path = tmp_path / "swaps.txt"
+    path.write_text("; ours\nbo 2026-03-04 7 0\nada 2026-03-04 8 1\ncleo 2026-03-01 9 2\n")
+    assert read_swaps(path) == [
+        Swap("cleo", date(2026, 3, 1), 9, 2),
+        Swap("ada", date(2026, 3, 4), 8, 1),
+        Swap("bo", date(2026, 3, 4), 7, 0),
+    ]
+
+
+@pytest.mark.parametrize("row", ["bo 2026-03-04 8 0", "ada 2026-03-04 -1 0", "ada 2026-03-04 1"])
+def test_a_bad_line_is_named(tmp_path: Path, row: str) -> None:
+    path = tmp_path / "swaps.txt"
+    path.write_text(f"bo 2026-03-04 7 0\n{row}\n")
+    with pytest.raises(ValueError, match=r"^swaps.txt line 2: "):
+        read_swaps(path)
+'''

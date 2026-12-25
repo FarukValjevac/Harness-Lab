@@ -1,0 +1,265 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| | `settlement` | settling a slot, a day, a month | domain, `metering`, `battery` |
+'''
+new = '''
+| | `settlement` | settling a slot, a day, a month | domain, `metering`, `battery` |
+| | `streaks` | days in a row without the grid | `flows`, `settlement` |
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.streaks",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.streaks",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.streaks",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.streaks",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.streaks",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.streaks",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.streaks",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.streaks",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.streaks",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.streaks",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.streaks",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.streaks",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.streaks"
+must_not_import = [
+    "lumen.units",
+    "lumen.clock",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
+file = "src/lumen/streaks.py"
+new = '''
+"""How long members live on the cooperative's energy alone."""
+
+from collections.abc import Sequence
+from datetime import date, timedelta
+
+from lumen.flows import Flow
+from lumen.settlement import SettledInterval
+
+
+def longest_streaks(settled: Sequence[SettledInterval]) -> dict[str, int]:
+    """The most active days in a row without energy from the grid, by member id."""
+    bought: dict[date, dict[str, bool]] = {}
+    for result in settled:
+        today = bought.setdefault(result.interval.day, {})
+        for member, flows in result.flows.items():
+            today[member] = today.get(member, False) or flows[Flow.GRID_BOUGHT] > 0
+
+    longest: dict[str, int] = {}
+    running: dict[str, int] = {}
+    yesterday = None
+    for day, members in bought.items():
+        follows = yesterday is not None and day - yesterday == timedelta(days=1)
+        before = running if follows else {}
+        running = {
+            member: before.get(member, 0) + 1 for member, any_ in members.items() if not any_
+        }
+        for member, days in running.items():
+            longest[member] = max(days, longest.get(member, 0))
+        yesterday = day
+    return dict(sorted(longest.items()))
+'''
+
+[[edit]]
+file = "tests/test_streaks.py"
+new = '''
+from datetime import date
+
+from lumen.closing import Cooperative, close_month
+from lumen.streaks import longest_streaks
+from tests.samples import BATTERY, MARCH, member, quiet_month
+
+
+def test_grid_energy_guest_days_and_missing_days_end_a_streak() -> None:
+    members = [member("cleo"), member("bo", joined=date(2026, 3, 21)), member("ada")]
+    use = {("ada", day, 3): (0, 1) for day in MARCH.days()}
+    use[("cleo", date(2026, 3, 12), 95)] = (0, 1)
+    settled = close_month(
+        Cooperative(members, BATTERY), MARCH, quiet_month(members, MARCH, use)
+    ).settled
+    assert list(longest_streaks(settled).items()) == [("bo", 10), ("cleo", 19)]
+    with_a_gap = [result for result in settled if result.interval.day.day != 20]
+    assert longest_streaks(with_a_gap) == {"bo": 10, "cleo": 11}
+'''

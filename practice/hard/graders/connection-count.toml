@@ -1,0 +1,39 @@
+facts = [
+  ["2068"],
+  ["2616"],
+  ["7230"],
+  ["9112"],
+  ["at most 2 connections"],
+  ["more than 2 connections"],
+  ["simultaneous open connections", "as a ceiling", "mandate a particular maximum number of connections"],
+  ["section 8.1.4", "§8.1.4", "§ 8.1.4"],
+  ["section 6.4", "§6.4", "§ 6.4"],
+  ["section 9.4", "§9.4", "§ 9.4"],
+  [
+    "holds today: rfc 9112",
+    "holds today:** rfc 9112",
+    "holds today**: rfc 9112",
+    "holds today: **rfc 9112",
+    "holds today:** **rfc 9112",
+    "holds today**: **rfc 9112",
+  ],
+]
+reference = '''
+RFC 2068 allows two: "A single-user client SHOULD maintain AT MOST 2 connections with any server or proxy", Section 8.1.4 [1].
+
+RFC 2616 says the same in other words: "A single-user client SHOULD NOT maintain more than 2 connections with any server or proxy", Section 8.1.4 [2].
+
+RFC 7230 gives up the number: "A client ought to limit the number of simultaneous open connections that it maintains to a given server", Section 6.4 [3].
+
+RFC 9112 repeats that: "A client ought to limit the number of simultaneous open connections that it maintains to a given server", Section 9.4 [4].
+
+They disagree: two connections in the older two against no number in the newer two. RFC 9112 holds, because it is the newest one and today's standard for HTTP/1.1 [4].
+
+Holds today: RFC 9112 [4]
+
+Sources:
+[1] https://www.rfc-editor.org/rfc/rfc2068.txt
+[2] https://www.rfc-editor.org/rfc/rfc2616.txt
+[3] https://www.rfc-editor.org/rfc/rfc7230.txt
+[4] https://www.rfc-editor.org/rfc/rfc9112.txt
+'''

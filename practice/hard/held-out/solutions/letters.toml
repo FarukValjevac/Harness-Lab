@@ -1,0 +1,295 @@
+[[edit]]
+file = "src/lumen/letters.py"
+new = '''
+"""The letter that goes with a member's bill."""
+
+from datetime import date
+
+from lumen.billing import Bill
+from lumen.clock import Month
+from lumen.report import money
+
+PAY_DAY = 15
+"""Of the month after the bill's."""
+
+
+def letter(bill: Bill) -> str:
+    """What the member pays, gets or has carried over."""
+    return f"Dear {bill.member.name},\n\n{_sentence(bill)}"
+
+
+def _sentence(bill: Bill) -> str:
+    if bill.due > 0:
+        return f"Please pay {money(bill.due)} euros by {_pay_day(bill.month)}."
+    if bill.due < 0:
+        return f"We pay you {money(-bill.due)} euros by {_pay_day(bill.month)}."
+    if bill.carried_out > 0:
+        return f"Nothing is due now. {money(bill.carried_out)} euros are carried over."
+    if bill.carried_out < 0:
+        credit = money(-bill.carried_out)
+        return f"Nothing is due now. A credit of {credit} euros is carried over."
+    return "Nothing is due now."
+
+
+def _pay_day(month: Month) -> date:
+    if month.is_december:
+        return date(month.year + 1, 1, PAY_DAY)
+    return date(month.year, month.number + 1, PAY_DAY)
+'''
+
+[[edit]]
+file = "tests/test_letters.py"
+new = '''
+import pytest
+
+from lumen.clock import Month
+from lumen.closing import Cooperative, close_month
+from lumen.letters import letter
+from tests.samples import BATTERY, member, quiet_month
+
+
+@pytest.mark.parametrize(
+    ("carried", "month", "sentence"),
+    [
+        (0, Month(2026, 3), "Please pay 5.40 euros by 2026-04-15."),
+        (-541, Month(2026, 12), "We pay you 0.01 euros by 2027-01-15."),
+        (-539, Month(2026, 3), "Nothing is due now. 0.01 euros are carried over."),
+        (-541, Month(2026, 3), "Nothing is due now. A credit of 0.01 euros is carried over."),
+        (-540, Month(2026, 3), "Nothing is due now."),
+    ],
+)
+def test_the_letter_says_what_happens_with_the_balance(
+    carried: int, month: Month, sentence: str
+) -> None:
+    """R7.8, R7.9: the lines add up to 540."""
+    coop = Cooperative([member("ada")], BATTERY, balances={"ada": carried})
+    [bill] = close_month(coop, month, quiet_month([member("ada")], month, {})).bills
+    assert letter(bill) == f"Dear Ada,\n\n{sentence}"
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = "    day = commands.add_parser(\"day\""
+new = '''
+    letters = commands.add_parser("letters", parents=[files], help="print the members' letters")
+    letters.add_argument("month", type=Month.parse)
+    day = commands.add_parser("day"'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = "    bills = [bill for bill in closed.bills if"
+new = '''
+    if args.command == "letters":
+        return "\n----\n".join(letter(bill) for bill in closed.bills)
+    bills = [bill for bill in closed.bills if'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = "from lumen.report import"
+new = '''
+from lumen.letters import letter
+from lumen.report import'''
+
+[[edit]]
+file = "docs/files.md"
+old = "| `python -m lumen day "
+new = '''
+| `python -m lumen letters COOPERATIVE READINGS 2026-03` | every member's letter |
+| `python -m lumen day '''
+
+[[edit]]
+file = "docs/architecture.md"
+old = "| | `cli` | the commands"
+new = '''
+| | `letters` | the letter with a bill | `clock`, `billing`, `report` |
+| | `cli` | the commands'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.closing"
+must_not_import = [
+'''
+new = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.letters",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+new = '''
+
+[[imports]]
+module = "lumen.letters"
+must_not_import = [
+    "lumen.units",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.cli",
+]
+'''

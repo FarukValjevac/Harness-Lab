@@ -610,7 +610,7 @@ def calibrate(args: argparse.Namespace) -> int:
     if (config := settings()) is None or any(in_a_job(path) for path in paths):
         return 2
     try:
-        hard = load_suite(args.hard)
+        hard = Suite(args.hard)  # the first tasks to join it make its folders
         hard.splits()
         bare = load_configs(args.configs, config.harness, ["bare"])
         candidates = Suite(args.candidates, hard.workspace)

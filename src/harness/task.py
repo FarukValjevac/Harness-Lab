@@ -2,8 +2,9 @@
 
 import tomllib
 from pathlib import Path
+from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from harness.parts.citations import FORMAT_HELP
 from harness.parts.reviewer import Kind
@@ -36,6 +37,26 @@ class TaskSpec(BaseModel):
     goal: str = Field(min_length=10)
     acceptance: list[str] = Field(min_length=1)
     hints: list[str] = []
+    features: list["TaskSpec"] = Field(default=[], exclude_if=lambda features: not features)
+    """The parts of a long job, in the order they are built. The job's own goal and criteria are for whoever reads it:
+    a worker sees one feature."""
+
+    @model_validator(mode="after")
+    def _is_one_job(self) -> Self:
+        ids = [feature.id for feature in self.features]
+        if twice := next((name for name in ids if ids.count(name) > 1), None):
+            raise ValueError(f'two features are named "{twice}"')
+        everything: list[TaskSpec] = [self, *self.features]
+        if self.features and any(step.kind != "code" for step in everything):
+            raise ValueError("a job and its features are code tasks")
+        if any(feature.features for feature in self.features):
+            raise ValueError("a feature has no features of its own")
+        return self
+
+    @property
+    def steps(self) -> list["TaskSpec"]:
+        """What the harness works on one by one: the features of a job, or the task itself."""
+        return self.features or [self]
 
 
 class SpecError(ValueError):

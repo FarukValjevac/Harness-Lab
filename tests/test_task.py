@@ -32,3 +32,35 @@ def test_invalid_specs_fail_clearly(tmp_path: Path, content: str, message: str) 
     path.write_text(content)
     with pytest.raises(SpecError, match=message):
         load_task(path)
+
+
+FEATURE = '\n[[features]]\nid = "{}"\ngoal = "Add this part"\nacceptance = ["it is there"]\n'
+JOB = 'id = "job"\ngoal = "Add everything"\nacceptance = ["all parts are there"]\n'
+
+
+def test_a_job_is_worked_on_feature_by_feature(tmp_path: Path) -> None:
+    path = tmp_path / "job.toml"
+    path.write_text(JOB + FEATURE.format("one") + FEATURE.format("two"))
+    assert [step.id for step in load_task(path).steps] == ["one", "two"]
+    path.write_text(JOB)
+    assert [step.id for step in load_task(path).steps] == ["job"]
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (JOB + 2 * FEATURE.format("one"), 'two features are named "one"'),
+        (JOB + FEATURE.format("one") + 'kind = "research"\n', "code tasks"),
+        (
+            JOB
+            + FEATURE.format("one")
+            + '[[features.features]]\nid = "x"\ngoal = "Add this part"\nacceptance = ["x"]\n',
+            "no features of its own",
+        ),
+    ],
+)
+def test_impossible_jobs_are_refused(tmp_path: Path, content: str, message: str) -> None:
+    path = tmp_path / "job.toml"
+    path.write_text(content)
+    with pytest.raises(SpecError, match=message):
+        load_task(path)

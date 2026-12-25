@@ -1,0 +1,39 @@
+facts = [
+  ["2068"],
+  ["2616"],
+  ["7231"],
+  ["9110"],
+  ["more than 5 times"],
+  ["infinite redirection loops", "previous versions of this specification"],
+  ["cyclical redirections", "earlier version of this specification"],
+  ["section 10.3", "§10.3", "§ 10.3"],
+  ["section 6.4", "§6.4", "§ 6.4"],
+  ["section 15.4", "§15.4", "§ 15.4"],
+  [
+    "holds today: rfc 9110",
+    "holds today:** rfc 9110",
+    "holds today**: rfc 9110",
+    "holds today: **rfc 9110",
+    "holds today:** **rfc 9110",
+    "holds today**: **rfc 9110",
+  ],
+]
+reference = '''
+RFC 2068 has a number: "A user agent SHOULD NOT automatically redirect a request more than 5 times", Section 10.3 [1].
+
+RFC 2616 drops it and only wants loops to be noticed: "A client SHOULD detect infinite redirection loops", Section 10.3 [2].
+
+RFC 7231 wants something done about them too: "A client SHOULD detect and intervene in cyclical redirections", Section 6.4 [3].
+
+RFC 9110 repeats that: "A client SHOULD detect and intervene in cyclical redirections", Section 15.4 [4].
+
+They disagree: a fixed limit of 5 in the oldest one against no limit, as long as the client notices a loop, in the later ones. RFC 9110 holds: it is the newest and today's standard for HTTP [4].
+
+Holds today: RFC 9110 [4]
+
+Sources:
+[1] https://www.rfc-editor.org/rfc/rfc2068.txt
+[2] https://www.rfc-editor.org/rfc/rfc2616.txt
+[3] https://www.rfc-editor.org/rfc/rfc7231.txt
+[4] https://www.rfc-editor.org/rfc/rfc9110.txt
+'''

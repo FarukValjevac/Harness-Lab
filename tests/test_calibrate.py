@@ -50,7 +50,7 @@ def command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Command:
     """Runs `calibrate` with a script for the model, in a folder with an empty hard suite."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "make_runner", lambda config: SolvedPasses())
-    for folder in ("hard/workspace/src", "hard/workspace/tests", "hard/tasks"):
+    for folder in ("hard/workspace/src", "hard/workspace/tests"):
         Path(folder).mkdir(parents=True)
     Path("hard/workspace/tests/test_own.py").touch()
     Path("hard/splits.toml").write_text(SPLITS)

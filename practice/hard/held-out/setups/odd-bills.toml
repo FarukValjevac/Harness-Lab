@@ -1,0 +1,86 @@
+[[edit]]
+file = "src/lumen/billing.py"
+old = "self.balance >= COLLECTED_FROM"
+new = "self.balance > COLLECTED_FROM"
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = "sorted((m for m in members if exact[m.id]), key=lambda m: (-m.beams, m.id))"
+new = "sorted(members, key=lambda m: (-m.beams, m.id))"
+
+[[edit]]
+file = "src/lumen/members.py"
+old = "(day.day - 1) // DAYS_PER_THIRD"
+new = "day.day // DAYS_PER_THIRD"
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+                last_used = reading.used
+'''
+new = '''
+                last_used = reading.used or last_used
+'''
+
+[[edit]]
+file = "src/lumen/sharing.py"
+old = '''
+    smallest_first = sorted(needs, key=lambda member: (needs[member], member))
+'''
+new = '''
+    smallest_first = sorted(sorted(needs, reverse=True), key=lambda member: needs[member])
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "[(-41, 0, 499), (-40, 500, 0), (-900, 0, -360), (0, 540, 0)]"
+new = "[(-41, 0, 499), (-900, 0, -360), (0, 540, 0)]"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+
+
+def test_the_cent_round_leaves_out_members_whose_line_is_zero() -> None:
+    """R7.6"""
+    members = [member("ada", 20), member("bo", 1), member("cleo", 1)]
+    assert round_line(members, {"ada": 0, "bo": 400, "cleo": 400}) == {"ada": 0, "bo": 1, "cleo": 0}
+'''
+new = ""
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+        (date(2026, 3, 9), None, 3),
+'''
+new = ""
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+        (date(2026, 3, 9), date(2026, 3, 11), 2),
+'''
+new = ""
+
+[[edit]]
+file = "tests/test_sharing.py"
+old = '''
+def test_equal_needs_are_served_in_alphabetical_order() -> None:
+    """R4.4: the later member gets the watt-hour that rounding down left over."""
+    assert share_equally(5, {"bo": 9, "ada": 9}) == {"ada": 2, "bo": 3}
+
+
+'''
+new = ""
+
+[[edit]]
+file = "tests/test_closing.py"
+new = '''
+
+
+def test_a_bill_of_five_euros_is_due() -> None:
+    """R7.8"""
+    members = [member("ada")]
+    coop = Cooperative(members, BATTERY, balances={"ada": -40})
+    assert close_month(coop, MARCH, quiet_month(members, MARCH, {})).bills[0].due == 500
+'''

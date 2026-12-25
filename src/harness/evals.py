@@ -119,9 +119,9 @@ def run_one(
         )
         if summary.paused:
             raise EvalStopped(summary.paused)
-        finished = task.id in summary.passed
-        failure = summary.left_for_person.get(task.id, "")
-        if failure.startswith(CRASH):  # a crash is a failed run, not a skipped one
+        finished = all(step.id in summary.passed for step in task.steps)
+        failure = next((why for why in summary.left_for_person.values() if why.startswith(CRASH)), "")
+        if failure:  # a crash is a failed run, not a skipped one
             grade = Grade(False, failure)
         elif task.kind == "code":
             grade = grade_code(suite, task, ws, runner)

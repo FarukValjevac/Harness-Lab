@@ -11,6 +11,7 @@ Expected answer format:
 
 import re
 from collections.abc import Callable, Mapping
+from itertools import groupby
 from typing import Any
 
 from harness.parts.answer_gate import AnswerGate, GateState
@@ -22,8 +23,12 @@ SOURCE_LINE = re.compile(r"^\s*\[(\d+)\][^\n]*?(https?://\S+)", re.MULTILINE)
 CITATION = re.compile(r"\[(\d+)\]")
 QUOTE = re.compile('["\u201c]([^"\u201d]+)["\u201d]')
 MIN_QUOTE_WORDS = 4
+MARGIN_BAR = re.compile(r"^\|(?:\s|$)", re.MULTILINE)
 
-CURLY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+# a quote inside a quote changes its marks: "Implicit TLS" becomes 'Implicit TLS', but 6" stays apart from 6'
+DOUBLE_MARKS = re.compile('(?<!\\w)["\u201c](?=\\S)([^"\u201c\u201d]+)(?<=\\S)["\u201d](?!\\w)')
+OPENING_MARK = re.compile("(?<!\\w)\u201c(?=\\w)")  # alone too: a quote may end before the closing one
+SINGLE_MARKS = str.maketrans("\u2018\u2019", "''")
 NOTHING_FETCHED = (
     "Your answer is not ready: you have not read any source yet, so nothing can be cited.\n"
     "1. Call search_wikipedia with the topic.\n"
@@ -47,8 +52,33 @@ def normalize_url(url: str) -> str:
 
 
 def normalize(text: str) -> str:
-    text = text.translate(CURLY)
+    text = OPENING_MARK.sub("'", text).translate(SINGLE_MARKS)
     return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def normalize_page(text: str) -> tuple[str, str]:
+    """Like `normalize`, but the lines stay apart: the page as it is, and without the bar that newer RFCs put in front
+    of each line of a note. Only a block between blank lines with a bar on every line is one: in a command, a line
+    that starts with a bar goes on with a pipe."""
+    blocks, without_bars = [], []
+    for has_text, lines in groupby(text.splitlines(), key=lambda line: bool(line.strip())):
+        if not has_text:
+            continue
+        block = DOUBLE_MARKS.sub(r"'\1'", "\n".join(lines))
+        lines_of_block = [normalize(line) for line in block.splitlines()]
+        blocks.append("\n".join(lines_of_block))
+        is_note = all(line.startswith("|") for line in lines_of_block)
+        without_bars.append(MARGIN_BAR.sub("", blocks[-1]) if is_note else blocks[-1])
+    return "\n".join(blocks), "\n".join(without_bars)
+
+
+def is_quoted(quote: str, page: tuple[str, str]) -> bool:
+    """Whether the quote is in the page (see `normalize_page`). A line break counts as a space or as nothing: old
+    documents break a line inside "text/javascript" too, and nobody would quote it so."""
+    # "like this," has a comma that belongs to the answer's own sentence
+    words = normalize(quote).rstrip(".,;:!? ").split(" ")
+    pattern = re.compile("[ \n]".join("\n?".join(map(re.escape, word)) for word in words))
+    return any(pattern.search(text) for text in page)
 
 
 def check_citations(answer: str, pages: Mapping[str, str]) -> CheckResult:
@@ -80,11 +110,11 @@ def check_citations(answer: str, pages: Mapping[str, str]) -> CheckResult:
             if n not in sources:
                 problems.append(f"Paragraph {i} cites [{n}], which is not in the sources list.")
         cited_urls = [normalize_url(sources[n]) for n in cited if n in sources]
-        cited_texts = [normalize(texts[url]) for url in cited_urls if url in texts]
+        cited_texts = [normalize_page(texts[url]) for url in cited_urls if url in texts]
         for quote in QUOTE.findall(paragraph):
             if len(quote.split()) < MIN_QUOTE_WORDS or not cited_texts:
                 continue
-            if not any(normalize(quote) in text for text in cited_texts):
+            if not any(is_quoted(quote, text) for text in cited_texts):
                 problems.append(f'Quote "{quote}" does not appear in the cited source; copy it exactly or rephrase.')
     return CheckResult("citations", not problems, first_lines("\n".join(problems)))
 

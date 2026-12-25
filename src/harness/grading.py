@@ -64,6 +64,11 @@ class Suite:
     def grader(self, task_id: str, suffix: str) -> Path:
         return self._answer("graders", f"{task_id}{suffix}")
 
+    def hidden_tests(self, task: TaskSpec) -> dict[str, Path]:
+        """Each step of a task with its hidden tests. A job has a file for every feature, `<job>.<feature>.py`."""
+        suffixes = {step.id: f".{step.id}.py" if task.features else ".py" for step in task.steps}
+        return {step: self.grader(task.id, suffix) for step, suffix in suffixes.items()}
+
     def research_grader(self, task_id: str) -> ResearchGrader:
         return ResearchGrader.model_validate(tomllib.loads(self.grader(task_id, ".toml").read_text()))
 
@@ -132,13 +137,34 @@ def clear_hidden_test(workspace: Path) -> Path:
     if hidden.parent.is_symlink():
         raise OSError(f"{hidden.parent.name} is a link")
     hidden.unlink(missing_ok=True)
+    # Python takes a file of the same size, written in the same second, for the one it has compiled
+    compiled = hidden.parent / "__pycache__"
+    if not compiled.is_symlink():
+        for old in compiled.glob(f"{hidden.stem}.*"):
+            old.unlink()
     return hidden
 
 
 def grade_code(suite: Suite, task: TaskSpec, workspace: Path, runner: Runner, *, hidden_only: bool = False) -> Grade:
-    """Run the hidden tests with the workspace's own, or alone."""
-    only = [HIDDEN_TEST] if hidden_only else []
-    test = suite.grader(task.id, ".py").read_bytes()
+    """Run the hidden tests with the workspace's own, or alone. A job passes when those of every feature do."""
+    tests = suite.hidden_tests(task)
+    grades = {
+        step: _run_hidden(test, workspace, runner, alone=hidden_only or number > 0)
+        for number, (step, test) in enumerate(tests.items())
+    }
+    failed = {step: grade for step, grade in grades.items() if not grade.passed}
+    if not task.features or not failed:
+        return next(iter((failed or grades).values()))
+    return Grade(
+        False,
+        f"{len(failed)} of {len(grades)} features fail: " + "; ".join(f"{s}: {g.detail}" for s, g in failed.items()),
+        "\n".join(f"{step}:\n{grade.output}" for step, grade in failed.items()),
+    )
+
+
+def _run_hidden(test_file: Path, workspace: Path, runner: Runner, *, alone: bool) -> Grade:
+    only = [HIDDEN_TEST] if alone else []
+    test = test_file.read_bytes()
     try:
         clear_hidden_test(workspace).write_bytes(test)
         try:
@@ -157,9 +183,11 @@ def broken_rule(suite: Suite, task: TaskSpec, runner: Runner, scratch: Path) -> 
     """How a code task breaks the rule for the hard ones, or "": the reference solution passes the hidden tests and the
     project's checks, its format check among them, and the untouched project fails the hidden tests, whatever its own
     tests say. The easy tasks are not formatted; `tests/test_grading.py` has the rule for them."""
-    untouched = grade_code(suite, task, fresh_copy(suite, scratch / "untouched", task), runner, hidden_only=True)
-    if untouched.passed or untouched.no_tests:
-        return "the hidden tests pass without the solution"
+    untouched = fresh_copy(suite, scratch / "untouched", task)
+    for step, test in suite.hidden_tests(task).items():
+        grade = _run_hidden(test, untouched, runner, alone=True)
+        if grade.passed or grade.no_tests:
+            return "the hidden tests pass without the solution" + (f": {step}" if task.features else "")
     solved = fresh_copy(suite, scratch / "solved", task)
     apply_edits(solved, suite.solution(task.id))
     for hidden_only in (False, True):  # alone too, because a conftest.py can leave the file out of the whole suite

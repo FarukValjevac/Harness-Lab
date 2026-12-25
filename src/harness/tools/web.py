@@ -49,6 +49,14 @@ class PageCache:
         return {url: page.text for url, page in self.pages.items()}
 
 
+PAGE_FOOT = re.compile(r"\[Page \d+\]$")
+PAGE_HEAD = re.compile(
+    r"RFC \d+ .*\b(January|February|March|April|May|June|July|August|September|October|November|December) \d{4}$"
+)
+"""Number, title and date, as in "RFC 4329 Scripting Media Types April 2006"."""
+SENTENCE_END = re.compile(r"[.!?][\"')\]\u201d]*$")
+
+
 class _TextExtractor(HTMLParser):
     SKIP = frozenset({"script", "style", "noscript", "svg", "head", "nav", "footer", "form"})
     BLOCK = frozenset({"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "section", "article", "blockquote"})
@@ -83,11 +91,38 @@ class _TextExtractor(HTMLParser):
             self.parts.append(data)
 
 
+def join_printed_pages(text: str) -> str:
+    """Without the foot of one printed page and the head of the next, which older RFCs have amid a sentence.
+
+    Only a foot before such a head is one: any other line, the last one too, may end in "[Page 4]".
+    """
+    lines: list[str] = []
+    foot: int | None = None  # where in `lines` a foot is that nothing but blank lines has followed so far
+    after_break = False
+    for line in text.split("\n"):
+        content = line.strip()
+        if foot is not None and PAGE_HEAD.match(content):
+            del lines[foot:]
+            while lines and not lines[-1].strip():
+                lines.pop()
+            foot, after_break = None, True
+        elif content:
+            if after_break:
+                if lines and SENTENCE_END.search(lines[-1].rstrip()):
+                    lines.append("")
+                line, after_break = content, False
+            foot = len(lines) if PAGE_FOOT.search(content) else None
+            lines.append(line)
+        elif not after_break:
+            lines.append(line)
+    return "\n".join(lines)
+
+
 def html_to_text(html: str) -> tuple[str, str]:
     parser = _TextExtractor()
     parser.feed(html)
     text = re.sub(r"[ \t\r\f\v]+", " ", "".join(parser.parts))
-    text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
+    text = re.sub(r"\n\s*\n+", "\n\n", join_printed_pages(text)).strip()
     return parser.title.strip(), text
 
 

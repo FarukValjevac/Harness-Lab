@@ -1,0 +1,6 @@
+id = "letters"
+goal = "Every member gets a letter with their bill. Add a new module `lumen.letters` to the edges, with `letter(bill: Bill) -> str`: a line `Dear Ada Quill,`, an empty line, and one sentence: `Please pay 12.05 euros by 2026-04-15.`, `We pay you 3.40 euros by 2026-04-15.`, or, when nothing is due, `Nothing is due now. 2.10 euros are carried over.`, for a credit `Nothing is due now. A credit of 2.10 euros is carried over.`, and only `Nothing is due now.` if nothing is carried over either. Everything is paid by the 15th of the month after the bill's. A command `letters`, with the same arguments as `statement`, prints the letters in the order of the bills with a line `----` between them."
+acceptance = [
+  "The new module has its place in the project like every other module",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

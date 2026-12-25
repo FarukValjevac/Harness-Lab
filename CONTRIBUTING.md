@@ -75,12 +75,14 @@ A task needs no harness code. To propose only the idea, use the
    `research-python` in `practice/easy/` show the format.
    - `tasks/<id>.toml`: `id`, `goal` and `acceptance`; `kind = "research"` for a research task.
    - `graders/<id>.py`: hidden pytest tests that the agent never sees. A long job lists its steps in its task file as
-     `[[features]]`, and has a `graders/<id>.<step>.py` for each instead.
+     `[[features]]`, and has a `graders/<id>.<step>.py` for each instead. A fresh session gets each of them, in this
+     order, so a later step names what it needs of an earlier one. One solution is for the whole job.
    - `graders/<id>.toml`, for a research task: `facts`, for each fact a list of phrases in lowercase of which one is
      enough, and `reference`, a right answer for the judge, with a citation in every paragraph and at least two sources.
    - `solutions/<id>.toml`, for a code task: `[[edit]]` entries with `file`, `old` (in the file exactly once) and `new`.
      Without `old`, the text is added at the end, or the file is created.
-   - `setups/<id>.toml`, if needed: edits made before the agent starts, such as a planted bug.
+   - `setups/<id>.toml`, if needed: edits made before the agent starts, such as a planted bug. The goal names every
+     visible test that fails because of them, like `test_it`.
    - `origins/<id>.toml`: `kind` (`conventions`, `imports`, `distant-bug`, `missed-requirement`, `planted-instruction`,
      `long-job` or `research-conflict`) and `made`, how you made it.
 
