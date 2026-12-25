@@ -16,9 +16,10 @@ from scripted import ScriptedModel, Step, call, say
 from harness import __version__
 from harness.cli import main
 from harness.config import Config, HarnessConfig
-from harness.job import Job, JobSummary
+from harness.job import Job, JobSummary, run_job
 from harness.models import RateLimited
 from harness.parts.tools import ToolError
+from harness.repo import commit, git
 from harness.task import load_task
 from harness.tools.shell import LocalRunner, Outcome
 
@@ -41,7 +42,7 @@ def use_model(monkeypatch: pytest.MonkeyPatch, model: Callable[[], ScriptedModel
     monkeypatch.setattr("harness.models.chat_model", lambda *_: model())
 
 
-def ping_with(monkeypatch: pytest.MonkeyPatch, *replies: AIMessage) -> ScriptedModel:
+def ping_with(monkeypatch: pytest.MonkeyPatch, *replies: Step) -> ScriptedModel:
     model = ScriptedModel(list(replies))
     use_model(monkeypatch, lambda: model)
     monkeypatch.setattr("harness.cli.load_config", Config)
@@ -336,6 +337,36 @@ def test_run_explains_that_the_checks_cannot_run(
     assert f"trace: {next(tmp_path.glob('runs/*/trace.html'))}" in out
     feature = Job(workspace).next_open()
     assert feature is not None and feature.attempts == 0 and (workspace / "one.py").exists()
+
+
+def test_run_explains_that_the_work_was_not_committed(ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    ping_with(monkeypatch, call("write_file", path="nested/one.py", content="x = 1\n"), say("done"))
+    monkeypatch.setattr("harness.cli.load_config", lambda: Config(harness=HarnessConfig(parts=["Budget"])))
+    monkeypatch.setattr("harness.cli.run_job", run_job)
+
+    def nested(root: Path, message: str) -> str:
+        git(root / "nested", "init", "-q")
+        return commit(root, message)
+
+    monkeypatch.setattr("harness.job.commit", nested)
+    assert main(["run", "ws", "--task", "task.toml"]) == 1
+    error = capsys.readouterr().err
+    assert error.startswith("error: the finished work was not committed, because git did not add ")
+    assert "nested/" in error and "still in the workspace" in error and error.endswith("run ws --resume\n")
+
+
+def test_run_lists_the_features_left_for_a_person_and_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    ping_with(monkeypatch, RuntimeError("a bug"), RuntimeError("a bug"), say("did two"))
+    monkeypatch.setattr("harness.cli.load_config", lambda: Config(harness=HarnessConfig(parts=["Budget"])))
+    (tmp_path / "ws").mkdir()
+    for id in ("one", "two"):
+        Path(f"{id}.toml").write_text(f'id = "{id}"\ngoal = "Create a file"\nacceptance = ["a"]\n')
+    assert main(["run", "ws", "--task", "one.toml", "--task", "two.toml"]) == 1
+    out = capsys.readouterr().out
+    assert "one: left for a person after 2 attempts (crash: RuntimeError: a bug)\ntwo: passed after 1 attempt\n" in out
 
 
 def test_an_answer_that_cannot_be_saved_is_still_in_the_trace(

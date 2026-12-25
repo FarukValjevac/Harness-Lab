@@ -55,4 +55,5 @@ context_tokens = 8192    # must match OLLAMA_CONTEXT_LENGTH (Ollama defaults to 
 max_steps = 25
 max_minutes = 8
 # max_dollars = <dollars>   # limit per feature for the calls of every model (default: none, see docs/MODELS.md)
-max_resets = 1
+max_attempts = 2         # a feature that fails this often is left for a person, and the job goes on
+max_resets = 1           # handoffs to a fresh session per attempt

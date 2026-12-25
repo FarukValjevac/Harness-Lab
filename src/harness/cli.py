@@ -76,6 +76,8 @@ def console(event: str, data: dict[str, Any]) -> None:
         print(f"  review: {data['verdict']}")
     elif event == "review_passthrough":
         print("  review: let through without approval")
+    elif event == "crash":
+        print(f"  ■ crash: {data['error']}")
     elif event == "stop":
         print(f"  ■ {data['status']} after {data['steps']} steps ({data['reason']})")
 
@@ -186,21 +188,23 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
     tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model()))
     try:
         summary = run_job(job, config, model, reviewer=reviewer, emit=fan_out(console, tracer.emit))
-    except ToolError as exc:  # not the agent's fault: no sandbox for the checks, or no place to save an answer
+    except (ToolError, JobError) as exc:  # not the agent's fault: no sandbox, or no way to save or commit the work
         print(f"trace: {write_html(tracer.path)}")
         print(
             f"error: {exc}\n"
-            "The feature is still open and this attempt does not count. What the agent answered is in the trace; "
-            "resuming asks the model again.\n"
+            "The feature is still open and this attempt does not count. Its work so far is still in the workspace. "
+            "What the agent answered is in the trace; resuming asks the model again.\n"
             f"resume later: harness run {workspace} --resume",
             file=sys.stderr,
         )
         return 1
     print(f"trace: {write_html(tracer.path)}")
-    print(f"\npassed: {summary.passed or '-'}  failed: {summary.failed or '-'}  remaining: {summary.remaining or '-'}")
+    print("\n" + "\n".join(feature.outcome for feature in job.features()))
+    if summary.left_for_person and not summary.remaining:
+        print("to try one of these again: start a new job with its --task")
     if summary.paused:
         print(f"paused: {summary.paused}\nresume later: harness run {workspace} --resume")
-    return 0 if not summary.failed and not summary.remaining else 1
+    return 0 if not summary.left_for_person and not summary.remaining else 1
 
 
 @tool

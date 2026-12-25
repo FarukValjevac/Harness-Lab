@@ -51,7 +51,10 @@ from harness.tools.files import Workspace, file_tools
 from harness.tools.shell import Runner, command_tool, make_runner
 from harness.tools.web import PageCache, web_tools
 
-Status = Literal["done", "max_steps", "timeout", "max_dollars", "model_error", "rate_limited", "reset"]
+Status = Literal["done", "max_steps", "timeout", "max_dollars", "model_error", "rate_limited", "reset", "crash"]
+
+CRASH: Status = "crash"
+"""A session that raised. Only a job has this status: it catches the error and goes on."""
 
 Emit = Callable[[str, dict[str, Any]], None]
 

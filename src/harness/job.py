@@ -1,21 +1,28 @@
-"""Jobs: features worked through one by one, and the state that outlives a session: feature list and notes.
+"""Jobs: a LangGraph graph that hands features to fresh workers one by one, and the record that outlives a session.
 
-The agent never touches these files (see `PROTECTED` in tools/files.py). Only the harness marks a
-feature as passed, and only after its checks pass, so a session can't talk its way to "done".
+The agent never touches the record, a feature list and notes (see `PROTECTED` in tools/files.py). Only the
+harness marks a feature as passed, and only after its checks pass, so a session can't talk its way to "done".
 """
 
+import traceback
 from collections.abc import Callable
+from contextvars import Context
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
+from typing import Any, Literal, TypedDict
 
 from langchain_core.language_models import BaseChatModel
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, TypeAdapter
 
-from harness.agent import Emit, RunResult, run_session
+from harness.agent import CRASH, Emit, RunResult, run_session
 from harness.config import Config
 from harness.cost import Spending
 from harness.parts.check_gate import CHECKS_FAILED
+from harness.parts.tools import ToolError
 from harness.repo import (
     KEEP_OUT_OF_NESTED,
     STATE_DIR,
@@ -35,6 +42,23 @@ from harness.tools.shell import Runner
 class Feature(TaskSpec):
     passes: bool = False
     attempts: int = 0
+    left_for_person: bool = False
+    failure: str = ""
+    """Why the last attempt failed."""
+
+    @property
+    def open(self) -> bool:
+        return not self.passes and not self.left_for_person
+
+    @property
+    def outcome(self) -> str:
+        """One line for the person who runs the job."""
+        attempts = f"{self.attempts} attempt{'' if self.attempts == 1 else 's'}"
+        if self.passes:
+            return f"{self.id}: passed after {attempts}"
+        if self.left_for_person:
+            return f"{self.id}: left for a person after {attempts} ({self.failure})"
+        return f"{self.id}: open after {attempts} ({self.failure})" if self.failure else f"{self.id}: open"
 
 
 FEATURES = TypeAdapter(list[Feature])
@@ -72,18 +96,32 @@ class Job:
         return FEATURES.validate_json(self.features_file.read_text())
 
     def save(self, features: list[Feature]) -> None:
-        self.features_file.write_text(FEATURES.dump_json(features, indent=2).decode() + "\n")
+        new = self.features_file.with_suffix(".new")
+        new.write_text(FEATURES.dump_json(features, indent=2).decode() + "\n")
+        new.replace(self.features_file)  # in one go: a job stopped while writing keeps its record
+
+    def feature(self, feature_id: str) -> Feature:
+        return next(f for f in self.features() if f.id == feature_id)
 
     def next_open(self) -> Feature | None:
-        return next((f for f in self.features() if not f.passes), None)
+        return next((f for f in self.features() if f.open), None)
 
-    def update(self, feature_id: str, *, passed: bool) -> None:
-        features = self.features()
-        for f in features:
-            if f.id == feature_id:
-                f.attempts += 1
-                f.passes = f.passes or passed
-        self.save(features)
+    def mark_passed(self, feature_id: str, attempt: int) -> bool:
+        """Whether this changed the record: not when the feature has passed already."""
+        if self.feature(feature_id).passes:
+            return False
+        self._update(feature_id, passes=True, attempts=attempt, left_for_person=False, failure="")
+        return True
+
+    def mark_failed(self, feature_id: str, attempt: int, failure: str, *, left_for_person: bool) -> bool:
+        """Whether this changed the record: not when the attempt is counted already."""
+        if self.feature(feature_id).attempts >= attempt:
+            return False
+        self._update(feature_id, attempts=attempt, left_for_person=left_for_person, failure=failure)
+        return True
+
+    def _update(self, feature_id: str, **changes: Any) -> None:
+        self.save([f.model_copy(update=changes) if f.id == feature_id else f for f in self.features()])
 
     def note(self, feature_id: str, status: str, text: str) -> None:
         stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M")
@@ -98,8 +136,11 @@ class Job:
 
 
 class JobSummary(BaseModel):
+    """The whole job as its record has it, earlier runs included."""
+
     passed: list[str] = []
-    failed: list[str] = []
+    left_for_person: dict[str, str] = {}
+    """Why each of them failed the last time."""
     remaining: list[str] = []
     paused: str = ""
     """Why the job stopped early without failing (a provider's rate limit); resume it later."""
@@ -124,6 +165,127 @@ def save_research(job: Job, feature: TaskSpec, answer: str) -> None:
     path.write_text(f"# {feature.goal}\n\n{answer.strip()}\n")
 
 
+class JobState(TypedDict, total=False):
+    """Where the job is, in small plain values. What became of the features is in the job's record, not here."""
+
+    feature: str
+    """The id of the feature in progress, empty when none is open."""
+    attempt: int
+    resets: int
+    """Handoffs in this attempt."""
+    dollars: float | None
+    """Spent on this feature so far, over all its attempts. None: not known."""
+    status: str
+    reason: str
+    answer: str
+    last_feedback: str
+
+
+@dataclass
+class Steps:
+    """The nodes of the job's graph. The order of the steps is code; a model only works inside `work`."""
+
+    job: Job
+    config: Config
+    session: Callable[..., RunResult]
+    emit: Emit
+
+    def pick(self, state: JobState) -> JobState:
+        """The first open feature. One that failed is still open, so its next attempt comes right away."""
+        feature = self.job.next_open()
+        if feature is None:
+            return {"feature": ""}
+        dollars = state["dollars"] if state.get("feature") == feature.id else 0.0
+        return {"feature": feature.id, "attempt": feature.attempts + 1, "resets": 0, "dollars": dollars}
+
+    def work(self, state: JobState) -> JobState:
+        """One fresh worker."""
+        feature = self.job.feature(state["feature"])
+        self.emit("feature", {"id": feature.id, "goal": feature.goal})
+        context = memory_context(self.job) if self.config.harness.memory else ""
+        spending = Spending(self.config.prices, state["dollars"])
+        session = partial(self.session, feature, extra_context=context, emit=self.emit, spending=spending)
+        try:
+            # an empty context, or LangGraph would make the worker's graph a part of the job's
+            result = Context().run(session)
+        except ToolError:
+            raise  # not the agent's fault: without a sandbox every feature would fail
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            self.emit("crash", {"error": error, "traceback": traceback.format_exc()})
+            result = RunResult(CRASH, reason=error)
+        return {
+            "status": result.status,
+            "reason": result.reason,
+            "answer": result.answer,
+            "last_feedback": result.last_feedback,
+            "dollars": spending.dollars,
+        }
+
+    def after_work(self, state: JobState) -> Literal["finish", "hand_off", "pause", "fail"]:
+        if state["status"] == "done":
+            return "finish"
+        if state["status"] == "rate_limited":
+            return "pause"
+        if state["status"] == "reset" and state["resets"] < self.config.harness.max_resets:
+            return "hand_off"
+        return "fail"
+
+    def hand_off(self, state: JobState) -> JobState:
+        """The next session starts from the handoff note."""
+        resets, feedback = state["resets"] + 1, state["last_feedback"]
+        facts = "Harness: this feature is NOT done yet; the checks have not passed."
+        if feedback:
+            facts += f" Last time the work was sent back because:\n{feedback[:600]}"
+        if feedback.startswith(CHECKS_FAILED):
+            discard_changes(self.job.root)  # don't hand broken code to the next session
+            facts += "\nThe unfinished changes broke the checks and were discarded: start again from clean code."
+        self.job.note(
+            state["feature"],
+            f"handoff after a context reset ({resets}/{self.config.harness.max_resets})",
+            f"{state['answer']}\n\n{facts}",
+        )
+        return {"resets": resets}
+
+    def finish(self, state: JobState) -> None:
+        """Marks the feature passed once its work is safe in a commit. Running it again changes nothing."""
+        feature = self.job.feature(state["feature"])
+        if feature.kind == "research":
+            save_research(self.job, feature, state["answer"])
+        commit(self.job.root, f"feat({feature.id}): {feature.goal}")
+        if self.job.mark_passed(feature.id, state["attempt"]):
+            self.job.note(feature.id, "passed", state["answer"])
+
+    def fail(self, state: JobState) -> None:
+        """Counts the attempt once the workspace is clean. Running it again changes nothing."""
+        discard_changes(self.job.root)
+        failure = " ".join(f"{state['status']}: {state['reason']}".split())[:500]
+        # without dollars, another attempt would end before its first call
+        last = state["attempt"] >= self.config.harness.max_attempts or state["status"] == "max_dollars"
+        if self.job.mark_failed(state["feature"], state["attempt"], failure, left_for_person=last):
+            self.job.note(state["feature"], f"stopped ({failure})", state["answer"])
+
+    def pause(self, state: JobState) -> None:
+        """Not the agent's fault: no attempt is counted."""
+        discard_changes(self.job.root)
+        text = f"{state['reason']}\nResume the job later with --resume."
+        self.job.note(state["feature"], "paused (rate limit)", text)
+
+
+def job_graph(steps: Steps) -> CompiledStateGraph[JobState, None, JobState, JobState]:
+    graph = StateGraph(JobState)
+    for node in (steps.pick, steps.work, steps.hand_off, steps.finish, steps.fail, steps.pause):
+        graph.add_node(node.__name__, node)
+    graph.add_edge(START, "pick")
+    graph.add_conditional_edges("pick", lambda state: "work" if state["feature"] else END, ["work", END])
+    graph.add_conditional_edges("work", steps.after_work)
+    graph.add_edge("hand_off", "work")
+    graph.add_edge("finish", "pick")
+    graph.add_edge("fail", "pick")
+    graph.add_edge("pause", END)
+    return graph.compile()
+
+
 def run_job(
     job: Job,
     config: Config,
@@ -134,58 +296,17 @@ def run_job(
     runner: Runner | None = None,
     emit: Emit = lambda *_: None,
 ) -> JobSummary:
-    """Work through open features until all pass or one fails. Resumable: state lives in `.harness/`.
+    """Work through the open features, each with a fresh worker. Resumable: the record lives in `.harness/`.
 
-    The reviewer uses the worker's model unless `reviewer` is given.
+    A feature that keeps failing is left for a person. The reviewer uses the worker's model unless `reviewer` is given.
     """
-    ws = Workspace(job.root)
-    summary = JobSummary()
-    resets, spending = 0, Spending(config.prices)
-    while (feature := job.next_open()) is not None:
-        emit("feature", {"id": feature.id, "goal": feature.goal})
-        context = memory_context(job) if config.harness.memory else ""
-        result = session(
-            feature,
-            ws,
-            config,
-            model,
-            reviewer=reviewer,
-            runner=runner,
-            extra_context=context,
-            emit=emit,
-            spending=spending,
-        )
-        if result.status == "rate_limited":  # not the agent's fault: no attempt counted, resume later
-            discard_changes(job.root)
-            job.note(feature.id, "paused (rate limit)", f"{result.reason}\nResume the job later with --resume.")
-            summary.paused = result.reason
-            break
-        if result.status == "reset" and resets < config.harness.max_resets:
-            resets += 1  # the next session starts from the handoff note
-            facts = "Harness: this feature is NOT done yet; the checks have not passed."
-            if result.last_feedback:
-                facts += f" Last time the work was sent back because:\n{result.last_feedback[:600]}"
-            if result.last_feedback.startswith(CHECKS_FAILED):
-                discard_changes(job.root)  # don't hand broken code to the next session
-                facts += "\nThe unfinished changes broke the checks and were discarded: start again from clean code."
-            job.note(
-                feature.id,
-                f"handoff after a context reset ({resets}/{config.harness.max_resets})",
-                f"{result.answer}\n\n{facts}",
-            )
-            continue
-        resets, spending = 0, Spending(config.prices)  # the limits are per feature
-        passed = result.ok
-        if passed and feature.kind == "research":
-            save_research(job, feature, result.answer)  # first, so a feature only passes with its answer saved
-        job.update(feature.id, passed=passed)
-        job.note(feature.id, "passed" if passed else f"stopped ({result.status}: {result.reason})", result.answer)
-        if passed:
-            commit(job.root, f"feat({feature.id}): {feature.goal}")
-            summary.passed.append(feature.id)
-            continue
-        discard_changes(job.root)
-        summary.failed.append(feature.id)
-        break
-    summary.remaining = [f.id for f in job.features() if not f.passes and f.id not in summary.failed]
-    return summary
+    worker = partial(session, ws=Workspace(job.root), config=config, model=model, reviewer=reviewer, runner=runner)
+    # not a stream with a mode that needs a waiter, see `PartEvents`: the steps would run where Ctrl-C can't stop them
+    state = job_graph(Steps(job, config, worker, emit)).invoke({})
+    features = job.features()
+    return JobSummary(
+        passed=[f.id for f in features if f.passes],
+        left_for_person={f.id: f.failure for f in features if f.left_for_person},
+        remaining=[f.id for f in features if f.open],
+        paused=state["reason"] if state.get("status") == "rate_limited" else "",
+    )

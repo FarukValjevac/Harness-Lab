@@ -26,7 +26,7 @@ KEEP_OUT_OF_NESTED = "--ignore-submodules=dirty"
 
 
 class JobError(Exception):
-    """A job that must not start, because that would destroy work."""
+    """A job that must not start or go on, because that would destroy work."""
 
 
 def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -49,10 +49,12 @@ def stage(root: Path, *options: str) -> subprocess.CompletedProcess[str]:
     return added
 
 
-def or_refuse(done: subprocess.CompletedProcess[str]) -> subprocess.CompletedProcess[str]:
-    """For git calls that a safe start depends on."""
+def or_refuse(
+    done: subprocess.CompletedProcess[str], problem: str = "the job did not start"
+) -> subprocess.CompletedProcess[str]:
+    """For git calls that keep work safe."""
     if done.returncode != 0:
-        raise JobError(f"the job did not start, because git failed: {done.stderr.strip()[-500:]}")
+        raise JobError(f"{problem}, because git failed: {done.stderr.strip()[-500:]}")
     return done
 
 
@@ -63,6 +65,11 @@ def owns_repo(root: Path) -> bool:
     root = root.resolve()
     is_top = top.returncode == 0 and Path(top.stdout.strip()).resolve() == root
     return is_top and Path(git_dir.stdout.strip()).resolve() != root  # git before 2.38 accepts root as a git folder
+
+
+def uncommitted(root: Path) -> subprocess.CompletedProcess[str]:
+    """One line per file: how it differs in the index, how the file differs from that, a space and its name."""
+    return git(root, "status", "--porcelain", "--untracked-files=normal", KEEP_OUT_OF_NESTED, "--", *ALL_BUT_STATE)
 
 
 def refuse_uncommitted_work(root: Path) -> None:
@@ -78,8 +85,7 @@ def refuse_uncommitted_work(root: Path) -> None:
         )
     if git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
         return
-    status = git(root, "status", "--porcelain", "--untracked-files=normal", KEEP_OUT_OF_NESTED, "--", *ALL_BUT_STATE)
-    if or_refuse(status).stdout:
+    if or_refuse(uncommitted(root)).stdout:
         raise JobError(f"{root} has uncommitted changes a job could discard; commit or stash them (git stash -u) first")
 
 
@@ -101,13 +107,18 @@ def ensure_repo(root: Path) -> None:
         or_refuse(git(root, "commit", "-q", "--allow-empty", "-m", "chore: starting point for the harness"))
 
 
-def commit(root: Path, message: str) -> bool:
+def commit(root: Path, message: str) -> str:
+    """The commit that holds all work but the job state: a new one, or the last one if nothing has changed since."""
     if not owns_repo(root):
         raise RuntimeError(f"refusing to commit in {root}: it is not the top of its own git repository")
-    stage(root)
-    if git(root, "diff", "--cached", "--quiet").returncode == 0:
-        return False
-    return git(root, "commit", "-q", "-m", message).returncode == 0
+    problem = "the finished work was not committed"
+    added = stage(root)  # its exit code also reports the ignored job state, which it rightly leaves out
+    status = or_refuse(uncommitted(root), problem).stdout.splitlines()
+    if missing := [line[3:] for line in status if line[1] != " "]:  # the next failed attempt would discard them
+        raise JobError(f"{problem}, because git did not add {', '.join(missing)[:200]}: {added.stderr.strip()[-500:]}")
+    if git(root, "diff", "--cached", "--quiet").returncode != 0:
+        or_refuse(git(root, "commit", "-q", "-m", message), problem)
+    return git(root, "rev-parse", "HEAD").stdout.strip()
 
 
 def discard_changes(root: Path) -> None:
