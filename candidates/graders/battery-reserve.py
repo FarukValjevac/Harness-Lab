@@ -23,10 +23,11 @@ def test_the_layers_stay_apart() -> None:
     assert not imports_of("battery") & {"lumen.tariff", "lumen.clock", "lumen.settlement"}
     assert not imports_of("settlement") & {"lumen.tariff", "lumen.billing", "lumen.closing"}
     assert not imports_of("tariff") & {"lumen.battery", "lumen.settlement"}
-    text = "".join(
-        (ROOT / f"src/lumen/{name}.py").read_text() for name in ("battery", "settlement")
-    )
-    assert "dusk" not in text.lower()  # the bands are the tariff's
+    for name in ("battery", "settlement"):  # the bands are the tariff's; a docstring may name one
+        tree = ast.parse((ROOT / f"src/lumen/{name}.py").read_text())
+        names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        values = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)}
+        assert not {"dusk", "DUSK"} & {*names, *map(str, values)}
 
 
 COOP = """

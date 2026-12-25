@@ -17,7 +17,7 @@ jobs:
       - name: Settings for Haiku
         run: |
           uv sync --locked
-          sed -i -e 's/^provider = "ollama".*/provider = "anthropic"\neffort = "medium"\nmax_tokens = 16000/' \
+          sed -i -e 's/^provider = "ollama".*/provider = "anthropic"\neffort = "low"\nmax_tokens = 16000/' \
             -e 's/^model = "harness-coder".*/model = "claude-haiku-5-5"/' \
             -e 's/^max_steps = .*/max_steps = 60/' -e 's/^max_minutes = .*/max_minutes = 15/' \
             -e 's/^context_tokens = 8192.*/context_tokens = 100000\nmax_dollars = 0.08/' harness.toml
@@ -28,7 +28,7 @@ jobs:
         run: |
           mkdir -p runs && cp -r candidates runs/candidates
           uv run harness ping
-          uv run harness calibrate --repeat 3 --workers 6 --tasks battery-percent,battery-reserve,filled-slots,vendor-export,applications,several-months,solidarity,reading-gaps,email-length,json-number,http-connections
+          uv run harness calibrate --repeat 3 --workers 6
       - if: always()
         run: |
           uv run python - <<'PY'
@@ -64,4 +64,3 @@ jobs:
           PY
       - if: always()
         run: git add -A practice DATA.md && git diff --cached --stat && git diff --cached DATA.md practice/hard/splits.toml
-# round 1
