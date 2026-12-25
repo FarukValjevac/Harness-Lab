@@ -1,0 +1,53 @@
+name: Quickstart trial
+on:
+  push:
+    branches: [141-readme]
+    paths: [.github/workflows/quickstart-trial.yml]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [ollama, anthropic]
+    runs-on: macos-15-intel
+    timeout-minutes: 70
+    steps:
+      - name: Docker, which the README asks for
+        run: |
+          brew install docker colima
+          colima start --cpu 2 --memory 4 --mount-type 9p --mount "$HOME:w" --mount /tmp:w --mount /private/tmp:w || colima start --cpu 2 --memory 4
+          docker run --rm hello-world | head -3
+      - name: Install
+        run: |
+          brew install uv
+          if [ ${{ matrix.model }} = ollama ]; then brew install ollama && brew services start ollama; fi
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: uv sync
+      - if: matrix.model == 'ollama'
+        run: |
+          ollama pull qwen2.5-coder:3b 2>&1 | tail -1
+          ollama create harness-coder -f Modelfile 2>&1 | tail -1
+      - if: matrix.model == 'anthropic'
+        name: Edit harness.toml as the README says
+        run: |
+          python3 - <<'PY'
+          import re
+          readme, text = open("README.md").read(), open("harness.toml").read()
+          table = re.search(r'  \[models\.worker\]\n  provider = "anthropic".*?(?=  ```)', readme, re.S)[0].replace("\n  ", "\n").strip()
+          text = re.sub(r"\[models\.worker\].*?(?=\n# \[models\.reviewer\])", lambda _: table + "\n", text, count=1, flags=re.S)
+          text = re.sub(r"^context_tokens = 8192", "context_tokens = 100000", text, flags=re.M)
+          open("harness.toml", "w").write(text)
+          PY
+          git diff harness.toml
+      - name: Run the agent
+        env:
+          ANTHROPIC_API_KEY: ${{ matrix.model == 'anthropic' && secrets.ANTHROPIC_API_KEY || '' }}
+        run: |
+          uv run harness ping
+          cp -r practice/easy/workspace /tmp/textkit
+          uv run harness run /tmp/textkit --task practice/easy/tasks/slugify.toml || echo "exit $?"
+          uv run harness trace runs/* | cut -c1-300
