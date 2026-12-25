@@ -251,7 +251,7 @@ def test_no_handoff_note_is_bought_once_the_dollar_limit_is_reached(tmp_path: Pa
 
 
 def test_every_feature_gets_the_whole_dollar_limit(tmp_path: Path) -> None:
-    script = [used(m, 200, 30_000) for i in ("one", "two") for m in (write(i), say("done"))]  # $0.6 per feature
+    script = [used(m, 200, 45_000) for i in ("one", "two") for m in (write(i), say("done"))]  # $0.9 per feature
     reviewer = ScriptedModel([used(APPROVE, 1)] * 2, name="judge")
     summary, _ = limited_job(tmp_path, ScriptedModel(script, name="m"), reviewer, features=2)
     assert summary.passed == ["one", "two"]
