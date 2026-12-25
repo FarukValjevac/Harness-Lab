@@ -198,7 +198,10 @@ def run_eval(
     def work(index: int) -> None:
         eval_config, task, n = runs[index]
         run_dir = out / eval_config.name / (task.id if repeat == 1 else f"{task.id}-{n}")
-        outcome = run_one(suite, task, eval_config, config, model, run_dir, runner, session, reviewer, screener)
+        # LangChain changes a model on its first call, which fails while another thread uses the same one
+        own = model.model_copy()
+        own_reviewer, own_screener = (role and role.model_copy() for role in (reviewer, screener))
+        outcome = run_one(suite, task, eval_config, config, own, run_dir, runner, session, own_reviewer, own_screener)
         with saving:
             if stopped:  # what the stop did to the end of a run is not its result
                 return

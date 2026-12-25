@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from conftest import without
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import PrivateAttr
@@ -204,6 +205,23 @@ def test_threads_share_one_rate_limit() -> None:
     got: list[bool] = []
     dispatch(range(8), lambda _: got.append(limiter.acquire(blocking=False)), 8, interrupt=lambda: None)
     assert got.count(True) == 1
+
+
+def test_each_run_has_its_own_models_with_the_rate_limit_of_all(tmp_path: Path) -> None:
+    """LangChain changes a model on its first call, which fails while another thread uses the same one."""
+    names = ("model", "reviewer", "screener")
+    models: dict[str, Any] = {name: chat_model(ModelConfig(requests_per_minute=1), {}) for name in names}
+    seen: dict[str, list[BaseChatModel]] = {name: [] for name in names}
+
+    def session(spec: TaskSpec, ws: Workspace, **options: Any) -> RunResult:
+        for name in names:
+            seen[name].append(options[name])
+        return RunResult("done", answer="done")
+
+    evaluate(tmp_path, lambda _: None, session=session, **models)
+    for name, model in models.items():
+        assert len({id(own) for own in (model, *seen[name])}) == len(SIX) + 1
+        assert model.rate_limiter and all(own.rate_limiter is model.rate_limiter for own in seen[name])
 
 
 def test_nothing_to_do_is_no_error() -> None:
