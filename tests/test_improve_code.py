@@ -1,5 +1,6 @@
 """Rounds that improve the code, with a scripted improver and coder in a small checkout. No check really runs."""
 
+import ast
 import json
 import shutil
 import tomllib
@@ -12,7 +13,7 @@ import pytest
 from langchain_core.exceptions import ModelError
 from scripted import Step, call, free, say
 from test_dispatch import provider
-from test_rounds import MEASURE, RECIPE, RULE, FakeBench, answers, approve, lab, record, reject, sent
+from test_rounds import MEASURE, RECIPE, RULE, FakeBench, answers, approve, lab, record, reject, sent, with_real_graders
 from test_shell import docker_available, docker_calls
 
 from harness import cli
@@ -20,17 +21,28 @@ from harness.config import Config, parse_config
 from harness.fence import load_settings
 from harness.history import entries
 from harness.improve import State, Status, Steps, go_on, is_code, status, stop
-from harness.improve_code import CHECKS, PARTS, allowed_files, clean_copy, code_runner, coder_config, shared_rate
+from harness.improve_code import (
+    ANSWERS,
+    CHECKS,
+    NEED_ANSWERS,
+    PARTS,
+    allowed_files,
+    clean_copy,
+    code_runner,
+    coder_config,
+    part_files,
+    shared_rate,
+)
 from harness.models import RateLimited, session_models
 from harness.parts.tools import ToolError
 from harness.purse import spent
 from harness.repo import commit, git, last_commit
 from harness.rounds import Bench, Lab, Measured, RoundError
-from harness.tools.shell import DockerRunner, Outcome, Runner
+from harness.tools.shell import DockerRunner, LocalRunner, Outcome, Runner
 from harness.versions import CHECKOUT
 
 __all__ = ["docker_calls", "lab"]  # fixtures
-SETTINGS = '[sandbox]\nkind = "local"\n[harness]\nparts = ["Budget"]\n'
+SETTINGS = '[harness]\nparts = ["Budget"]\n'
 CHANGE = call(
     "propose_change",
     changed="The budget warns earlier.",
@@ -112,8 +124,8 @@ def steps(lab: Lab, *script: Step, coder: tuple[Step, ...] = CODED, runner: Runn
     return Steps(lab, bench, lambda _: model, level="code", runner=lambda *_: used)
 
 
-def run_to_verdict(lab: Lab, *, better: bool = True) -> Steps:
-    round = steps(lab, CHANGE, MEASURE, RECIPE)
+def run_to_verdict(lab: Lab, *, better: bool = True, runner: Runner | None = None) -> Steps:
+    round = steps(lab, CHANGE, MEASURE, RECIPE, runner=runner)
     cast(CodeBench, round.bench).better = better
     go_on(round)
     approve(round)
@@ -234,14 +246,29 @@ def test_the_coder_works_on_a_copy_of_the_commit_without_answers(code_lab: Lab) 
     assert len(log) == 2 and log[-1] == "chore: starting point for the harness"  # the other one is the coder's work
 
 
-def test_the_checked_copy_lacks_the_held_out_tasks(code_lab: Lab) -> None:
+def test_no_copy_that_runs_a_change_holds_an_answer(code_lab: Lab) -> None:
+    for folder in ANSWERS:
+        (code_lab.root / folder).mkdir(parents=True, exist_ok=True)
+        (code_lab.root / folder / "chunk.toml").write_text("the answer")
+    commit(code_lab.root, "answers")
     runner = FakeRunner()
-    go_on(steps(code_lab, CHANGE, runner=runner))
-    assert "practice/hard/graders/chunk.py" in runner.seen and "results/README.md" in runner.seen
+    run_to_verdict(code_lab, runner=runner)
+    [evaluated] = code_lab.runs.glob("rounds/r001/evaluated")
+    for names in (runner.seen, [str(path.relative_to(evaluated)) for path in evaluated.rglob("*")]):
+        assert "results/README.md" in names
+        assert not [name for name in names if name.startswith(ANSWERS)]
     [copy] = code_lab.runs.glob("rounds/r001/coder-1/checks")
     assert git(copy, "ls-files", f"{PARTS}/budget.py").stdout  # some tests ask git which files there are
-    assert not [name for name in runner.seen if "secret" in name or "held-out" in name]
-    assert runner.seen["practice/hard/splits.toml"] == 'eval = ["chunk"]\nheld-out = []\ntiny = ["chunk"]\n'
+    assert runner.seen["practice/hard/splits.toml"] == "eval = []\nheld-out = []\ntiny = []\n"
+
+
+def test_the_checks_leave_out_exactly_the_tests_that_need_answers() -> None:
+    """`conftest.py` fails a test that reads answers and is not in the list; this finds the names that are gone."""
+    assert [arg for arg in CHECKS["pytest"] if "::" in arg] == [f"--deselect={name}" for name in NEED_ANSWERS]
+    for name in NEED_ANSWERS:
+        file, function = name.split("::")
+        tree = ast.parse((CHECKOUT / file).read_text())
+        assert function in {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
 
 
 def test_a_rejected_change_starts_again_from_the_commit(code_lab: Lab) -> None:
@@ -262,6 +289,86 @@ def test_a_round_starts_only_from_committed_code(code_lab: Lab) -> None:
     shutil.rmtree(code_lab.root / ".git")
     with pytest.raises(RoundError, match="is not a git repository"):
         go_on(round)
+
+
+def edited(lab: Lab) -> None:
+    (lab.root / "src/harness/agent.py").write_text("NEW = 1\n")
+
+
+def committed_later(lab: Lab) -> None:
+    edited(lab)
+    commit(lab.root, "other work")
+
+
+def other_task(lab: Lab) -> None:
+    (lab.suite.root / "graders/more.py").touch()
+
+
+@pytest.mark.parametrize("move", [edited, committed_later, other_task])
+def test_a_round_does_not_go_on_with_other_code_or_tasks(code_lab: Lab, move: Callable[[Lab], None]) -> None:
+    round = steps(code_lab, CHANGE, MEASURE, RECIPE)
+    go_on(round)
+    move(code_lab)
+    for answer in (approve, lambda round: reject(round, "no")):
+        with pytest.raises(RoundError, match=r"not those of [0-9a-f]{12} any more(.|\n)*--stop(.|\n)*(agent|more)\.py"):
+            answer(round)
+    found = status(round)
+    assert found and found.waiting and not found.state["decisions"]
+    stop(round)
+    assert record(code_lab)["ended"] == "stopped by a person" and not record(code_lab)["tried"]
+
+
+def test_other_commits_and_the_rules_in_use_do_not_stop_a_round(code_lab: Lab) -> None:
+    code_lab.rules.write_text("# changed by hand\n")
+    round = steps(code_lab, CHANGE, MEASURE, RECIPE)
+    go_on(round)
+    (code_lab.root / "notes.txt").write_text("mine")
+    git(code_lab.root, "add", "notes.txt")
+    git(code_lab.root, "commit", "-qm", "notes")
+    assert approve(round).waiting
+
+
+@pytest.mark.parametrize("before", ["baseline", "coder", "evaluation"])
+def test_code_that_changes_while_a_round_works_ends_the_step(code_lab: Lab, before: str) -> None:
+    runner = FakeRunner()
+    round = steps(code_lab, CHANGE, MEASURE, RECIPE, runner=runner)
+    model, asked = round.model(Config()), 0
+    bench = cast(CodeBench, round.bench)
+
+    def change_it(config: Config) -> Any:  # asked for before the baseline and before each reply
+        nonlocal asked
+        asked += 1
+        if asked == {"baseline": 1, "coder": 2, "evaluation": 3}[before]:
+            edited(code_lab)
+        return model
+
+    round.model = change_it
+    measured = {"baseline": 0, "coder": 2, "evaluation": 2}[before]
+    with pytest.raises(RoundError, match="not those of"):
+        go_on(round)
+        approve(round)
+    assert len(bench.measured) == measured and bool(runner.ran) == (before == "evaluation")
+    stop(round)
+
+
+def test_a_round_on_the_code_needs_the_sandbox(code_lab: Lab) -> None:
+    code_lab.settings.write_text(f'[sandbox]\nkind = "local"\n{SETTINGS}')
+    runner = FakeRunner()
+    round = steps(code_lab, CHANGE, runner=runner)
+    with pytest.raises(RoundError, match=r'needs sandbox\.kind = "docker"'):
+        go_on(round)
+    assert status(round) is None and not cast(FakeBench, round.bench).measured and not runner.ran
+
+
+def test_a_saved_round_without_the_sandbox_only_ends(code_lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    code_lab.settings.write_text(f'[sandbox]\nkind = "local"\n{SETTINGS}')
+    round = steps(code_lab, CHANGE, MEASURE)
+    with monkeypatch.context() as patch:
+        patch.setattr("harness.improve.refuse_without_sandbox", lambda _: None)
+        go_on(round)
+    with pytest.raises(RoundError, match=r'needs sandbox\.kind = "docker"'):
+        approve(round)
+    assert stop(round).state["ended"]
 
 
 def test_a_coder_that_does_not_finish_is_reported(code_lab: Lab) -> None:
@@ -323,18 +430,24 @@ def test_the_improver_reads_the_code_of_the_parts(code_lab: Lab) -> None:
     assert "a coder" in str(sent(round)[0][0]["content"])
 
 
-def test_commands_without_a_sandbox_get_no_key_and_the_code_of_the_copy(
-    code_lab: Lab, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_the_improver_and_the_coder_see_the_parts_of_the_commit(code_lab: Lab) -> None:
+    start = last_commit(code_lab.root)
+    (code_lab.root / PARTS / "budget.py").write_text("LIMIT = 3\n")
+    (code_lab.root / PARTS / "more.py").touch()
+    assert part_files(code_lab, start) == {"budget.py": "LIMIT = 1\n", "citations.py": "FENCED = True\n"}
+
+
+def test_a_key_is_neither_in_the_commit_nor_in_the_description(code_lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SOME_API_KEY", "sesame-open")
-    copy = tmp_path / "copy"
-    (copy / "src/harness").mkdir(parents=True)
-    (copy / "src/harness/__init__.py").touch()
-    runner = code_runner(code_lab, last_commit(code_lab.root), copy, parse_config(SETTINGS, env={}))
-    script = "import harness, os; print(harness.__file__); print(*os.environ)"
-    where, names = runner.run(["python", "-c", script], copy, 30).output.splitlines()
-    assert Path(where) == copy / "src/harness/__init__.py"
-    assert set(names.split()) <= {"PATH", "HOME", "LANG", "TMPDIR", "TZ", "PYTHONPATH", "LC_CTYPE"}
+    change = call(
+        "propose_change", changed="Uses sesame-open.", why="It is sesame-open.", task="In budget.py, set LIMIT to 2."
+    )
+    round = steps(code_lab, change, MEASURE, RECIPE)
+    go_on(round)
+    approve(round)
+    message = git(code_lab.root, "log", "-1", "--format=%B", BRANCH).stdout
+    for text in (message, (code_lab.records / "r001.md").read_text()):
+        assert text.count("[redacted]") == 2 and "sesame" not in text
 
 
 def test_the_image_for_the_checks_is_named_after_its_packages(
@@ -476,11 +589,12 @@ def test_writing_the_branch_again_after_a_crash_changes_nothing(code_lab: Lab, m
     assert git(code_lab.root, "rev-parse", BRANCH).stdout == first and (code_lab.records / "r001.md").exists()
 
 
-def test_the_evaluation_uses_the_changed_middleware(code_lab: Lab) -> None:
+def test_the_evaluation_uses_the_changed_middleware(code_lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
     """All of it is real but the checks and the model, which solves the task only if its prompt has the new rule.
 
     Only the changed `Guides` add that rule, so the unchanged code cannot pass.
     """
+    monkeypatch.setattr("harness.evals.make_runner", lambda _: LocalRunner())
     root = code_lab.root
     shutil.copytree(CHECKOUT / "src", root / "src", dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
     guides = (root / PARTS / "guides.py").read_text()
@@ -501,11 +615,12 @@ def test_the_evaluation_uses_the_changed_middleware(code_lab: Lab) -> None:
 
     with provider(reply) as server:
         settings = (
-            f'[models.worker]\nbase_url = "{server.url}"\n[sandbox]\nkind = "local"\n'
+            f'[models.worker]\nbase_url = "{server.url}"\n'
             '[harness]\nparts = ["Guides", "Budget"]\nmax_attempts = 1\nmax_steps = 4\n'
         )
         for path in (code_lab.settings, root / "versions/v001/harness.toml"):
             path.write_text(settings)
+        with_real_graders(code_lab)
         graders = code_lab.suite.root / "graders", code_lab.suite.root / "held-out/graders"
         shutil.copyfile(graders[0] / "chunk.py", graders[1] / "secret.py")
         commit(root, "all of the code")

@@ -5,7 +5,6 @@ cannot count on the copy to do so. What the other one sends is checked before an
 """
 
 import json
-import math
 import os
 import queue
 import select
@@ -41,6 +40,8 @@ GRACE_CALLS = 5
 """How far a session may go over its limits before it is ended from here. `Budget` ends it at the limit itself."""
 MAX_BYTES = 32_000_000
 """The most that one session may send."""
+MOST = 1e12
+"""No call uses more tokens or costs more dollars."""
 OWN_EVENTS = {"run", "feature", "crash", "judge"}
 """Only this process reports these."""
 OWN_KEYS = {"time", "elapsed_s", "event", "seconds"}
@@ -111,7 +112,7 @@ class Child:
                 raise SessionError(f"the session sent more than {MAX_BYTES} bytes")
         line, self.unread = self.unread.split(b"\n", 1)
         try:
-            message = json.loads(line, parse_constant=_no_number)
+            message = json.loads(line, parse_constant=lambda _: None)  # NaN and the infinities
         except (ValueError, RecursionError) as exc:
             raise SessionError(f"the session sent something that is not JSON ({type(exc).__name__})") from exc
         return message if isinstance(message, dict) else {}
@@ -124,10 +125,6 @@ class Child:
                 raise TimeoutError
             if any(select.select(reading, writing, [], STOP_CHECK_S)):
                 return
-
-
-def _no_number(name: str) -> None:
-    raise ValueError(f"{name} is not JSON")
 
 
 def run_apart(
@@ -230,7 +227,7 @@ def checked_call(call: Any) -> dict[str, Any]:
 
     def number(name: str, *kinds: type) -> Any:
         value: Any = found.get(name)
-        return value if type(value) in kinds and math.isfinite(value) and value >= 0 else None
+        return value if type(value) in kinds and 0 <= value <= MOST else None
 
     prompt, completion = number("prompt_tokens", int), number("completion_tokens", int)
     if prompt is None or completion is None:

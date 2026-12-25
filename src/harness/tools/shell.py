@@ -146,14 +146,9 @@ class StoppableRunner(ABC):
 class LocalRunner(StoppableRunner):
     """No isolation at all. For tests and for machines without Docker, on explicit opt-in."""
 
-    def __init__(self, env: dict[str, str] | None = None) -> None:
-        super().__init__()
-        self.env = env
-        """All the environment that a command gets. None: that of the harness."""
-
     def _run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
         try:
-            return _completed(run_program(argv, self._stopped, timeout, cwd=cwd, env=self.env))
+            return _completed(run_program(argv, self._stopped, timeout, cwd=cwd))
         except subprocess.TimeoutExpired:
             return Outcome(-1, "", timed_out=True)
         except FileNotFoundError:

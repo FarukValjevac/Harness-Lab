@@ -1,4 +1,5 @@
 import os
+import sys
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,6 +9,7 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 
 from harness.config import HarnessConfig, Part
+from harness.improve_code import ANSWERS, NEED_ANSWERS
 from harness.job import Job
 from harness.repo import git
 from harness.task import TaskSpec
@@ -16,6 +18,27 @@ LANGSMITH = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "
 LANGFUSE = ("LANGFUSE_SECRET_KEY", "LANGFUSE_PROJECT_ID", "LANGFUSE_BASE_URL")
 for name in (*LANGSMITH, *LANGFUSE):
     os.environ.pop(name, None)  # no test sends its runs anywhere
+
+
+answer_folders = tuple(f"{Path(__file__).parent.parent / folder}{os.sep}" for folder in ANSWERS)
+answers_read: list[str] = []
+
+
+def note_answers(event: str, args: tuple[object, ...]) -> None:
+    if event == "open" and str(args[0]).startswith(answer_folders):
+        answers_read.append(str(args[0]))
+
+
+sys.addaudithook(note_answers)
+
+
+@pytest.fixture(autouse=True)
+def answers_are_only_read_by_the_tests_that_say_so(request: pytest.FixtureRequest) -> Iterator[None]:
+    """A change to the code is checked without the answers, so there every other test has to pass without them."""
+    answers_read.clear()
+    yield
+    if answers_read and not request.node.nodeid.startswith(NEED_ANSWERS):
+        pytest.fail(f"it read {answers_read[0]}, so it has to be in NEED_ANSWERS of improve_code.py")
 
 
 def call_tool(tools: Sequence[BaseTool], tool_name: str, /, **args: object) -> str:

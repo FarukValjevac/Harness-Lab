@@ -52,6 +52,8 @@ from harness.improve_code import (
     committed,
     fenced_parts,
     part_files,
+    refuse_other_code,
+    refuse_without_sandbox,
     run_checks,
     write_pull_request,
 )
@@ -200,6 +202,8 @@ class Steps:
                 f"a round with spending_limit_usd needs a price in harness.toml for {', '.join(names)}; for models on "
                 "your own machine set minutes_limit in improve.toml instead"
             )
+        if self.level == "code":
+            refuse_without_sandbox(config)
         return {
             "started": now(),
             "study": self.study,
@@ -226,6 +230,7 @@ class Steps:
         config = parse_config(state["settings"], env={})
         self.model(config)  # a missing key ends the round here, before anything is paid for
         self.bench.models(config)
+        same_code(self.lab, state)
         try:
             self.measured(state, state["version"], state["settings"], state["rules"])
         except TooExpensive as exc:
@@ -339,6 +344,7 @@ class Steps:
             if state["tried"]:
                 raise ToolError("a version was approved already in this round, and a round measures only one")
             check_text(changed, why, task)
+            same_code(self.lab, state)
             files, passed = self.checked_code(state, task)
             shown = [
                 line
@@ -356,6 +362,7 @@ class Steps:
                 raise ToolError("there is no approved version; propose a change first")
             if state["verdict"]:
                 raise ToolError("it is measured already; propose a better recipe now")
+            same_code(self.lab, state)
             try:
                 in_use = self.measured(state, state["version"], state["settings"], state["rules"])
                 if is_code(state):
@@ -462,7 +469,8 @@ class Steps:
         limits = parse_settings(state["limits"])
         texts = [limits_text(limits, config), self.money_text(state, config)]
         if is_code(state):
-            texts.append(f"Only the files in {PARTS}/ may change, but not {', '.join(fenced_parts(self.lab, limits))}")
+            fenced = ", ".join(fenced_parts(self.lab, state["commit"], limits))
+            texts.append(f"Only the files in {PARTS}/ may change, but not {fenced}")
         study = [found.outcome for found in self.bench.found(config, state["rules"], state["study"], 1)]
         held_out = [found.outcome for found in self.bench.found(config, state["rules"], "held-out", HELD_OUT_RUNS)]
         if not held_out:
@@ -476,7 +484,7 @@ class Steps:
             Averages(**averages(held_out)),
             self.bench.failures(config, state["rules"], state["study"]),
             earlier(self.lab.past()),
-            part_files(self.lab) if is_code(state) else None,
+            part_files(self.lab, state["commit"]) if is_code(state) else None,
         )
 
     def money_text(self, state: State, config: Config) -> str:
@@ -625,6 +633,14 @@ def unchanged(lab: Lab, state: State) -> None:
     """The round compares with these files and may replace them, so nobody else may have changed them."""
     for path in changed_by_hand(lab, state):
         raise RoundError(f"{path} was changed since the round began; change it back, or end the round with --stop")
+    same_code(lab, state)
+
+
+def same_code(lab: Lab, state: State) -> None:
+    """A round that changes the code goes on only in the sandbox, and with the code and tasks that it began with."""
+    if is_code(state):
+        refuse_without_sandbox(parse_config(state["settings"], env={}))
+        refuse_other_code(lab, state["commit"])
 
 
 def write_code(lab: Lab, state: State) -> None:

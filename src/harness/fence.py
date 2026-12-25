@@ -49,6 +49,7 @@ MINIMUM = (
     "src/harness/rounds.py",
     "src/harness/purse.py",
     "src/harness/improve_code.py",
+    "src/harness/session_process.py",
 )
 """What the fence has to cover, whatever `improve.toml` says."""
 OPEN_TABLES = {"harness", "instructions"}

@@ -12,7 +12,6 @@ from harness.parts.tools import problems
 ROOT = Path(__file__).parent.parent
 SETTINGS = load_settings()
 TEXT = (ROOT / "improve.toml").read_text()
-LATER = {"src/harness/improve_code.py"}
 
 
 def rejected(tmp_path: Path, old: str, new: str) -> list[str]:
@@ -145,7 +144,11 @@ def test_every_part_that_decides_a_grade_is_in_the_fence(tmp_path: Path, start: 
 
 
 def test_every_fenced_path_exists_or_is_kept_for_later() -> None:
-    assert {path for path in SETTINGS.fence.paths if not (ROOT / path).exists()} <= LATER
+    assert not [path for path in SETTINGS.fence.paths if not (ROOT / path).exists()]
+
+
+def test_the_fence_cannot_lose_a_path_that_it_has_now() -> None:
+    assert set(SETTINGS.fence.paths) == set(MINIMUM)
 
 
 def test_codeowners_covers_every_fenced_path() -> None:

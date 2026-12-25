@@ -15,13 +15,13 @@ import tempfile
 import textwrap
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, get_args
 
 from harness.agent import Emit, RunResult
 from harness.checks import CommandCheck
 from harness.config import Config
 from harness.fence import ImproveSettings, refused_paths
-from harness.grading import HELD_OUT, Suite
+from harness.grading import HELD_OUT, Split
 from harness.job import Job, run_job
 from harness.parts.check_gate import CheckResult
 from harness.parts.tools import ToolError
@@ -31,25 +31,63 @@ from harness.rounds import SESSION_ROLES, Lab, RoundError
 from harness.session_process import run_apart
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
-from harness.tools.shell import DockerRunner, LocalRunner, Runner
+from harness.tools.shell import DockerRunner, Runner
 from harness.trace import redact, secret_values
 
 PARTS = "src/harness/parts"
-CODE = ("src", "tests", "pyproject.toml", "uv.lock")
+HARD = "practice/hard"
+MEASURED = ("src", "tests", "practice", "pyproject.toml", "uv.lock", f":(exclude){HARD}/workspace/AGENTS.md")
+"""What a round compares two versions with, as git finds it. The rules are saved with the round, not in its commit."""
 ANSWERS = (
-    *(f"practice/hard/{name}" for name in ("graders", "solutions", "setups", "origins", "tasks")),
-    "results",
-    "runs",
-    "recipes",
+    *(
+        f"{suite}/{folder}"
+        for suite in ("practice/easy", HARD)
+        for folder in ("graders", "solutions", "setups", "origins", HELD_OUT)
+    ),
+    f"{HARD}/tasks",
 )
-"""What the coder's copy lacks, besides all of the held-out tasks: it would show what the change is measured by."""
+"""What no copy has, since code that a model wrote runs in them: it shows what a change is measured by."""
+NEED_ANSWERS = (
+    "tests/test_cli.py::test_a_part_that_is_off_needs_no_key",
+    "tests/test_cli.py::test_eval_runs_the_easy_tasks_by_default",
+    "tests/test_cli.py::test_the_tables_of_the_reviewer_and_the_screener_name_their_models",
+    "tests/test_dispatch.py::test_a_task_that_raises_does_not_stop_the_others",
+    "tests/test_dispatch.py::test_ctrl_c_ends_the_commands_and_records_nothing_after_it",
+    "tests/test_dispatch.py::test_ctrl_c_twice_on_the_command_line_leaves_no_container",
+    "tests/test_dispatch.py::test_ctrl_c_with_one_worker_stops_the_run_where_it_is",
+    "tests/test_dispatch.py::test_each_run_has_its_own_models_with_the_rate_limit_of_all",
+    "tests/test_dispatch.py::test_no_more_runs_at_once_than_workers",
+    "tests/test_dispatch.py::test_one_worker_runs_in_the_calling_thread_and_in_order",
+    "tests/test_dispatch.py::test_results_keep_the_order_of_the_runs_and_are_saved_after_each",
+    "tests/test_dispatch.py::test_six_tasks_on_three_workers_are_all_recorded",
+    "tests/test_dispatch.py::test_what_no_run_causes_stops_new_runs_and_keeps_those_at_work",
+    "tests/test_dispatch.py::test_what_the_parts_report_reaches_the_trace_of_their_own_run",
+    "tests/test_evals.py::test_a_task_left_for_a_person_is_not_finished",
+    "tests/test_evals.py::test_an_outcome_counts_every_model_call_and_its_cost",
+    "tests/test_evals.py::test_eval_counts_work_the_reviewer_let_through",
+    "tests/test_evals.py::test_eval_runs_grades_and_counts_crashes",
+    "tests/test_evals.py::test_eval_stops_on_what_no_run_causes_and_keeps_finished_runs",
+    "tests/test_grading.py::test_a_linked_tests_folder_is_a_failed_grade",
+    "tests/test_grading.py::test_a_workspace_without_room_for_the_hidden_test_is_a_failed_grade",
+    "tests/test_grading.py::test_any_edit_of_the_easy_tasks_is_noticed",
+    "tests/test_grading.py::test_hidden_test_replaces_a_link_at_its_path",
+    "tests/test_grading.py::test_reference_solution_passes_and_untouched_workspace_fails",
+    "tests/test_grading.py::test_research_grading",
+    "tests/test_grading.py::test_the_easy_tasks_are_v1s_byte_for_byte",
+    "tests/test_improve_code.py::test_the_evaluation_uses_the_changed_middleware",
+    "tests/test_langfuse.py::test_a_failed_upload_does_not_stop_an_eval",
+    "tests/test_langfuse.py::test_a_run_is_saved_before_it_is_sent",
+    "tests/test_langfuse.py::test_an_eval_sends_a_session_for_each_run",
+    "tests/test_rounds.py::test_a_whole_round_with_real_runs",
+)
+"""The tests that read `ANSWERS`, so they cannot run on a change. `tests/conftest.py` fails any other that does."""
 CHECKS = {
     "ruff": ["ruff", "check", "--output-format=concise", "."],
     "ruff format": ["ruff", "format", "--check", "."],
     "mypy": ["mypy"],
-    "pytest": ["pytest", "-q", "-m", "not docker"],
+    "pytest": ["pytest", "-q", "-m", "not docker", *(f"--deselect={name}" for name in NEED_ANSWERS)],
 }
-"""The repository's own checks, as in its CI."""
+"""The repository's own checks, as in its CI but for `NEED_ANSWERS`."""
 CHECK_TIMEOUT_S = 1800.0
 CHECK_MEMORY = "4g"
 """For mypy, which reads LangChain too."""
@@ -70,19 +108,39 @@ WORKDIR /workspace
 """
 
 
+def refuse_without_sandbox(config: Config) -> None:
+    if config.sandbox.kind != "docker":
+        raise RoundError(
+            'a round that changes the code needs sandbox.kind = "docker" in harness.toml, because its checks run code '
+            "that nobody has approved yet"
+        )
+
+
 def clean_commit(lab: Lab) -> str:
     """The commit that the changes of a round start from. It has to be the code that is running."""
     if not owns_repo(lab.root):
         raise RoundError(f"{lab.root} is not a git repository, and a change to the code starts from a commit")
     if git(lab.root, "rev-parse", "--verify", "HEAD").returncode != 0:
         raise RoundError("there is no commit yet, and a change to the code starts from one")
-    status = git(lab.root, "status", "--porcelain", "--untracked-files=normal", "--", *CODE)
+    status = git(lab.root, "status", "--porcelain", "--untracked-files=normal", "--", *MEASURED)
     if status.returncode != 0 or status.stdout:
         raise RoundError(
             f"commit or undo your changes first, because a change to the code starts from the last commit:\n"
             f"{(status.stdout or status.stderr).rstrip()[:500]}"
         )
     return last_commit(lab.root)
+
+
+def refuse_other_code(lab: Lab, commit: str) -> None:
+    """Every change is made to the commit and compared with the code that is running, so the two have to be the same."""
+    moved = git(lab.root, "diff", "--name-only", "--no-ext-diff", commit, "HEAD", "--", *MEASURED)
+    files = git(lab.root, "status", "--porcelain", "--untracked-files=normal", "--", *MEASURED)
+    if moved.returncode or files.returncode or moved.stdout or files.stdout:
+        found = (moved.stdout + files.stdout or moved.stderr + files.stderr).rstrip()[:500]
+        raise RoundError(
+            f"the code or the tasks are not those of {commit[:12]} any more, which the round began with; "
+            f"go back to them, or end the round with --stop:\n{found}"
+        )
 
 
 def committed(lab: Lab, commit: str, path: str) -> str:
@@ -92,7 +150,7 @@ def committed(lab: Lab, commit: str, path: str) -> str:
 
 
 def clean_copy(lab: Lab, commit: str, target: Path) -> None:
-    """The files of the commit, but for the held-out tasks, which nothing that a model wrote may read."""
+    """The files of the commit without `ANSWERS`."""
     shutil.rmtree(target, ignore_errors=True)
     target.mkdir(parents=True)
     archive = target.with_name(f"{target.name}.tar")
@@ -103,14 +161,9 @@ def clean_copy(lab: Lab, commit: str, target: Path) -> None:
         files.extractall(target, filter="data")
     archive.unlink()
 
-    suite = Suite(target / "practice/hard")
-    splits = suite.splits()
-    shutil.rmtree(suite.root / HELD_OUT, ignore_errors=True)
-    for task in splits["held-out"]:
-        for file in suite.root.glob(f"*/{task}.*"):
-            file.unlink()
-    texts = [f"{name} = {json.dumps([] if name == HELD_OUT else tasks)}\n" for name, tasks in splits.items()]
-    (suite.root / "splits.toml").write_text("".join(texts))
+    for path in ANSWERS:
+        shutil.rmtree(target / path, ignore_errors=True)
+    (target / HARD / "splits.toml").write_text("".join(f"{name} = []\n" for name in get_args(Split)))
 
 
 def changed_copy(lab: Lab, commit: str, files: dict[str, str], target: Path) -> None:
@@ -119,12 +172,17 @@ def changed_copy(lab: Lab, commit: str, files: dict[str, str], target: Path) -> 
         (target / path).write_bytes(text.encode())
 
 
-def part_files(lab: Lab) -> dict[str, str]:
-    return {path.name: path.read_text() for path in sorted((lab.root / PARTS).glob("*.py"))}
+def part_names(lab: Lab, commit: str) -> list[str]:
+    listed = git(lab.root, "ls-tree", "-z", "--name-only", commit, f"{PARTS}/").stdout.split("\0")
+    return [PurePosixPath(path).name for path in listed if path.endswith(".py")]
 
 
-def fenced_parts(lab: Lab, settings: ImproveSettings) -> list[str]:
-    return [name for name in part_files(lab) if refused_paths([f"{PARTS}/{name}"], settings, lab.root)]
+def part_files(lab: Lab, commit: str) -> dict[str, str]:
+    return {name: committed(lab, commit, f"{PARTS}/{name}") for name in part_names(lab, commit)}
+
+
+def fenced_parts(lab: Lab, commit: str, settings: ImproveSettings) -> list[str]:
+    return [name for name in part_names(lab, commit) if refused_paths([f"{PARTS}/{name}"], settings, lab.root)]
 
 
 def coder_config(config: Config, settings: ImproveSettings, left: float) -> Config:
@@ -155,14 +213,14 @@ def change_code(
 ) -> dict[str, str]:
     """The files that the coder changed for the task, by path, with their new text."""
     clean_copy(lab, commit, copy)
-    for path in ANSWERS:
+    for path in ("results", "runs", "recipes"):  # how earlier versions did
         shutil.rmtree(copy / path, ignore_errors=True)
     spec = TaskSpec(
         id="code",
         goal=task,
         acceptance=[
             f"only Python files directly in {PARTS}/ are changed or new, and none of these: "
-            + ", ".join(fenced_parts(lab, settings)),
+            + ", ".join(fenced_parts(lab, commit, settings)),
             "`pytest -q tests/parts` passes, with the tests as they are",
             f"`ruff check .`, `ruff format --check .` and `mypy {PARTS}` pass",
         ],
@@ -221,9 +279,7 @@ def run_checks(
 
 
 def code_runner(lab: Lab, commit: str, copy: Path, config: Config) -> Runner:
-    """Runs commands in the copy with the packages of the commit's `uv.lock`, and with no key in their environment."""
-    if config.sandbox.kind == "local":
-        return LocalRunner(local_environment(copy))
+    """Runs commands in the copy with the packages of the commit's `uv.lock`, always in the sandbox."""
     context = copy.parent / "image"
     context.mkdir(parents=True, exist_ok=True)
     texts = {name: committed(lab, commit, name) for name in ("pyproject.toml", "uv.lock")}
@@ -234,21 +290,15 @@ def code_runner(lab: Lab, commit: str, copy: Path, config: Config) -> Runner:
     return DockerRunner(sandbox, DOCKERFILE, context)
 
 
-def local_environment(copy: Path) -> dict[str, str]:
-    """Only what programs need, and the copy's code before the installed one."""
-    kept = {name: value for name, value in os.environ.items() if name in {"HOME", "LANG", "TMPDIR", "TZ"}}
-    path = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", os.defpath)])
-    return {**kept, "PATH": path, "PYTHONPATH": str((copy / "src").resolve())}
-
-
 def changed_session(
     lab: Lab, commit: str, files: dict[str, str], copy: Path, config: Config, workers: int
 ) -> Callable[..., RunResult]:
     """An agent session that runs the changed files, for an eval with so many workers. Writes the copy they run in."""
     changed_copy(lab, commit, files, copy)
-    keys = {config.model(role).key_env() for role in SESSION_ROLES}
-    env = {name: value for name, value in os.environ.items() if name in keys or name.lower() in NETWORK}
-    env |= local_environment(copy) | {"PYTHONDONTWRITEBYTECODE": "1"}
+    wanted = {config.model(role).key_env() for role in SESSION_ROLES} | {"HOME", "LANG", "TMPDIR", "TZ"}
+    env = {name: value for name, value in os.environ.items() if name in wanted or name.lower() in NETWORK}
+    env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", os.defpath)])
+    env |= {"PYTHONPATH": str((copy / "src").resolve()), "PYTHONDONTWRITEBYTECODE": "1"}
 
     def session(spec: TaskSpec, *, config: Config, **others: Any) -> RunResult:
         return run_apart(copy, env, spec, config=shared_rate(config, workers), **others)

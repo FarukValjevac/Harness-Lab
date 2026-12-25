@@ -35,7 +35,7 @@ from harness.models import MissingKeyError, role_model, session_models
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import SandboxError, ToolError, problems
 from harness.purse import Cost
-from harness.repo import STATE_DIR, JobError, NotDiscardedError, git
+from harness.repo import STATE_DIR, JobError, NotDiscardedError, user_identity
 from harness.results import Outcome, total, write_results
 from harness.rounds import Bench, Lab, RoundError, only_one
 from harness.task import SpecError, load_task
@@ -696,7 +696,8 @@ def eval_models(config: Config) -> dict[str, BaseChatModel | None]:
 
 def person(root: Path) -> str:
     """Whose decision it is, as git knows them."""
-    return git(root, "config", "user.name").stdout.strip() or getpass.getuser()
+    known = user_identity(root)  # not `git config`, which would find the harness's own name
+    return known[1].removeprefix("user.name=") if known else getpass.getuser()
 
 
 def show_cost(cost: Cost) -> str:

@@ -23,7 +23,7 @@ from harness.rounds import Lab
 from harness.session_process import SessionError, checked, run_apart
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
-from harness.tools.shell import LocalRunner
+from harness.tools.shell import LocalRunner, Outcome
 
 SPEC = TaskSpec(id="one", goal="Change a.txt and nothing else", acceptance=["it changed"])
 START = """\
@@ -79,10 +79,29 @@ def test_events_and_costs_arrive_and_commands_run_in_the_workspace(session: Sess
     assert [event for event, _ in session.events] == ["model", "gate"] and session.spending.dollars == 0.5
 
 
-@pytest.mark.parametrize("cost", ["-1", "None", "'0'", "True"])
+def test_a_command_gets_no_more_time_than_the_session_has(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    given: list[float] = []
+
+    def run(argv: list[str], cwd: Path, timeout: float) -> Outcome:
+        given.append(timeout)
+        return Outcome(0, "")
+
+    monkeypatch.setattr(session.runner, "run", run)
+    ask = 'send({"run": ["ls"], "timeout": 1e9})\nsys.stdin.readline()\nresult()\n'
+    assert session.run(ask, "[harness]\nmax_minutes = 2\n").ok
+    assert 0 < given[0] <= 2 * 60 + session_process.GRACE_S
+
+
+@pytest.mark.parametrize("cost", ["-1", "None", "'0'", "True", "10**400", "1e300", "float('inf')", "float('nan')"])
 def test_a_cost_that_cannot_be_right_is_not_known(session: Session, cost: str) -> None:
     session.run(f"model(1, {cost})\nresult()\n")
     assert session.events[0][1]["call"]["cost"] is None and session.spending.dollars is None
+
+
+@pytest.mark.parametrize("event", ["run", "feature", "crash", "judge"])
+def test_what_only_the_first_process_knows_may_not_come_from_the_session(event: str) -> None:
+    with pytest.raises(SessionError, match=f"may not report '{event}'"):
+        checked(event, {})
 
 
 def test_a_model_reply_without_a_call_has_an_unknown_cost() -> None:
@@ -95,7 +114,7 @@ def test_a_model_reply_without_a_call_has_an_unknown_cost() -> None:
     [
         ('print("hello", flush=True)', "not JSON"),
         ('print("[" * 100000, flush=True)', "not JSON"),
-        ('print(\'{"run": ["ls"], "timeout": NaN}\', flush=True)', "not JSON"),
+        ('print(\'{"run": ["ls"], "timeout": NaN}\', flush=True)', "unknown form"),
         ('send(["no object"])', "unknown form"),
         ('send({"run": [], "timeout": 1})', "unknown form"),
         ('send({"event": "judge", "data": {}})', "may not report 'judge'"),

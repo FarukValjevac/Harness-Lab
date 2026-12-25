@@ -53,6 +53,8 @@ Every pull request should include a test and keep the suite green.
 - Tests never call a real model or the network. Use `ScriptedModel` from `tests/scripted.py`, which replays
   a scripted conversation (`tests/test_agent.py` shows how).
 - A test that needs Docker is marked `@pytest.mark.docker`.
+- A test that reads graders, solutions or other answers in `practice/` has to be in `NEED_ANSWERS` in
+  `src/harness/improve_code.py`, because changes that a model makes to the code are checked without them.
 
 ## Practice tasks
 
