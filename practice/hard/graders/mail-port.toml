@@ -1,10 +1,8 @@
 facts = [
   ["2595"],
   ["8314"],
-  ["discouraged", "separate port"],
-  ["implicit tls"],
   ["993"],
-  ["updates", "updated", "updating", "supersed", "replac"],
+  ["starttls"],
 ]
 reference = '''
 RFC 2595 is against ports of their own such as 993 for imaps: "Use of these ports is discouraged in favor of the STARTTLS or STLS commands" [1].

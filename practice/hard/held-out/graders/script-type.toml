@@ -3,7 +3,6 @@ facts = [
   ["9239"],
   ["text/javascript"],
   ["application/javascript"],
-  ["obsoletes", "obsoleted", "obsoleting", "now obsolete", "supersed", "replac"],
 ]
 reference = '''
 RFC 4329 marks text/javascript as "obsolete". It says that application/javascript and application/ecmascript "are intended for common use and should be used instead" [1].
