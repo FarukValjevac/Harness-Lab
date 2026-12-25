@@ -218,6 +218,18 @@ def test_the_next_session_reads_why_the_last_one_failed(job: Job, memory_of: str
     context = workers.contexts[1]
     assert "this feature is NOT done yet" in context and "assert 2 == 3" in context and "were discarded" in context
     assert ("step limit of 3 reached" in context) == (memory_of == "fail")
+    assert ("attempt 1 of `one` failed" in context) == (memory_of == "fail")
+    assert "assert 2 == 3\n\nThe unfinished changes were discarded: start again from clean code." in context
+
+
+def test_the_next_feature_is_not_told_to_go_on_with_one_that_is_left_for_a_person(job: Job) -> None:
+    sent_back = RunResult("max_steps", "All done!", reason="step limit", last_feedback=f"{CHECKS_FAILED}\n\nF821")
+    workers = Workers(job, sent_back, sent_back, DONE)
+    run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    last_note = workers.contexts[2].split("\n## ")[2]
+    assert "attempt 2 of `one` failed, and the feature is left for a person" in last_note
+    assert "F821\n\nThe unfinished changes were discarded." in last_note
+    assert "NOT done yet" not in last_note and "start again" not in last_note
 
 
 @pytest.mark.parametrize("spent", [1.0, None], ids=["used up", "unknown"])

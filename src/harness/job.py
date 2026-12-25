@@ -174,14 +174,15 @@ def save_research(job: Job, feature: TaskSpec, answer: str) -> None:
     path.write_text(f"# {feature.goal}\n\n{answer.strip()}\n")
 
 
-def handover(why: str, feedback: str, *, discarded: bool) -> str:
+START_AGAIN = "The unfinished changes were discarded: start again from clean code."
+
+
+def handover(what: str, feedback: str, then: str = "") -> str:
     """The facts for the next session, whatever the worker says about its work."""
-    facts = f"Harness: this feature is NOT done yet; {why}."
+    facts = f"Harness: {what}."
     if feedback:
         facts += f" Last time the work was sent back because:\n{feedback[:600]}"
-    if discarded:
-        facts += "\nThe unfinished changes were discarded: start again from clean code."
-    return facts
+    return f"{facts}\n\n{then}".strip()
 
 
 class JobState(TypedDict, total=False):
@@ -256,7 +257,8 @@ class Steps:
         broken = feedback.startswith(CHECKS_FAILED)
         if broken:
             discard_changes(self.job.root)  # don't hand broken code to the next session
-        facts = handover("the checks have not passed", feedback, discarded=broken)
+        what = "this feature is NOT done yet; the checks have not passed"
+        facts = handover(what, feedback, START_AGAIN if broken else "")
         self.job.note(
             state["feature"],
             f"handoff after a context reset ({resets}/{self.config.harness.max_resets})",
@@ -282,7 +284,12 @@ class Steps:
         # without dollars, another attempt would end before its first call
         last = state["attempt"] >= self.config.harness.max_attempts or budget.out_of_dollars() is not None
         if self.job.mark_failed(state["feature"], state["attempt"], failure, left_for_person=last):
-            facts = handover("this attempt failed", state["last_feedback"], discarded=True)
+            failed = f"attempt {state['attempt']} of `{state['feature']}` failed"
+            if last:  # the worker of the next feature reads this
+                what, then = f"{failed}, and the feature is left for a person", "The unfinished changes were discarded."
+            else:
+                what, then = f"{failed}; this feature is NOT done yet", START_AGAIN
+            facts = handover(what, state["last_feedback"], then)
             self.job.note(state["feature"], f"stopped ({failure})", f"{state['answer']}\n\n{facts}")
 
     def pause(self, state: JobState) -> None:
