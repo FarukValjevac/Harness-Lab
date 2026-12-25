@@ -1,21 +1,38 @@
 [[edit]]
 file = "src/lumen/billing.py"
-old = "abs(self.balance) >= COLLECTED_FROM"
-new = "self.balance >= COLLECTED_FROM"
+old = '''
+        return self.balance if is_final or abs(self.balance) >= COLLECTED_FROM else 0
+'''
+new = '''
+        return self.balance if is_final or self.balance >= COLLECTED_FROM else 0
+'''
 
 [[edit]]
 file = "src/lumen/statement.py"
-old = " for bill in bills if bill.due >= 0)"
-new = " for bill in bills)"
+old = '''
+    return Statement({line: sum(bill.lines[line] for bill in bills if bill.due >= 0) for line in Line})
+'''
+new = '''
+    return Statement({line: sum(bill.lines[line] for bill in bills) for line in Line})
+'''
 
 [[edit]]
 file = "tests/test_billing.py"
-old = "(-900, 0, -360), "
-new = "(-900, 0, -360), (-1040, 0, -500), "
+old = '''
+    ("carried", "due", "carried_out"), [(-41, 0, 499), (-40, 500, 0), (-900, 0, -360), (0, 540, 0)]
+'''
+new = '''
+    ("carried", "due", "carried_out"),
+    [(-41, 0, 499), (-40, 500, 0), (-900, 0, -360), (-1040, 0, -500), (0, 540, 0)],
+'''
 
 [[edit]]
 file = "tests/test_statement.py"
+old = '''
+    assert closed.statement.fund == 1092
+'''
 new = '''
+    assert closed.statement.fund == 1092
 
 
 def test_the_statement_counts_bills_that_are_paid_out() -> None:

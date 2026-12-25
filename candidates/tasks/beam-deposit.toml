@@ -1,0 +1,8 @@
+id = "beam-deposit"
+goal = "Members will pay a deposit for their beams. Add a new module `lumen.deposit` to the prices layer with `deposit_due(member: Member, month: Month) -> Cents`. A roof member deposits 400 cents a beam, a hearth member 250, nobody more than 5000 cents. It is due in the month of the first bill and is paid back, as a negative amount, in the month of the last bill; in every other month nothing is due. The bills stay as they are for now."
+acceptance = [
+  "A member whose first and last bill are the same one neither pays nor gets anything",
+  "The rule is in the rulebook as R6.9",
+  "The new module has its place in the project like every other module",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

@@ -1,0 +1,31 @@
+[[edit]]
+file = "src/lumen/battery.py"
+old = "min(surplus, self.limit, free_room * 10 // 9)"
+new = "min(surplus, self.limit, free_room)"
+
+[[edit]]
+file = "src/lumen/battery.py"
+old = "    return accepted // 10"
+new = "    return (accepted + 5) // 10"
+
+[[edit]]
+file = "tests/test_battery.py"
+old = "(\"room\", \"accepted\"), [(0, 0), (1, 1), (8, 8), (9, 10), (10, 11), (900, 1000)]"
+new = "(\"room\", \"accepted\"), [(0, 0), (1, 1), (4, 4)]"
+
+[[edit]]
+file = "tests/test_battery.py"
+old = "(\"accepted\", \"lost\"), [(9, 0), (10, 1), (19, 1), (100, 10)]"
+new = "(\"accepted\", \"lost\"), [(10, 1), (100, 10)]"
+
+[[edit]]
+file = "tests/test_closing.py"
+new = '''
+
+
+def test_a_long_sunny_day_fills_the_battery() -> None:
+    """R5.2"""
+    use = {("ada", date(2026, 3, 31), slot): (1500, 0) for slot in range(40, 56)}
+    readings = quiet_month([member("ada")], MARCH, use)
+    assert close_month(Cooperative([member("ada")], BATTERY), MARCH, readings).level == 10_000
+'''

@@ -1,0 +1,7 @@
+id = "new-members"
+goal = "The bills of members who join during a month are wrong. One case is in `tests/test_billing.py`, `test_the_last_day_of_a_third_counts`, which fails; the treasurer says there are other wrong bills of new members too. Find out what is wrong and make all of them right."
+acceptance = [
+  "Every member who joins gets the bills that the rulebook wants, in their first month and after it",
+  "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

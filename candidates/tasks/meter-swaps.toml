@@ -1,0 +1,8 @@
+id = "meter-swaps"
+goal = "When a meter is swapped, the electrician sends a list; `docs/samples/swaps.txt` is the one for March. Add a new module `lumen.swaps` with `read_swaps(path: Path) -> list[Swap]`, in the order of the days, and for one day of the member ids. `Swap` has `member`, `day`, `old_end` and `new_start` (the counters of the old and the new meter, in Wh)."
+acceptance = [
+  "Lines that start with `;` are remarks",
+  "A line that cannot be read, a negative counter, an id that no member could have and a second swap of the same member on the same day are refused with the name of the file and the number of the line, like in `read_readings`",
+  "The new module has its place in the project like every other module",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

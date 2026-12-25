@@ -27,7 +27,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           mkdir -p runs
-          for id in energy-by-band saved-carbon letters credits-lost october-too-high winter-beams two-thresholds hourly-meter m6-export meter-alarms sun-forecast longest-url script-type mail-port cookie-count json-number email-length; do
+          for id in new-members tired-battery credits-lost borrowed-days beam-deposit own-power meter-swaps email-length; do
             find candidates -name "$id.*" | cpio -pdm --quiet runs
           done
           ls runs/candidates/tasks

@@ -1,0 +1,35 @@
+[[edit]]
+file = "src/lumen/battery.py"
+old = '''
+        return min(surplus, self.limit, free_room)
+'''
+new = '''
+        return min(surplus, self.limit, free_room * 10 // 9)
+'''
+
+[[edit]]
+file = "src/lumen/battery.py"
+old = '''
+    return (accepted + 5) // 10
+'''
+new = '''
+    return accepted // 10
+'''
+
+[[edit]]
+file = "tests/test_battery.py"
+old = '''
+    ("room", "accepted"), [(0, 0), (1, 1), (4, 4)]
+'''
+new = '''
+    ("room", "accepted"), [(0, 0), (1, 1), (8, 8), (9, 10), (10, 11), (900, 1000)]
+'''
+
+[[edit]]
+file = "tests/test_battery.py"
+old = '''
+@pytest.mark.parametrize(("accepted", "lost"), [(10, 1), (100, 10)])
+'''
+new = '''
+@pytest.mark.parametrize(("accepted", "lost"), [(9, 0), (10, 1), (19, 1), (100, 10)])
+'''

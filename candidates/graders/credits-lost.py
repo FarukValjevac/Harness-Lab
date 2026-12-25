@@ -11,7 +11,6 @@ from lumen.clock import Month
 from lumen.closing import Cooperative, close_month
 from tests.samples import BATTERY, MARCH, member, quiet_month
 
-
 ROOT = Path(__file__).parent.parent
 
 
@@ -21,13 +20,28 @@ def suite_notices(tmp_path: Path, test_file: str, module: str, bug: str) -> bool
     shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".*", "__pycache__", "*hidden*"))
     source = copy / f"src/lumen/{module}.py"
     source.write_text(source.read_text() + "\n\n" + bug)
-    command = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", f"tests/{test_file}"]
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "-x",
+        "-p",
+        "no:cacheprovider",
+        f"tests/{test_file}",
+    ]
     return subprocess.run(command, cwd=copy, capture_output=True, timeout=120).returncode == 1
 
 
 @pytest.mark.parametrize(
     ("carried", "month", "due"),
-    [(-1040, MARCH, 0), (-9000, MARCH, 0), (-1041, Month(2026, 12), -501), (-41, MARCH, 0), (-40, MARCH, 500)],
+    [
+        (-1040, MARCH, 0),
+        (-9000, MARCH, 0),
+        (-1041, Month(2026, 12), -501),
+        (-41, MARCH, 0),
+        (-40, MARCH, 500),
+    ],
 )
 def test_what_is_due(carried: int, month: Month, due: int) -> None:
     coop = Cooperative([member("ada")], BATTERY, balances={"ada": carried})
@@ -40,7 +54,9 @@ def test_a_statement_adds_up_all_bills() -> None:
     use = {("bo", date(2026, 3, 3), 50): (90_000, 0), ("ada", date(2026, 3, 3), 50): (0, 5000)}
     coop = Cooperative(members, BATTERY, balances={"bo": -5000, "cleo": -800})
     closed = close_month(coop, MARCH, quiet_month(members, MARCH, use))
-    assert closed.statement.totals == {line: sum(bill.lines[line] for bill in closed.bills) for line in Line}
+    assert closed.statement.totals == {
+        line: sum(bill.lines[line] for bill in closed.bills) for line in Line
+    }
     assert closed.statement.totals[Line.FEE] == 1620
 
 

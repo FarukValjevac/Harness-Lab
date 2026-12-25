@@ -1,0 +1,7 @@
+id = "tired-battery"
+goal = "The battery keeps less energy than the rulebook promises. One case is in `tests/test_closing.py`, `test_a_long_sunny_day_fills_the_battery`, which fails; members who looked at single slots say it is not the only thing wrong. Find out what is wrong and make all of it right."
+acceptance = [
+  "The battery accepts, loses and offers what the rulebook wants, at every level",
+  "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

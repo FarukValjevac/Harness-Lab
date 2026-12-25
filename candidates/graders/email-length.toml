@@ -7,7 +7,7 @@ facts = [
   ["erratum", "errata"],
 ]
 reference = '''
-RFC 3696 adds up the two parts of an address, 64 octets before the "@" and 255 after it, and arrives at "a total limit of 320 characters" [1].
+RFC 3696 adds up the two parts of an address, 64 octets before the "@" and 255 after it, "for a total length of 320 characters" [1].
 
 RFC 5321 does not limit the address itself but the path it is sent in: "The maximum total length of a reverse-path or forward-path is 256 octets" including the punctuation [2]. Two of these octets are the angle brackets, so 254 are left for the address.
 
