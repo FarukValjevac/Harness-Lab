@@ -1,4 +1,5 @@
 import socket
+import time
 from typing import Any
 
 import httpx
@@ -41,6 +42,23 @@ def test_a_sentence_goes_on_over_a_printed_page_break() -> None:
     foot, head = "Doe        Informational        [Page 3]", "RFC 4329    Scripting Media Types    April 2006"
     page = f"   It marks them\n\n\n\n{foot}\n\x0c\n{head}\n\n\n   as obsolete.\n\n   See [Page 4]."
     assert html_to_text(page)[1] == "It marks them\nas obsolete.\n\n See [Page 4]."
+
+
+def test_two_paragraphs_stay_apart_over_a_printed_page_break() -> None:
+    page = "The first ends here.\n\nDoe  [Page 3]\n\x0c\nRFC 4329   Media Types   April 2006\n\nThe second."
+    assert html_to_text(page)[1] == "The first ends here.\n\nThe second."
+
+
+def test_a_line_about_an_rfc_after_the_foot_of_a_page_is_no_head() -> None:
+    page = "The words are used as\n\nDoe  [Page 3]\n\n   RFC 2119 is the one\n   to read."
+    assert html_to_text(page)[1] == "The words are used as\nRFC 2119 is the one\n to read."
+
+
+@pytest.mark.parametrize("blank", ["\n", " \n", "\n[Page 1]\n"])
+def test_the_time_for_a_page_grows_with_its_length_only(blank: str) -> None:
+    started = time.process_time()
+    html_to_text("Text" + blank * 200_000 + "and more.")
+    assert time.process_time() - started < 5  # well under a second; in quadratic time, minutes
 
 
 def test_search_wikipedia() -> None:

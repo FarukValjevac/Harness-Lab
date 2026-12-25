@@ -49,8 +49,12 @@ class PageCache:
         return {url: page.text for url, page in self.pages.items()}
 
 
-PAGE_BREAK = re.compile(r"\s*\n[^\n]*\[Page \d+\]\s*\n\s*(RFC \d+[^\n]*\n\s*)?")
-"""The foot of one printed page and the head of the next, which older RFCs have in the middle of a sentence."""
+PAGE_FOOT = re.compile(r"\[Page \d+\]$")
+PAGE_HEAD = re.compile(
+    r"RFC \d+ .*\b(January|February|March|April|May|June|July|August|September|October|November|December) \d{4}$"
+)
+"""Number, title and date, as in "RFC 4329 Scripting Media Types April 2006"."""
+SENTENCE_END = re.compile(r"[.!?][\"')\]\u201d]*$")
 
 
 class _TextExtractor(HTMLParser):
@@ -87,11 +91,31 @@ class _TextExtractor(HTMLParser):
             self.parts.append(data)
 
 
+def join_printed_pages(text: str) -> str:
+    """Without the foot of one printed page and the head of the next, which older RFCs have amid a sentence."""
+    lines: list[str] = []
+    after_foot = False
+    for line in text.split("\n"):
+        content = line.strip()
+        if PAGE_FOOT.search(content):
+            while lines and not lines[-1].strip():
+                lines.pop()
+            after_foot = True
+        elif not after_foot:
+            lines.append(line)
+        elif content and not PAGE_HEAD.match(content):
+            if lines and SENTENCE_END.search(lines[-1].rstrip()):
+                lines.append("")
+            lines.append(content)
+            after_foot = False
+    return "\n".join(lines)
+
+
 def html_to_text(html: str) -> tuple[str, str]:
     parser = _TextExtractor()
     parser.feed(html)
     text = re.sub(r"[ \t\r\f\v]+", " ", "".join(parser.parts))
-    text = re.sub(r"\n\s*\n+", "\n\n", PAGE_BREAK.sub("\n", text)).strip()
+    text = re.sub(r"\n\s*\n+", "\n\n", join_printed_pages(text)).strip()
     return parser.title.strip(), text
 
 
