@@ -8,6 +8,7 @@ neither loses nor repeats one.
 """
 
 import hashlib
+import time
 import tomllib
 from collections.abc import Callable
 from contextvars import Context
@@ -40,9 +41,11 @@ from harness.checkpoint import open_checkpoint
 from harness.config import Config, Role, parse_config
 from harness.cost import Spending
 from harness.fence import ImproveSettings, refused_settings
+from harness.grading import Split
 from harness.improver import Averages, Study, first_call, improver, improver_tools, instructions
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import ToolError, problems
+from harness.purse import Cost, Purse, TooExpensive, spent, unpriced
 from harness.results import MEASURES, UNGRADED, Outcome, average
 from harness.rounds import Bench, Lab, RoundError, following
 from harness.trace import Tracer
@@ -113,6 +116,8 @@ HELD_OUT_RUNS = 2
 MAX_REPLIES = 60
 """Ends the round of an improver that gets nowhere."""
 THREAD: RunnableConfig = {"configurable": {"thread_id": "round"}, "recursion_limit": 3 * MAX_REPLIES}
+TOO_EXPENSIVE = "could not be measured within the round's limit"
+"""The improver reads this, so it has no numbers: an estimate can come from a single held-out task."""
 BEGIN = "Begin the round. Go on with one tool call at a time until your recipe is approved."
 GO_ON = "Nothing was done, because you called no tool. Call exactly one."
 
@@ -170,8 +175,17 @@ class Steps:
 
     def begin(self, state: State) -> State:
         recipe = self.lab.newest_recipe()
-        if reasons := unsafe_urls(parse_config(self.lab.settings.read_text(), env={})):
+        limits, config = (
+            (self.lab.root / "improve.toml").read_text(),
+            parse_config(self.lab.settings.read_text(), env={}),
+        )
+        if reasons := unsafe_urls(config):
             raise RoundError("harness.toml: " + "; ".join(reasons))
+        if parse_settings(limits).round.spending_limit_usd and (names := unpriced(config)):
+            raise RoundError(
+                f"a round with spending_limit_usd needs a price in harness.toml for {', '.join(names)}; for models on "
+                "your own machine set minutes_limit in improve.toml instead"
+            )
         return {
             "started": now(),
             "study": self.study,
@@ -180,7 +194,7 @@ class Steps:
             "rules": self.lab.rules.read_text(),
             "recipe": recipe.stem,
             "recipe_text": recipe.read_text(),
-            "limits": (self.lab.root / "improve.toml").read_text(),
+            "limits": limits,
             "messages": [],
             "replies": 0,
             "proposal": None,
@@ -192,17 +206,28 @@ class Steps:
             "ended": "",
         }
 
-    def baseline(self, state: State) -> None:
+    def baseline(self, state: State) -> State:
         config = parse_config(state["settings"], env={})
         self.model(config)  # a missing key ends the round here, before anything is paid for
         self.bench.models(config)
-        self.measured(state, state["version"], state["settings"], state["rules"])
+        try:
+            self.measured(state, state["version"], state["settings"], state["rules"])
+        except TooExpensive as exc:
+            self.trace("limit", {"detail": str(exc)})
+            return {"ended": f"stopped: the version in use {TOO_EXPENSIVE}"}
+        return {}
 
     def think(self, state: State) -> State:
+        try:
+            self.purse(state).check()
+        except TooExpensive as exc:
+            return {"ended": f"stopped: {exc}"}
+        started = time.monotonic()
         tools, config = self.tools(state, {}), parse_config(state["settings"], env={})
         model, system = self.model(config), SystemMessage(instructions(state["recipe_text"]))
         reply = improver(model, tools).invoke([system, HumanMessage(BEGIN), *messages(state)])
-        self.trace("model", {"content": encodable(reply.text), "call": Spending(config.prices).record(model, reply)})
+        call, seconds = Spending(config.prices).record(model, reply), round(time.monotonic() - started, 1)
+        self.trace("model", {"content": encodable(reply.text), "call": call, "seconds": seconds})
         reply = first_call(repaired(reply, {tool.name for tool in tools}))
         new: list[AnyMessage] = [reply] if reply.tool_calls else [HumanMessage(GO_ON)]
         if not reply.tool_calls and reply.text.strip():
@@ -258,7 +283,8 @@ class Steps:
         """The end of a call: what the improver reads next."""
         call = cast(AIMessage, messages(state)[-1]).tool_calls[0]
         ok = not answer.startswith("error: ")
-        self.trace("tool", {"name": call["name"], "arguments": call["args"], "ok": ok, "output": answer})
+        data = {"name": call["name"], "arguments": call["args"], "ok": ok, "output": answer}
+        self.trace("tool", data)
         update: State = {"messages": added(state, [ToolMessage(answer, tool_call_id=call["id"], name=call["name"])])}
         if state["replies"] >= MAX_REPLIES:
             update["ended"] = out_of_replies()
@@ -295,8 +321,13 @@ class Steps:
                 raise ToolError("there is no approved version; propose a change first")
             if state["verdict"]:
                 raise ToolError("it is measured already; propose a better recipe now")
-            in_use = self.measured(state, state["version"], state["settings"], state["rules"])
-            new = self.measured(state, tried["name"], tried["harness_toml"], tried["agents_md"])
+            try:
+                in_use = self.measured(state, state["version"], state["settings"], state["rules"])
+                new = self.measured(state, tried["name"], tried["harness_toml"], tried["agents_md"])
+            except TooExpensive as exc:
+                self.trace("limit", {"detail": str(exc)})
+                update["verdict"] = {"kept": False, "reasons": [f"it {TOO_EXPENSIVE}"]}
+                return f"{tried['name']} was rolled back, because it {TOO_EXPENSIVE}."
             limits = parse_settings(state["limits"])
             found = verdict(in_use.held_out, new.held_out, limits)
             update["verdict"] = {
@@ -343,11 +374,16 @@ class Steps:
     def measured(self, state: State, name: str, settings: str, rules: str) -> "Scores":
         config = parse_config(settings, env={})
 
-        def runs(split: Literal["eval", "tiny", "held-out"], repeat: int) -> list[Outcome]:
+        purse, found = self.purse(state), []
+        wanted: list[tuple[Split, int]] = [(state["study"], 1), ("held-out", HELD_OUT_RUNS)]
+        for n, (split, repeat) in enumerate(wanted):
+            purse.fits(config, sum(self.bench.missing(config, rules, *later) for later in wanted[n:]))
             # an empty context, or LangGraph would make the graphs of the jobs a part of this one
-            return Context().run(self.bench.measure, name, config, rules, split, repeat)
+            found.append(Context().run(self.bench.measure, name, config, rules, split, repeat, purse.check))
+        return Scores(*found)
 
-        return Scores(runs(state["study"], 1), runs("held-out", HELD_OUT_RUNS))
+    def purse(self, state: State) -> Purse:
+        return Purse(self.lab, parse_settings(state["limits"]).round)
 
     def known(self, state: State) -> Study:
         """All that the improver may know: of the held-out tasks only the averages."""
@@ -360,12 +396,19 @@ class Steps:
             state["version"],
             state["settings"],
             state["rules"],
-            limits_text(parse_settings(state["limits"]), config),
+            f"{limits_text(parse_settings(state['limits']), config)}\n{self.money_text(state, config)}",
             per_task(study),
             Averages(**averages(held_out)),
             self.bench.failures(config, state["rules"], state["study"]),
             earlier(self.lab.past()),
         )
+
+    def money_text(self, state: State, config: Config) -> str:
+        purse, splits = self.purse(state), self.lab.suite.splits()
+        runs = len(splits[state["study"]]) + HELD_OUT_RUNS * len(splits["held-out"])
+        estimate = purse.estimate(config, runs, state["study"])  # nothing about a held-out task
+        cost = "unknown" if estimate is None else f"about {purse.show(estimate)} with the models of now"
+        return f"Left of the round's limit: {purse.show(purse.left())}. Measuring a new version: {cost}"
 
     def trace(self, event: str, data: dict[str, Any]) -> None:
         Tracer(self.lab.round_folder()).emit(event, data)
@@ -505,8 +548,8 @@ def unchanged(lab: Lab, state: State) -> None:
 
 def write_record(lab: Lab, state: State) -> None:
     kept = {key: value for key, value in state.items() if key not in {"messages", "recipe_text", "proposal"}}
-    name = lab.round_folder().name
-    lab.write_record(name, {"round": name, **kept, "finished": now()})
+    name, costs = lab.round_folder().name, {part: asdict(cost) for part, cost in spent(lab).items()}
+    lab.write_record(name, {"round": name, **kept, "spent": costs, "finished": now()})
 
 
 def round_graph(steps: Steps, checkpointer: SqliteSaver) -> CompiledStateGraph[State, None, State, State]:
@@ -534,7 +577,7 @@ def round_graph(steps: Steps, checkpointer: SqliteSaver) -> CompiledStateGraph[S
         graph.add_node(step.__name__, step)
     graph.add_edge(START, "begin")
     graph.add_edge("begin", "baseline")
-    graph.add_edge("baseline", "think")
+    graph.add_conditional_edges("baseline", lambda state: "record" if state["ended"] else "think", ["think", "record"])
     graph.add_conditional_edges("think", after, ["act", "think", "record"])
     graph.add_conditional_edges("act", after, ["decide", "write", "think", "record"])
     graph.add_edge("decide", "apply")
@@ -552,6 +595,7 @@ class Status:
     state: State
     waiting: dict[str, Any] | None
     """The proposal that waits for a person."""
+    spent: dict[str, Cost]
 
 
 def checkpoint(lab: Lab) -> Path:
@@ -570,8 +614,8 @@ def _status(steps: Steps, graph: CompiledStateGraph[State, None, State, State]) 
     saved = graph.get_state(THREAD)
     if "started" not in saved.values:
         return None
-    waiting = saved.values["proposal"] if saved.next == ("decide",) else None
-    return Status(steps.lab.round_folder().name, cast(State, saved.values), waiting)
+    waiting, state = saved.values["proposal"] if saved.next == ("decide",) else None, cast(State, saved.values)
+    return Status(steps.lab.round_folder().name, state, waiting, spent(steps.lab))
 
 
 def go_on(steps: Steps, decision: Decision | None = None) -> Status:

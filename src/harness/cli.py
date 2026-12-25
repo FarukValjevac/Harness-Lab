@@ -32,6 +32,7 @@ from harness.lessons import accept_lessons, analyse, failures_markdown, proposal
 from harness.models import MissingKeyError, role_model, session_models
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import SandboxError, ToolError, problems
+from harness.purse import Cost
 from harness.repo import STATE_DIR, JobError, NotDiscardedError, git
 from harness.results import Outcome, total, write_results
 from harness.rounds import Bench, Lab, RoundError, only_one
@@ -151,6 +152,8 @@ def console(event: str, data: dict[str, Any]) -> None:
         print(f"the saved step of the job cannot be read ({data['reason']}); going on from its record")
     elif event == "screen" and data["verdict"] != "clean":
         print(f"  screen: {data['tool']} {data['verdict']}")
+    elif event == "limit":
+        print(f"  limit: {data['detail']}")
     elif event == "crash":
         print(f"  ■ crash: {data['error']}")
     elif event == "stop":
@@ -672,12 +675,18 @@ def person(root: Path) -> str:
     return git(root, "config", "user.name").stdout.strip() or getpass.getuser()
 
 
+def show_cost(cost: Cost) -> str:
+    dollars = "unknown cost" if cost.dollars is None else f"${cost.dollars:.2f}"
+    return f"{dollars} in {cost.minutes:.0f} min"
+
+
 def show_round(found: Status | None) -> None:
     if not found:
         print("no round in progress; start one with: harness improve")
         return
     state = found.state
     print(f"\n{found.round} · started {state['started']} with {state['version']} · recipe {state['recipe']}")
+    print("spent: " + ", ".join(f"{part} {show_cost(cost)}" for part, cost in found.spent.items()))
     if (tried := state["tried"]) and (result := state["verdict"]):
         print(f"{tried['name']} was {'kept' if result['kept'] else 'rolled back'}: {'; '.join(result['reasons'])}")
     elif tried:

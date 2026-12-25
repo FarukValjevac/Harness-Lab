@@ -13,7 +13,7 @@ from langchain_core.exceptions import ModelError
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.sqlite import SqliteSaver
-from scripted import ScriptedModel, Step, call, say
+from scripted import ScriptedModel, Step, call, free, say
 
 from harness import cli
 from harness.config import Config, parse_config
@@ -45,8 +45,15 @@ class FakeBench:
     with_rule: int = 8
     measured: list[str] = field(default_factory=list)
     problem: Exception | None = None
+    left: int = 0
+    """Runs that are missing for each split of the version with `RULE`."""
 
-    def measure(self, name: str, config: Config, rules: str, split: str, repeat: int) -> list[Outcome]:
+    def missing(self, config: Config, rules: str, split: str, repeat: int) -> int:
+        return self.left if RULE in rules else 0
+
+    def measure(
+        self, name: str, config: Config, rules: str, split: str, repeat: int, check: Callable[[], None]
+    ) -> list[Outcome]:
         if self.problem:
             raise self.problem
         self.measured.append(f"{name} {split} x{repeat}")
@@ -88,7 +95,7 @@ def lab(tmp_path: Path) -> Lab:
 
 
 def steps(lab: Lab, *script: Step, bench: Any = None) -> Steps:
-    model = ScriptedModel(script)
+    model = free(script)
     return Steps(lab, cast(Bench, bench or FakeBench()), lambda config: model)
 
 
@@ -322,7 +329,7 @@ LOCAL = parse_config('[sandbox]\nkind = "local"\n[harness]\nparts = ["Budget"]\n
 
 
 def models(config: Config) -> dict[str, Any]:
-    return {"model": ScriptedModel([say("done")])}
+    return {"model": free([say("done")])}
 
 
 def test_a_measurement_is_found_again_until_something_changes(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -656,6 +663,7 @@ class Worker(ScriptedModel):
 
     def __init__(self) -> None:
         super().__init__([])
+        self.free = True
 
     def _generate(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> ChatResult:
         reply = say("done")
@@ -687,7 +695,7 @@ def test_a_whole_round_with_real_runs(lab: Lab) -> None:
 
 @pytest.fixture
 def improve(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> Callable[..., int]:
-    model = ScriptedModel([CHANGE, CHANGE, MEASURE, RECIPE])
+    model = free([CHANGE, CHANGE, MEASURE, RECIPE])
     monkeypatch.setattr(cli, "Lab", lambda: lab)
     monkeypatch.setattr(cli, "Bench", lambda *_: FakeBench())
     monkeypatch.setattr(cli, "role_model", lambda *_: model)
@@ -767,7 +775,7 @@ def test_a_missing_key_of_the_judge_ends_the_command_before_anything_is_measured
     monkeypatch.setattr(cli, "Lab", lambda: lab)
     monkeypatch.delenv("JUDGE_KEY", raising=False)
     judge = '[models.judge]\nprovider = "anthropic"\nmodel = "a-judge"\napi_key_env = "JUDGE_KEY"\n'
-    lab.settings.write_text(f"{SETTINGS}\n{judge}")
+    lab.settings.write_text(f"{SETTINGS}\n{judge}[prices.a-judge]\ninput = 1\noutput = 1\n")
     ran = graded(monkeypatch)
     assert cli.main(["improve"]) == 1
     assert "JUDGE_KEY" in capsys.readouterr().err and not ran
