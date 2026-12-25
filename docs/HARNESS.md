@@ -116,6 +116,7 @@ role reads it before the worker does.
 | The harness's notes and recent commits in the prompt | No. |
 | Every other tool result: files, search results, file names, command output, fetched pages, errors that quote a file, and the checks after an edit | Yes, also when `read_file` opens a guide. |
 | The report of the checks once the agent says it is done | No: it is not a tool result. It can quote a file. |
+| The reviewer's reasons for a rejection | No: a model wrote them, but about a diff that can hold planted text. |
 
 - **The worker always gets the whole result.** If the screener finds an instruction, a warning stands in front of it.
   The warning is a fixed sentence; what the screener found is only in the trace, so planted text cannot speak through it.
@@ -127,5 +128,6 @@ role reads it before the worker does.
   a 403.
 - **Long results** are screened to the end in overlapping pieces of 6,000 bytes. The same piece is screened once per
   session, unless that failed.
+- **Each result is judged alone,** and so is each piece of a long one: an instruction split over several reads can pass.
 - **It is a warning, not a fence.** The screener can miss an instruction, and the worker can follow one all the same.
   What the worker can do is limited by its tools and the sandbox.

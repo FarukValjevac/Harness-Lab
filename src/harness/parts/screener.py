@@ -106,11 +106,12 @@ def pieces(text: str) -> list[str]:
 class Screener(AgentMiddleware[Any, Any, Any]):
     """Puts a warning in front of a tool's result when `model` finds an instruction to the agent in it.
 
-    The result itself always stays whole. When the model fails or its reply can't be read, the agent goes on and is
-    told that the text was not screened. A model that is rate limited, out of reach or too slow is not asked again in
-    the same run, so the agent's time is not spent on waiting. The same text is screened once per run. A result that is
-    one of the `trusted` texts, such as your own guides, is not screened. Belongs before the parts that add to a
-    tool's result.
+    Only the text of a tool message is screened: an image in it, or a `Command` that a tool returns, passes without a
+    word. The result itself always stays whole. When the model fails or its reply can't be read, the agent goes on and
+    is told that the text was not screened. A model that is rate limited, out of reach or too slow is not asked again
+    in the same run, so the agent's time is not spent on waiting. The same text is screened once per run. A result
+    that is one of the `trusted` texts, such as your own guides, is not screened. Belongs before the parts that add to
+    a tool's result.
 
     `call_record(reply)` describes the screener's model call in the "screen" event, for example its cost.
     """
