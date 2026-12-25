@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
-      BEFORE: ""
+      BEFORE: "51850090692"
     steps:
       - run: date > "$RUNNER_TEMP/probe.txt"
       - uses: actions/upload-artifact@v4
@@ -48,7 +48,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           uv sync --locked
-          uv run harness improve --study tiny
+          uv run harness improve --approve ecd7b604
       - if: always()
         run: |
           uv run harness improve --status || true
