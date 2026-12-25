@@ -22,7 +22,7 @@ from harness.config import Config, HarnessConfig, Part, toml_list, v1_settings
 from harness.cost import call_record
 from harness.dispatch import dispatch
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
-from harness.job import Job, run_job
+from harness.job import Job, research_heading, run_job
 from harness.judge import SCORES, judge
 from harness.parts.tools import SandboxError, problems
 from harness.results import UNGRADED, Outcome
@@ -155,6 +155,7 @@ def run_one(
     if judge_model and task.kind == "research" and (reference := suite.research_grader(task.id).reference):
         answer_file = run_dir / "workspace/research" / f"{task.id}.md"
         answer = answer_file.read_text() if answer_file.is_file() else ""
+        answer = answer.removeprefix(research_heading(task)).strip()
         return judged(outcome, judge_model, task, reference, answer, config, tracer)
     return outcome
 
@@ -169,7 +170,7 @@ def judged(
     tracer: Tracer,
 ) -> Outcome:
     """The outcome with the judge's grade, and what that cost."""
-    if not answer.strip():
+    if not answer:
         return replace(outcome, grade="F", judge_score=SCORES["F"])
     result = judge(model, task.goal, reference, answer)
     call = call_record(model, result.reply, config.prices) if result.reply else None
@@ -180,7 +181,7 @@ def judged(
         outcome,
         grade=verdict.grade if verdict else UNGRADED,
         judge_score=verdict.score if verdict else None,
-        judge_dollars=call["cost"] if call else None,
+        judge_dollars=call["cost"] if call else 0.0,
     )
 
 

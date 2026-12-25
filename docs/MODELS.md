@@ -81,8 +81,8 @@ Claude Code is no API key and does not work here.
 
 ## Prices
 
-Every model call is recorded in the trace with its model, tokens and dollars, and `harness trace` shows the total.
-The dollars come from, in this order:
+Every model call is recorded in the trace with its model, tokens and dollars, and `harness trace` shows the total,
+without the judge's, which is on its own line. The dollars come from, in this order:
 
 1. $0 for Ollama;
 2. what the provider reports for the call. OpenRouter does; if you use your own provider key there, this may be only

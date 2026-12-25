@@ -1,5 +1,6 @@
 """What an eval found: every run's outcome, the measures per configuration with their noise, and the results files."""
 
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -59,7 +60,7 @@ MEASURES = {
     "calls": Measure("Model calls", lambda o: o.calls, "{:.1f}".format),
     "steps": Measure("Steps", lambda o: o.steps, "{:.1f}".format),
     "minutes": Measure("Time", lambda o: o.seconds / 60, "{:.1f} min".format),
-    "judge_score": Measure("Judge (0 to 3)", lambda o: o.judge_score, "{:.1f}".format, skip_unknown=True),
+    "judge_score": Measure("Judge (0 to 3)", lambda o: o.judge_score, "{:.2f}".format, skip_unknown=True),
     "judge_dollars": Measure("Judge cost", lambda o: o.judge_dollars, "${:.4f}".format),
 }
 JUDGED = ("judge_score", "judge_dollars")
@@ -160,9 +161,16 @@ def _noise_lines(by_config: dict[str, list[Outcome]]) -> list[str]:
 def _judge_lines(outcomes: list[Outcome]) -> list[str]:
     if not any(o.grade for o in outcomes):
         return []
-    ungraded = sum(o.grade == UNGRADED for o in outcomes)
-    left_out = f" {ungraded} answers could not be graded (`{UNGRADED}`) and are left out." if ungraded else ""
-    return [f"The judge graded the answers to tasks with a reference answer: A = 3, B = 2, C = 1, F = 0.{left_out}"]
+    ungraded = Counter(o.config for o in outcomes if o.grade == UNGRADED)
+    left_out = (
+        f" Answers that it could not grade (`{UNGRADED}`) are left out, so the averages may cover different tasks: "
+        f"{', '.join(f'{name} {count}' for name, count in ungraded.items())}. The noise of the grade is unknown when a "
+        "task has fewer than two grades."
+    )
+    return [
+        "The judge graded the answers to tasks with a reference answer: A = 3, B = 2, C = 1, F = 0."
+        + (left_out if ungraded else "")
+    ]
 
 
 def results_table(outcomes: list[Outcome], meta: dict[str, Any], date: str | None = None, workers: int = 1) -> str:

@@ -6,12 +6,12 @@ hears of the grade.
 
 import secrets
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Self
 
 from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, model_validator
 
 from harness.parts.screener import FENCE
 
@@ -38,6 +38,12 @@ class JudgeReply(BaseModel):
     facts_match: bool
     sources_match: bool
     reason: str = ""
+
+    @model_validator(mode="after")
+    def _an_a_has_no_faults(self) -> Self:
+        if self.grade == "A" and not (self.facts_match and self.sources_match):
+            raise ValueError("an A although the facts or the sources do not match")
+        return self
 
     @property
     def score(self) -> float:
@@ -69,4 +75,4 @@ def judge(model: BaseChatModel, question: str, reference: str, answer: str) -> J
     try:
         return Judgement(parse_judgement(reply.text), reply=reply)
     except ValidationError:
-        return Judgement(None, "the judge's reply was not the JSON it was asked for", reply)
+        return Judgement(None, "the judge's reply was not the JSON it was asked for, or contradicts itself", reply)

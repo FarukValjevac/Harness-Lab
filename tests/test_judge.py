@@ -21,7 +21,12 @@ META = run_meta(Config(), "v001")
 
 
 def graded(grade: str, **changes: str) -> str:
-    fields = {"grade": f'"{grade}"', "facts_match": "true", "sources_match": "false", "reason": '"One source."'}
+    fields = {
+        "grade": f'"{grade}"',
+        "facts_match": "true",
+        "sources_match": "true" if grade == "A" else "false",
+        "reason": '"One source."',
+    }
     return "{" + ", ".join(f'"{name}": {value}' for name, value in (fields | changes).items()) + "}"
 
 
@@ -30,12 +35,21 @@ def test_a_grade_is_a_letter_and_a_score(grade: str, score: float) -> None:
     for text in (graded(grade), f"```json\n{graded(grade)}\n```"):
         verdict = parse_judgement(text)
         assert (verdict.grade, verdict.score) == (grade, score)
-        assert verdict.facts_match and not verdict.sources_match and verdict.reason == "One source."
+        assert verdict.facts_match and verdict.sources_match == (grade == "A") and verdict.reason == "One source."
 
 
 @pytest.mark.parametrize(
     "reply",
-    ["A", f"The answer says: {graded('A')}", graded("E"), graded("a"), graded("A", facts_match='"yes"'), "", "[]"],
+    [
+        "A",
+        f"The answer says: {graded('A')}",
+        graded("E"),
+        graded("a"),
+        graded("A", facts_match='"yes"'),
+        graded("A", sources_match="false"),
+        "",
+        "[]",
+    ],
 )
 def test_another_reply_is_no_grade(reply: str) -> None:
     result = judge(ScriptedModel([say(reply)]), "Who?", "Ada.", "Ada, I think.")
@@ -74,9 +88,9 @@ def same_script(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ScriptedModel, "model_copy", lambda self: self)
 
 
-def run(suite: Suite, out: Path, *replies: Any, answer: str | None = "Ada.", price: float | None = 1) -> list[Outcome]:
+def run(suite: Suite, out: Path, *replies: Any, answer: str = "Ada.", price: float | None = 1) -> list[Outcome]:
     def session(task: Any, ws: Workspace, *args: Any, **kwargs: Any) -> RunResult:
-        return RunResult("done", answer, 1) if answer else RunResult("max_steps", "", 1, "too many steps")
+        return RunResult("done", answer, 1) if answer != "stopped" else RunResult("max_steps", "", 1, "too many steps")
 
     prices = {} if price is None else {"judge": Price(input=price, output=0)}
     return run_eval(
@@ -105,9 +119,16 @@ def test_the_judge_grades_what_the_agent_answered(suite: Suite, tmp_path: Path) 
     assert summarize_trace(records).model_calls == 0
 
 
-def test_no_answer_is_an_f_and_costs_nothing(suite: Suite, tmp_path: Path) -> None:
-    [outcome] = run(suite, tmp_path / "out", answer=None)
+@pytest.mark.parametrize("answer", ["", "stopped"])
+def test_no_answer_is_an_f_and_costs_nothing(suite: Suite, tmp_path: Path, answer: str) -> None:
+    [outcome] = run(suite, tmp_path / answer, answer=answer)
     assert (outcome.grade, outcome.judge_score, outcome.judge_dollars) == ("F", 0, 0)
+
+
+def test_a_judge_out_of_reach_costs_nothing_and_stops_nothing(suite: Suite, tmp_path: Path) -> None:
+    lost, good = run(suite, tmp_path / "out", ModelError("gone"), used(say(graded("A")), 1_000_000))
+    assert (lost.grade, lost.judge_score, lost.judge_dollars) == ("?", None, 0)
+    assert (good.grade, good.judge_dollars) == ("A", 1)
 
 
 def test_without_a_reference_nothing_is_graded(suite: Suite, tmp_path: Path) -> None:
@@ -132,8 +153,8 @@ def test_the_table_keeps_the_judge_apart() -> None:
     outcomes[0].judge_dollars = 0.06
     table = results_table(outcomes, META)
     assert "| Time | Judge (0 to 3) | Judge cost | Pass-throughs (total) |" in table
-    assert "| $0.5000 ± $0.0000 |" in table and "| 1.5 ± 2.1 | $0.0100 ± $0.0141 |" in table
-    assert "2 answers could not be graded (`?`) and are left out" in table
+    assert "| $0.5000 ± $0.0000 |" in table and "| 1.50 ± 2.12 | $0.0100 ± $0.0141 |" in table
+    assert "are left out, so the averages may cover different tasks: full 2." in table
     assert "| r | ✓✓ AF |" in table and "| c | ✓✓ |" in table
     assert average(outcomes, "judge_score") == pytest.approx(1.5) and MEASURES["judge_score"].skip_unknown
 
