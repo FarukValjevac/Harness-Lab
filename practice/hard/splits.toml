@@ -16,7 +16,6 @@ eval = [
   "email-length",
   "meter-swaps",
   "bookkeepers-sums",
-  "patchy-meters",
   "odd-bills",
 ]
 held-out = [

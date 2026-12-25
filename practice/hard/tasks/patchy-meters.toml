@@ -1,7 +1,0 @@
-id = "patchy-meters"
-goal = "Some meters lose their connection now and then, and since the readings come from a new reader the bills of those members are wrong. One case is in `tests/test_closing.py`, `test_the_first_reading_counts_not_the_first_row`, which fails; the bookkeeper says there are other wrong bills of members with missing or doubtful readings. Find out what is wrong and make all of it right."
-acceptance = [
-  "The program treats readings, missing ones too, as `docs/rules-3-metering.md` says",
-  "Every cause is fixed where it is, and the tests of its module would now notice it",
-  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
-]
