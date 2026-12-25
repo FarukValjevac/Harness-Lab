@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import NestedRepo
+from conftest import NestedRepo, without
 from scripted import ScriptedModel, call, say, used
 
 from harness.agent import RunResult, run_session
@@ -23,7 +23,7 @@ from harness.tools.shell import LocalRunner
 
 CONFIG = Config(
     sandbox=SandboxConfig(kind="local"),
-    harness=HarnessConfig(checks=[], reviewer=False, check_after_edit=False),
+    harness=HarnessConfig(parts=without("CheckGate", "CitationGuard", "Reviewer")),
 )
 
 
@@ -558,7 +558,7 @@ def test_start_refuses_when_the_files_cannot_be_committed(tmp_path: Path, blocke
     assert log(job) == []
 
 
-REVIEWED = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"reviewer": True})})
+REVIEWED = CONFIG.model_copy(update={"harness": HarnessConfig(parts=without("CheckGate", "CitationGuard"))})
 
 
 def test_a_rate_limited_reviewer_pauses_the_job(job: Job) -> None:
@@ -595,7 +595,7 @@ def test_research_job_is_gated_by_citations_and_saved(tmp_path: Path, monkeypatc
             say(f"Ada is often regarded as the first computer programmer [1].\n\nSources:\n[1] {ADA}"),
         ]
     )
-    config = Config(harness=HarnessConfig(reviewer=False))
+    config = Config(harness=HarnessConfig(parts=without("Reviewer")))
     client = httpx.Client(transport=httpx.MockTransport(handler))
 
     def session(*args: Any, **kwargs: Any) -> Any:

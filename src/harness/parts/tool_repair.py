@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any
+from uuid import uuid4
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain.agents.middleware.types import ToolCallRequest
@@ -53,20 +54,24 @@ def _tool_call_in_content(content: str, tool_names: set[str]) -> tuple[str, dict
     return str(data["name"]), *_parse_arguments(data.get("arguments", data.get("parameters", {})))
 
 
+def call_with_id(name: str, args: dict[str, Any], given: str | None) -> ToolCall:
+    """The call with the id the model gave it, or a new one: its result has to name the call it answers."""
+    return tool_call(name=name, args=args, id=given or f"call_{uuid4().hex}")
+
+
 def repaired(message: AIMessage, tool_names: set[str]) -> AIMessage:
     """The message with every tool call it was meant to make, each with an id; see also `argument_error`."""
-    calls = [
-        tool_call(name=c["name"], args=c["args"], id=c["id"] or f"call_{i}") for i, c in enumerate(message.tool_calls)
-    ]
+    calls = [call_with_id(c["name"], c["args"], c["id"]) for c in message.tool_calls]
     errors: dict[str | None, str | None] = {}
     content = message.content
     for invalid in message.invalid_tool_calls:
         args, error = _parse_arguments(invalid["args"])
-        calls.append(tool_call(name=invalid["name"] or "", args=args, id=invalid["id"] or f"call_{len(calls)}"))
+        calls.append(call_with_id(invalid["name"] or "", args, invalid["id"]))
         errors[calls[-1]["id"]] = error
     if not calls and (embedded := _tool_call_in_content(message.text, tool_names)):
         name, args, error = embedded
-        calls, errors, content = [tool_call(name=name, args=args, id="call_text_0")], {"call_text_0": error}, ""
+        calls, content = [call_with_id(name, args, None)], ""
+        errors[calls[-1]["id"]] = error
     return message.model_copy(
         update={
             "content": content,

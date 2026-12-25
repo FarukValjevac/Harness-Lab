@@ -63,7 +63,9 @@ def test_broken_tool_call_for_a_known_tool_becomes_an_error() -> None:
 @pytest.mark.parametrize("missing", [None, ""])
 def test_calls_without_an_id_get_one_each(missing: str | None) -> None:
     calls = [tool_call(name="read_file", args={}, id=missing) for _ in range(2)]
-    assert [c["id"] for c in repair(AIMessage("", tool_calls=calls)).tool_calls] == ["call_0", "call_1"]
+    replies = [repair(AIMessage("", tool_calls=calls)) for _ in range(2)]
+    ids = {call["id"] for reply in replies for call in reply.tool_calls}
+    assert len(ids - {None, ""}) == 4, "ids must differ within a reply and between replies"
 
 
 @pytest.mark.parametrize("run_async", [False, True])

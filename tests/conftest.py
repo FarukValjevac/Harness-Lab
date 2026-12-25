@@ -7,6 +7,7 @@ import pytest
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 
+from harness.config import HarnessConfig, Part
 from harness.job import Job
 from harness.repo import git
 from harness.task import TaskSpec
@@ -21,6 +22,11 @@ def call_tool(tools: Sequence[BaseTool], tool_name: str, /, **args: object) -> s
     message = tool.invoke({"type": "tool_call", "id": "c", "name": tool_name, "args": args})
     assert isinstance(message, ToolMessage)
     return str(message.content)
+
+
+def without(*names: Part) -> list[Part]:
+    """Every part but these."""
+    return [part for part in HarnessConfig().parts if part not in names]
 
 
 @dataclass

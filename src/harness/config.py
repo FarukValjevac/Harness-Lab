@@ -2,14 +2,27 @@
 
 import os
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self, get_args
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Provider = Literal["anthropic", "openrouter", "ollama", "openai-compatible"]
 Role = Literal["worker", "reviewer", "improver", "judge", "screener"]
+Part = Literal[
+    "Guides",
+    "CheckGate",
+    "CitationGuard",
+    "Reviewer",
+    "ContextReset",
+    "Budget",
+    "LoopBreaker",
+    "TrimHistory",
+    "ToolErrors",
+    "ToolRepair",
+]
+"""The middleware in `harness.parts` that a session can use, by class name."""
 
 # Endpoints and the environment variable with the API key, per provider. Ollama runs locally and needs no key;
 # hosted providers receive everything the agent sends. `openai-compatible` needs `base_url`.
@@ -93,22 +106,51 @@ class SandboxConfig(Strict):
     cpus: float = 1.0
 
 
-class HarnessConfig(Strict):
-    """Switches for each part of the harness, so evals can measure what each one adds."""
+REPLACED: dict[str, Part] = {"guides": "Guides", "reviewer": "Reviewer", "context_reset": "ContextReset"}
+"""The on/off settings of v1, and the part that each one switched."""
 
-    guides: bool = True
-    checks: list[Literal["ruff", "mypy", "pytest", "imports", "citations"]] = [
-        "ruff",
-        "mypy",
-        "pytest",
-        "imports",
-        "citations",
-    ]
-    """Checks that must pass before the agent may finish: code checks for code tasks, citations for research."""
+
+def v1_settings(table: Mapping[str, Any]) -> tuple[list[str], list[Part], list[str]]:
+    """What a `[harness]` table or an eval's entry still has from v1: its settings, the parts that they switched off,
+    and the `checks` line to write instead, if any."""
+    old = [f"`{name}`" for name in REPLACED if name in table]
+    off = [part for name, part in REPLACED.items() if table.get(name) is False]
+    checks, line = table.get("checks"), []
+    names_parts = "parts" in table or "drop" in table  # then the file is new, and `checks` says nothing of citations
+    if checks == [] and names_parts:
+        old.append('`checks = []` (no "CheckGate")')
+        off.append("CheckGate")
+    elif checks == []:
+        old.append('`checks = []` (no "CheckGate" for code, no "CitationGuard" for research)')
+        off += ["CheckGate", "CitationGuard"]
+    elif isinstance(checks, list):
+        if "citations" in checks:
+            old.append("`checks`")
+            if rest := [check for check in checks if check != "citations"]:
+                line = [toml_list("checks", rest)]
+            else:
+                off.append("CheckGate")
+        elif old and not names_parts:  # next to v1's switches, a list without "citations" left them unchecked
+            off.append("CitationGuard")
+    return old, off, line
+
+
+def toml_list(name: str, values: Iterable[object]) -> str:
+    return f"{name} = [{', '.join(f'"{value}"' for value in values)}]"
+
+
+class HarnessConfig(Strict):
+    """The parts of the harness and their settings. The evals leave parts out to measure what each one adds."""
+
+    parts: list[Part] = list(get_args(Part))
+    """The parts to use, in any order: the code runs them in the one that works."""
+    checks: list[Literal["ruff", "mypy", "pytest", "imports"]] = ["ruff", "mypy", "pytest", "imports"]
+    """What `CheckGate` runs: the checks that must pass before the agent may finish a code task.
+
+    Never empty: a session without checks is one without `CheckGate`.
+    """
     check_after_edit: bool = True
     """Run the fast checks (ruff, imports) after every edit and show the result right away."""
-    reviewer: bool = True
-    """A second agent reviews the finished work against a rubric and can send it back."""
     review_rounds: int = 2
     """How often the reviewer may reject before the work is accepted anyway (and marked as such)."""
     memory: bool = True
@@ -117,12 +159,27 @@ class HarnessConfig(Strict):
     max_minutes: float = 15.0
     max_dollars: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
     """Limit per feature, over all its sessions and every model's calls. None: no limit."""
-    context_reset: bool = True
-    """Start a fresh session with a handoff note before the context window overflows."""
     context_tokens: int = 8192
     """The model's context window. Must match OLLAMA_CONTEXT_LENGTH; Ollama alone defaults to 4096 (see README)."""
     reset_at: float = 0.75
     max_resets: int = 3
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_v1_settings(cls, data: Any) -> Any:
+        old, off, line = v1_settings(data) if isinstance(data, dict) else ([], [], [])
+        if not old:
+            return data
+        listed = data.get("parts")
+        parts = [part for part in (listed if isinstance(listed, list) else get_args(Part)) if part not in off]
+        what = f"replace {', '.join(old)} with the following (a part that is not in the list is off)"
+        raise ValueError("\n".join([what, toml_list("parts", parts), *line]))
+
+    @model_validator(mode="after")
+    def _dollar_limit_is_kept(self) -> Self:
+        if self.max_dollars is not None and "Budget" not in self.parts:
+            raise ValueError('max_dollars needs "Budget" in `parts`, which keeps the limit')
+        return self
 
 
 class Config(Strict):

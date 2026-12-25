@@ -52,9 +52,9 @@ flowchart LR
 ```
 
 The parts: an agent loop, tools locked to the workspace and a Docker sandbox, guides, checks the agent cannot skip,
-citation checks, a reviewer, job memory, context reset, traces, evals and lessons. Every part can be switched off in
-[`harness.toml`](harness.toml), which is how the evals measure what each one adds. What each part does and where its
-code is: [docs/HARNESS.md](docs/HARNESS.md).
+citation checks, a reviewer, job memory, context reset, traces, evals and lessons. Those that steer, check or limit the
+agent are the `parts` list in [`harness.toml`](harness.toml). Leave one out to switch it off, which is how the evals
+measure what each one adds. What each part does and where its code is: [docs/HARNESS.md](docs/HARNESS.md).
 
 ## Quickstart
 

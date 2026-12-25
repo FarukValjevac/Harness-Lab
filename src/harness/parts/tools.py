@@ -13,6 +13,15 @@ class ToolError(ToolException):
     """An expected failure the agent should read and react to (bad path, command refused ...)."""
 
 
+def problems(exc: ValidationError, whole: str = "") -> list[str]:
+    """What is wrong, one line per problem with where it is; `whole` names the input if it is wrong as a whole."""
+    found = []
+    for error in exc.errors():
+        where, message = ".".join(map(str, error["loc"])) or whole, error["msg"].removeprefix("Value error, ")
+        found.append(f"{where}: {message}" if where else message)
+    return found
+
+
 def truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     if len(text) <= limit:
         return text
@@ -27,8 +36,7 @@ def make_tool(name: str, description: str, args: type[BaseModel], run: Callable[
 
     def invalid(exc: Any) -> str:
         assert isinstance(exc, ValidationError)
-        problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'arguments'}: {e['msg']}" for e in exc.errors())
-        return f"error: invalid arguments for {name}: {problems}"
+        return f"error: invalid arguments for {name}: {'; '.join(problems(exc, 'arguments'))}"
 
     return StructuredTool(
         name=name,

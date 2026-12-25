@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import without
 from langchain_core.exceptions import ModelError
 from langchain_core.messages import AIMessage
 from langchain_core.messages.tool import invalid_tool_call
@@ -76,6 +77,47 @@ def test_ping_fails_on_unusable_tool_arguments(
 def test_ping_accepts_a_tool_call_written_as_text(monkeypatch: pytest.MonkeyPatch) -> None:
     ping_with(monkeypatch, say('{"name": "add", "arguments": {"a": 2, "b": 3}}'))
     assert main(["ping"]) == 0
+
+
+def test_ping_repairs_no_reply_when_a_run_would_not(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ping_with(monkeypatch, say('{"name": "add", "arguments": {"a": 2, "b": 3}}'))
+    config = Config(harness=HarnessConfig(parts=without("ToolRepair")))
+    monkeypatch.setattr("harness.cli.load_config", lambda: config)
+    assert main(["ping"]) == 1
+    assert "answered in text" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", [["ping"], EVAL, ["run", "ws", "--task", "task.toml"]], ids=lambda c: c[0])
+@pytest.mark.parametrize(
+    ("text", "errors"),
+    [
+        ("harness = 3\nmodel = 1", ["harness: Input should be a valid dict", "model: Extra inputs"]),
+        ("[harness", ["Expected ']'"]),
+    ],
+    ids=["settings", "no toml"],
+)
+def test_wrong_settings_are_an_error_message(
+    ws: Path, capsys: pytest.CaptureFixture[str], command: list[str], text: str, errors: list[str]
+) -> None:
+    (ws.parent / "harness.toml").write_text(text)
+    assert main(command) == 2
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == len(errors)
+    assert all(line.startswith(f"error: harness.toml: {error}") for line, error in zip(lines, errors, strict=True))
+
+
+@pytest.mark.parametrize("text", ['[[config]]\nname = "mine"\nreviewer = false\n', None], ids=["v1", "missing"])
+def test_wrong_eval_configurations_are_an_error_message(
+    ws: Path, capsys: pytest.CaptureFixture[str], text: str | None
+) -> None:
+    path = ws.parent / "mine.toml"
+    if text:
+        path.write_text(text)
+    assert main([*EVAL[:-1], str(path)]) == 2
+    error = capsys.readouterr().err
+    assert error.startswith(f"error: {path}: ") and ('drop = ["Reviewer"]' if text else "No such file") in error
 
 
 def ping_roles(monkeypatch: pytest.MonkeyPatch, **steps: Step) -> None:
@@ -203,7 +245,7 @@ def test_a_reviewer_that_is_off_needs_no_key(ws: Path, monkeypatch: pytest.Monke
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr("harness.cli.run_eval", rate_limited)
-    (ws.parent / "harness.toml").write_text(f"{REVIEWER}\n[harness]\nreviewer = false\n")
+    (ws.parent / "harness.toml").write_text(f'{REVIEWER}\n[harness]\nparts = ["Budget"]\n')
     assert main(command) == (0 if command[0] == "run" else 1)
 
 
@@ -301,7 +343,7 @@ def test_an_answer_that_cannot_be_saved_is_still_in_the_trace(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     ping_with(monkeypatch, say("Ada was a programmer."))
-    config = Config(harness=HarnessConfig(checks=[], reviewer=False))
+    config = Config(harness=HarnessConfig(parts=without("CitationGuard", "Reviewer")))
     monkeypatch.setattr("harness.cli.load_config", lambda: config)
     workspace, task = tmp_path / "ws", tmp_path / "task.toml"
     workspace.mkdir()
