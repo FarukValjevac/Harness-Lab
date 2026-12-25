@@ -33,7 +33,7 @@ flowchart LR
 | **Memory** | A feature list only the harness can mark as passed, progress notes, one commit per feature, resumable jobs. See [Jobs](#jobs). | [`job.py`](../src/harness/job.py), [`repo.py`](../src/harness/repo.py) |
 | **Context reset** | Before the context window overflows, the agent writes a handoff note and a fresh session continues. | [`parts/context_reset.py`](../src/harness/parts/context_reset.py), [`job.py`](../src/harness/job.py) |
 | **Traces** | Every event as JSON lines, secrets removed, viewable as one HTML page. `harness run` keeps them, and its settings, outside the workspace. | [`trace.py`](../src/harness/trace.py) |
-| **Evals** | A practice project with 8 coding and 4 research tasks, hidden graders, and a runner that compares harness configurations. | [`evals.py`](../src/harness/evals.py), [`grading.py`](../src/harness/grading.py), [`practice/`](../practice) |
+| **Evals** | A practice project with 8 coding and 4 research tasks, hidden graders, and a runner that compares harness configurations. | [`evals.py`](../src/harness/evals.py), [`dispatch.py`](../src/harness/dispatch.py), [`grading.py`](../src/harness/grading.py), [`practice/`](../practice) |
 | **Lessons** | Classifies failures across traces and proposes `AGENTS.md` rules for repeated ones; a human accepts them. | [`lessons.py`](../src/harness/lessons.py) |
 
 ## Jobs
@@ -92,6 +92,32 @@ These stop the job without counting an attempt, because no feature causes them; 
   to its last commit yourself.
 
 An eval stops for the first two as well and keeps the runs it has finished.
+
+## Running an eval
+
+`harness eval` works through every task under every configuration, one run after the other. With `--workers N` a
+dispatcher, a LangGraph graph with no model ([`dispatch.py`](../src/harness/dispatch.py)), hands them to N workers at
+once:
+
+- **Each run has its own** workspace, trace, containers and cookies. The runs share the model's client with its rate
+  limit, and the sandbox image, which is built once.
+- **The results keep the order of the runs,** whichever finishes first, and are saved after each one.
+- **A run that crashes counts as failed** and stops no other. A rate limit, a model that is not available or a sandbox
+  that does not build stops new runs; those at work go on to their end.
+- **Ctrl-C ends the runs at work,** with their commands and containers, writes the results of the finished ones and
+  ends the process without waiting for a model to answer. `kill` and a closed terminal do the same.
+- **With `sandbox.kind = "local"`, Ctrl-C does not end a program that a finished command left in the background,** also
+  in `harness run`: end it yourself.
+
+When to use it:
+
+- **A hosted model** answers many requests at once, so N workers save time until `requests_per_minute` is used up.
+- **A local model on one machine gains little.** The runs share its one GPU or CPU: a server that takes one request at
+  a time makes the others wait, and one that takes several is slower on each. The wait counts toward `max_minutes`, so
+  runs can fail that would pass alone. Each container may also use a CPU and 1 GB of memory (`[sandbox]`).
+- **Do not compare the times** of runs that ran at once, with each other or with those of an eval with one worker: they
+  include the wait for the others. The results table says how many ran at once. Compare pass rates, steps and tokens,
+  and use one worker where time or the time limit matters.
 
 ## Choosing the parts
 

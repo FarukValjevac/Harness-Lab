@@ -3,12 +3,18 @@
 import itertools
 import os
 import shlex
+import signal
 import subprocess
+import threading
+import time
 import uuid
+from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
@@ -36,16 +42,107 @@ class Runner(Protocol):
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome: ...
 
 
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+"""Ctrl-C, `kill` or `timeout`, and a closed terminal."""
+
+
+@contextmanager
+def stopped_once() -> Iterator[None]:
+    """The first stop signal raises `KeyboardInterrupt`; more of them are ignored, so nothing disturbs the cleanup.
+
+    For the main thread, and only while it waits for others: Python may lose the one exception in other code.
+    """
+    stopped = False
+
+    def stop(*_: object) -> None:
+        nonlocal stopped
+        if not stopped:  # with SIG_IGN here, Python would print an error for a signal that arrives at the same time
+            stopped = True
+            raise KeyboardInterrupt
+
+    handlers = {number: signal.getsignal(number) for number in STOP_SIGNALS}
+    try:
+        for number, handler in handlers.items():
+            if handler is not signal.SIG_IGN:  # `nohup` ignores one
+                signal.signal(number, stop)
+        yield
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
+
+
 def _completed(proc: subprocess.CompletedProcess[str]) -> Outcome:
     return Outcome(proc.returncode, proc.stdout + proc.stderr)
 
 
-class LocalRunner:
-    """No isolation at all. For tests and for machines without Docker, on explicit opt-in."""
+STOP_CHECK_S = 0.1
+
+
+def run_program(
+    argv: list[str], stopped: threading.Event, timeout: float = float("inf"), input: str | None = None, **options: Any
+) -> subprocess.CompletedProcess[str]:
+    """`subprocess.run` that ends the program with all it has started: on a stop, which another thread tells it of with
+    `stopped`, and after the timeout."""
+    if stopped.is_set():
+        raise KeyboardInterrupt
+    pipes: dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+    if input is not None:
+        pipes["stdin"] = subprocess.PIPE
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(argv, text=True, process_group=0, **pipes, **options) as process:
+        try:
+            while True:
+                try:
+                    out, err = process.communicate(input, min(STOP_CHECK_S, max(0.0, deadline - time.monotonic())))
+                    return subprocess.CompletedProcess(argv, process.returncode, out, err)
+                except subprocess.TimeoutExpired:
+                    input = None  # the first call keeps what is left to send
+                    if stopped.is_set():
+                        raise KeyboardInterrupt from None
+                    if time.monotonic() >= deadline:
+                        raise
+        except BaseException:
+            with suppress(ProcessLookupError, PermissionError):  # it has just ended; macOS says the second
+                os.killpg(process.pid, signal.SIGKILL)
+            raise
+
+
+class StoppableRunner(ABC):
+    """A runner whose commands another thread can end."""
+
+    def __init__(self) -> None:
+        self._stopped = threading.Event()
+        self._at_work = 0
+        self._changed = threading.Condition()
 
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+        with self._changed:
+            self._at_work += 1
         try:
-            return _completed(subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout))
+            if self._stopped.is_set():  # or a container that never starts would be removed, which takes seconds
+                raise KeyboardInterrupt
+            return self._run(argv, cwd, timeout)
+        finally:
+            with self._changed:
+                self._at_work -= 1
+                self._changed.notify_all()
+
+    @abstractmethod
+    def _run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome: ...
+
+    def interrupt(self) -> None:
+        """Ends the commands of other threads, now and later, and waits until none is left."""
+        self._stopped.set()
+        with self._changed:
+            self._changed.wait_for(lambda: self._at_work == 0)
+
+
+class LocalRunner(StoppableRunner):
+    """No isolation at all. For tests and for machines without Docker, on explicit opt-in."""
+
+    def _run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+        try:
+            return _completed(run_program(argv, self._stopped, timeout, cwd=cwd))
         except subprocess.TimeoutExpired:
             return Outcome(-1, "", timed_out=True)
         except FileNotFoundError:
@@ -78,12 +175,32 @@ def read_only_mounts(root: Path) -> list[str]:
     return options
 
 
-class DockerRunner:
+REMOVE = """\
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    docker rm --force "$0" 2>&1 | grep -q "No such container" || exit 0
+    sleep 0.5
+done"""
+"""Docker may still be creating the container when the command that asked for it has ended."""
+REMOVAL_WAIT_S = 10
+
+
+def remove_container(name: str) -> None:
+    """Whatever ends the wait, a second Ctrl-C or a Docker that does not answer, the removal goes on by itself."""
+    command = ["sh", "-c", REMOVE, name]
+    removal = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, process_group=0)
+    with suppress(subprocess.TimeoutExpired):
+        removal.wait(REMOVAL_WAIT_S)
+
+
+class DockerRunner(StoppableRunner):
     """One throwaway container per command: workspace mounted, no network, CPU and memory capped."""
 
     def __init__(self, config: SandboxConfig) -> None:
+        super().__init__()
         self.config = config
+        self._image_lock = threading.Lock()
         self._image_ready = False
+        self._image_problem = ""
 
     @cached_property
     def _as_host_user(self) -> list[str]:
@@ -94,7 +211,7 @@ class DockerRunner:
         not answer `docker info` as Docker does, like Podman, may map them too, so it keeps root as well.
         """
         question = "{{.OperatingSystem}} {{json .SecurityOptions}}"
-        info = subprocess.run(["docker", "info", "--format", question], capture_output=True, text=True)
+        info = run_program(["docker", "info", "--format", question], self._stopped)
         if info.returncode != 0 or any(sign in info.stdout for sign in ("Docker Desktop", "rootless", "userns")):
             return []
         # the image has no name and no home for that user; caches in the workspace may still belong to root
@@ -102,26 +219,29 @@ class DockerRunner:
         return ["--user", f"{os.getuid()}:{os.getgid()}", *(part for value in environment for part in ("--env", value))]
 
     def ensure_image(self) -> None:
-        if self._image_ready:
-            return
+        """Builds the image if it is missing: once, however many threads need it."""
+        with self._image_lock:
+            if self._image_problem:
+                raise SandboxError(self._image_problem)
+            if not self._image_ready:
+                self._build_image()
+
+    def _build_image(self) -> None:
         try:
-            present = subprocess.run(["docker", "image", "inspect", self.config.image], capture_output=True)
+            present = run_program(["docker", "image", "inspect", self.config.image], self._stopped)
         except FileNotFoundError:
             raise SandboxError(
                 "the sandbox needs the program 'docker', which is not installed or not on the PATH"
             ) from None
         if present.returncode != 0:
-            build = subprocess.run(
-                ["docker", "build", "-t", self.config.image, "-"],
-                input=SANDBOX_DOCKERFILE,
-                capture_output=True,
-                text=True,
-            )
+            command = ["docker", "build", "-t", self.config.image, "-"]
+            build = run_program(command, self._stopped, input=SANDBOX_DOCKERFILE)
             if build.returncode != 0:
-                raise SandboxError(f"could not build the sandbox image: {build.stderr[-500:]}")
+                self._image_problem = f"could not build the sandbox image: {build.stderr[-500:]}"
+                raise SandboxError(self._image_problem)
         self._image_ready = True
 
-    def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+    def _run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
         self.ensure_image()
         root = cwd.resolve()
         name = f"harness-{uuid.uuid4().hex[:12]}"
@@ -151,13 +271,15 @@ class DockerRunner:
             *argv,
         ]
         try:
-            return _completed(subprocess.run(docker, capture_output=True, text=True, timeout=timeout))
-        except subprocess.TimeoutExpired:
-            subprocess.run(["docker", "kill", name], capture_output=True)
-            return Outcome(-1, "", timed_out=True)
+            return _completed(run_program(docker, self._stopped, timeout))
+        except BaseException as exc:  # the container does not end with the program that started it
+            remove_container(name)
+            if isinstance(exc, subprocess.TimeoutExpired):
+                return Outcome(-1, "", timed_out=True)
+            raise
 
 
-def make_runner(config: SandboxConfig) -> Runner:
+def make_runner(config: SandboxConfig) -> StoppableRunner:
     return DockerRunner(config) if config.kind == "docker" else LocalRunner()
 
 
