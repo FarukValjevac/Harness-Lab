@@ -6,7 +6,7 @@
 
 A small, readable agent harness that makes a free local model do real work, and measures how much each part of the harness helps.
 
-**The result so far:** the same free 3B model passes **0 of 4** tasks on its own and **4 of 4** inside the harness ([results](#results)).
+**The result so far (WIP, work in progress):** the same free 3B model passes **0 of 4** tasks on its own and **4 of 4** inside the harness ([results](#results)).
 
 > **Agent = model + harness.** The model writes the code. The harness decides what the model sees, what it may do, how its work is checked, and what happens when it goes wrong. This repository is about the harness.
 
@@ -120,6 +120,8 @@ HARNESS_PROVIDER=openrouter HARNESS_MODEL=<model id> OPENROUTER_API_KEY=... uv r
 Providers, roles, context windows and rate limits: [docs/MODELS.md](docs/MODELS.md).
 
 ## Results
+
+**WIP (work in progress):** the final results are still to come.
 
 qwen2.5-coder 3B with an 8,192-token context window, one run per task
 ([results file](results/2026-11-29-harness-coder-bare+full.md)):
