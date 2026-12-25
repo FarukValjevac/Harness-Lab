@@ -27,7 +27,7 @@ from harness.repo import STATE_DIR, JobError, NotDiscardedError
 from harness.task import SpecError, load_task
 from harness.tools.shell import STOP_SIGNALS, stopped_once
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
-from harness.versions import all_versions, diff, version_in_use
+from harness.versions import diff, load_version, version_in_use, version_names
 
 
 def at_least_one(value: str) -> int:
@@ -199,13 +199,13 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
     if (models := chat_models(config, config.harness.parts)) is None:
         return 2
     model, reviewer, screener = models
+    meta = run_meta(config, version_in_use(config, job.root))
     if not resume:
         try:
             job.start([load_task(t) for t in tasks], start_over=start_over)
         except (SpecError, JobError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-    meta = run_meta(config, version_in_use(config, job.root))
     tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=meta)
     try:
         summary = run_job(job, config, model, reviewer=reviewer, screener=screener, emit=fan_out(console, tracer.emit))
@@ -383,17 +383,24 @@ def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
 
 def show_versions(names: list[str]) -> int:
     if not names:
-        for version in all_versions():
-            record = version.record
-            approval = f"approved by {record.approved_by}" if record.approved_by else "not approved"
-            print(f"{version.name} · {record.when} · {approval} · {record.changed}")
-        return 0
+        status = 0
+        for name in version_names():
+            try:
+                record = load_version(name).record
+            except (OSError, ValueError) as exc:
+                print_invalid(Path(name), exc)
+                status = 2
+                continue
+            waiting = "not approved" if record.based_on else "the start"
+            approval = f"approved by {record.approved_by}" if record.approved_by else waiting
+            print(f"{name} · {record.when} · {approval} · {record.changed}")
+        return status
     if len(names) != 2:
         print("error: name two versions to compare, or none to list them all", file=sys.stderr)
         return 2
     try:
         print(diff(*names) or "no difference")
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     return 0

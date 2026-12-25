@@ -27,7 +27,7 @@ class Record(Strict):
     why: str
     proposed_by: str
     approved_by: str | None = None
-    """None while nobody has approved it."""
+    """None while nobody has approved it, and for the first version, which replaced nothing."""
     when: date
     based_on: str | None = None
 
@@ -41,21 +41,21 @@ class Version:
     """The text of its `AGENTS.md`."""
 
 
+def version_names() -> list[str]:
+    return sorted(folder.name for folder in VERSIONS.glob("v*"))
+
+
 def version_folder(name: str) -> Path:
-    names = sorted(folder.name for folder in VERSIONS.glob("v*"))
-    if name not in names:
+    if name not in (names := version_names()):
         raise ValueError(f"there is no version {name}, only: {', '.join(names) or 'none'}")
     return VERSIONS / name
 
 
 def load_version(name: str) -> Version:
     folder = version_folder(name)
-    record = Record.model_validate(tomllib.loads((folder / "version.toml").read_text()))
-    return Version(name, record, load_config(folder / "harness.toml", env={}), (folder / "AGENTS.md").read_text())
-
-
-def all_versions() -> list[Version]:
-    return [load_version(folder.name) for folder in sorted(VERSIONS.glob("v*"))]
+    record, _, rules = ((folder / file).read_text() for file in FILES)  # load_config accepts a missing harness.toml
+    config = load_config(folder / "harness.toml", env={})
+    return Version(name, Record.model_validate(tomllib.loads(record)), config, rules)
 
 
 def diff(old: str, new: str) -> str:
@@ -74,7 +74,11 @@ def version_in_use(config: Config, workspace: Path) -> str:
     agents_md = ws.root / "AGENTS.md"
     if ws.contains(agents_md) and agents_md.is_file():
         rules = agents_md.read_text(errors="replace")
-        for version in all_versions():
+        for name in version_names():
+            try:
+                version = load_version(name)
+            except (OSError, ValueError):
+                continue  # a label is no reason to stop a run; `harness versions` names the problem
             if (version.config, version.rules) == (config, rules):
                 return f"{version.name} at {code_version()}"
     return code_version()

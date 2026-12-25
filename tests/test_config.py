@@ -1,4 +1,5 @@
 import tomllib
+import traceback
 from pathlib import Path
 
 import pytest
@@ -160,12 +161,56 @@ def test_a_dollar_limit_needs_the_part_that_keeps_it(tmp_path: Path) -> None:
     [
         ("https://me:s3cret@box:1234/v1/", "https://box:1234/v1"),
         ("https://s3cret@box/v1", "https://box/v1"),
+        ("https://me:pa%2Fs3cret%40@box/v1", "https://box/v1"),
         ("https://box/v1?key=s3cret#s3cret", "https://box/v1"),
         (None, ""),
     ],
 )
 def test_the_endpoint_to_record_carries_no_credentials(base_url: str | None, endpoint: str) -> None:
     assert ModelConfig(provider="openai-compatible", base_url=base_url).endpoint() == endpoint
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://[::1/v1",
+        "https://me:pa/s3cret@box/v1",
+        "https://me:12/s3cret@box/v1",
+        "https://me:12?s3cret@box/v1",
+        "https://me:12#s3cret@box/v1",
+        "https://me:s3cret/v1",
+        "me:s3cret@box/v1",
+        "//me:s3cret@box/v1",
+        "ftp://me:s3cret@box/v1",
+        "https:///s3cret",
+        "https://me:s3cret@box:port/v1",
+    ],
+)
+def test_an_unclear_base_url_is_refused_without_quoting_it(tmp_path: Path, base_url: str) -> None:
+    path = tmp_path / "harness.toml"
+    path.write_text(f'[models.judge]\nbase_url = "{base_url}"\n')
+    with pytest.raises(ValidationError) as rejected:
+        load_config(path, env={})
+    [problem] = problems(rejected.value)
+    assert problem.startswith("models.judge.base_url: must be a full http:// or https:// URL")
+    shown = problem + "".join(traceback.format_exception(rejected.value))
+    assert base_url not in shown and "s3cret" not in shown
+
+
+def test_no_wrong_setting_shows_a_password_in_the_base_url() -> None:
+    with pytest.raises(ValidationError) as rejected:
+        ModelConfig.model_validate({"effort": "low", "base_url": "https://me:s3cret@b"})
+    assert "s3cret" not in str(rejected.value)
+
+
+@pytest.mark.parametrize(
+    "text", ['worker_code = ""', 'worker_research = " \\n"', "reviewer_code = []", 'reviewer_code = [""]']
+)
+def test_empty_instructions_are_refused(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "harness.toml"
+    path.write_text(f"[instructions]\n{text}\n")
+    with pytest.raises(ValidationError, match=f"instructions.{text.split()[0]}"):
+        load_config(path, env={})
 
 
 def test_instructions_can_be_replaced_one_by_one(tmp_path: Path) -> None:

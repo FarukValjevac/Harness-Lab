@@ -9,9 +9,10 @@ from harness import __version__
 from harness.cli import main
 from harness.config import Config, load_config
 from harness.evals import Outcome
+from harness.job import Job
 from harness.repo import JobError, commit, ensure_repo, git, last_commit
 from harness.trace import read_trace
-from harness.versions import all_versions, code_version, diff, load_version, version_in_use
+from harness.versions import code_version, diff, load_version, version_in_use, version_names
 
 ROOT = Path(__file__).parent.parent
 HARD = ROOT / "practice/hard/workspace"
@@ -44,8 +45,10 @@ def test_version_1_is_todays_configuration() -> None:
     assert version_in_use(TODAY, HARD) == f"v001 at {code_version()}"
 
 
-def test_every_version_in_the_repository_loads_and_says_who_approved_it() -> None:
-    assert all(version.record.approved_by and version.record.why for version in all_versions())
+def test_every_version_after_the_first_says_who_approved_it() -> None:
+    first, *later = [load_version(name).record for name in version_names()]
+    assert first.approved_by is None and first.based_on is None
+    assert all(record.approved_by and record.based_on for record in later)
 
 
 def test_diff_shows_what_changed_in_every_file(checkout: Path) -> None:
@@ -60,11 +63,46 @@ def test_diff_shows_what_changed_in_every_file(checkout: Path) -> None:
     assert diff("v001", "v001") == ""
 
 
-def test_a_version_that_waits_for_approval_is_listed_as_such(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_version_that_waits_for_approval_is_listed_as_such(
+    checkout: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     record = checkout / "versions/v002/version.toml"
     record.write_text(record.read_text().replace('approved_by = "Ada"\n', ""))
     assert main(["versions"]) == 0
     assert "v002 · 2027-01-02 · not approved · More steps." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("file", "text", "problem"),
+    [
+        ("version.toml", "changed = ", "Invalid value"),
+        ("version.toml", 'changed = "x"\nwhy = "x"\nproposed_by = "x"\n', "when: Field required"),
+        ("harness.toml", "[harness]\nmax_step = 1\n", "harness.max_step: Extra inputs are not permitted"),
+        ("harness.toml", None, "No such file"),
+        ("AGENTS.md", None, "No such file"),
+    ],
+)
+def test_an_unreadable_version_is_named_by_the_command_and_passed_over_by_a_run(
+    checkout: Path, capsys: pytest.CaptureFixture[str], file: str, text: str | None, problem: str
+) -> None:
+    second = checkout / "versions/v002"
+    broken = shutil.copytree(second, checkout / "versions/v000") / file
+    broken.unlink()
+    if text:
+        broken.write_text(text)
+    assert version_in_use(load_config(second / "harness.toml", env={}), second) == f"v002 at {__version__}"
+    assert main(["versions"]) == 2
+    out, err = capsys.readouterr()
+    [line] = err.splitlines()
+    assert line.startswith("error: v000: ") and problem in line
+    assert [listed[:4] for listed in out.splitlines()] == ["v001", "v002"]
+
+
+def test_a_diff_with_a_missing_file_is_an_error_message(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (checkout / "versions/v002/AGENTS.md").unlink()
+    assert main(["versions", "v001", "v002"]) == 2
+    [line] = capsys.readouterr().err.splitlines()
+    assert line.startswith("error: ") and "v002/AGENTS.md" in line
 
 
 def test_the_version_in_use_has_the_same_settings_and_rules(checkout: Path) -> None:
@@ -93,7 +131,10 @@ def test_other_settings_are_named_by_the_commit(checkout: Path) -> None:
 def test_the_command_lists_versions_and_shows_a_diff(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["versions"]) == 0
     first, second = capsys.readouterr().out.splitlines()
-    assert first.startswith("v001 · ") and second == "v002 · 2027-01-02 · approved by Ada · More steps."
+    assert (
+        first.startswith("v001 · 2026-12-25 · the start · ")
+        and second == "v002 · 2027-01-02 · approved by Ada · More steps."
+    )
     assert main(["versions", "v001", "v002"]) == 0
     assert "+max_steps = 30" in capsys.readouterr().out
     assert main(["versions", "v001", "v001"]) == 0
@@ -153,6 +194,13 @@ def test_a_run_records_the_version_in_its_trace(in_lab: Path, monkeypatch: pytes
         "model": "harness-coder",
         "base_url": "http://localhost:11434/v1",
     }
+
+
+def test_a_run_whose_version_cannot_be_worked_out_leaves_no_job(in_lab: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("harness.cli.version_in_use", stop)
+    with pytest.raises(JobError):
+        main(["run", "suite/workspace", "--task", "suite/tasks/one.toml"])
+    assert not Job(in_lab / "suite/workspace").exists()
 
 
 def stop(*_: Any, **__: Any) -> None:

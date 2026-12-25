@@ -151,7 +151,7 @@ small local models cannot afford. Uncomment it in `harness.toml` to use it. An e
 ## Instructions
 
 What the worker is told and what the reviewer judges by are settings too, each with the built-in text as its default.
-An `[instructions]` table in `harness.toml` replaces them:
+An `[instructions]` table in `harness.toml` replaces them; none of them may be empty:
 
 | Setting | What it is |
 |---|---|
@@ -165,7 +165,7 @@ A version is a folder in [`versions/`](../versions):
 - `harness.toml`: the settings;
 - `AGENTS.md`: the rules the worker reads in the hard practice project;
 - `version.toml`: what changed, why, who proposed it, who approved it (missing until somebody has), when, and the
-  version it is based on, if any.
+  version it is based on. `v001` has no approval and no base: it is what was in use before.
 
 `harness versions` lists them, and `harness versions v001 v002` shows what changed between two. `v001` is where versions
 began. [`recipes/`](../recipes) holds how an improver finds the next one; `r001.md` is what `harness lessons` does, in
@@ -176,7 +176,8 @@ and endpoint. A user name, password or query in an endpoint is left out. The ver
 with `+ uncommitted changes` if there are any outside `results/`, or the version of the package without a repository. If
 the settings and the `AGENTS.md` of the run are exactly those of a version, its name stands in front: `v001 at 1a2b3c4`.
 Settings from environment variables count, and in an eval it is the settings before a configuration in `evals.toml` drops
-anything.
+anything. An eval on `practice/easy`, the default suite, shows only the commit: its `AGENTS.md` is another one than the
+hard project's, which the versions hold.
 
 ## Untrusted text
 

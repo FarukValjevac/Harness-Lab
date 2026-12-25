@@ -1,5 +1,4 @@
 changed = "The first version: the settings and rules harness-lab had when versions began."
-why = "Later versions need one to start from and to be compared with."
-proposed_by = "the maintainer"
-approved_by = "the maintainer"
+why = "It is the configuration from before versions existed. Later versions start from it and are compared with it."
+proposed_by = "nobody: it was in use before versions existed"
 when = 2026-12-25

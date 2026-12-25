@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, Self, get_args
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from harness.parts.reviewer import RUBRICS
 from harness.task import ROLES
@@ -43,7 +43,16 @@ CONFIG_FILE = Path("harness.toml")
 
 
 class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)  # a URL in it can hold a password
+
+
+def is_clear_url(text: str) -> bool:
+    try:
+        url = urlsplit(text)
+        _ = url.port  # raises ValueError if it is not a port
+    except ValueError:
+        return False
+    return url.scheme in ("http", "https") and bool(url.hostname) and "@" not in url.path + url.query + url.fragment
 
 
 class ModelConfig(Strict):
@@ -65,6 +74,17 @@ class ModelConfig(Strict):
     """Space requests out to stay under a free tier's per-minute limit. None (local models): no spacing."""
     max_wait_s: float = 120.0
     """Longest wait for a rate limit to reset. A longer one (a daily cap) pauses the job, to be resumed later."""
+
+    @field_validator("base_url")
+    @classmethod
+    def _base_url_is_clear(cls, base_url: str | None) -> str | None:
+        """Refuse a URL in which `endpoint` could take a password for another part. The message never quotes it."""
+        if base_url and not is_clear_url(base_url):
+            raise ValueError(
+                'must be a full http:// or https:// URL with a valid host and port, and without "@" after the host; '
+                "in a user name or password, write / ? # and @ as %2F %3F %23 and %40"
+            )
+        return base_url
 
     @model_validator(mode="after")
     def _effort_is_for_claude(self) -> Self:
@@ -217,13 +237,18 @@ class HarnessConfig(Strict):
         return self
 
 
+Text = Annotated[str, Field(pattern=r"\S")]
+"""Not empty, and more than white space."""
+Rubric = Annotated[list[Text], Field(min_length=1)]
+
+
 class Instructions(Strict):
     """What the worker is told and what the reviewer judges by, for code and for research tasks."""
 
-    worker_code: str = ROLES["code"]
-    worker_research: str = ROLES["research"]
-    reviewer_code: list[str] = RUBRICS["code"]
-    reviewer_research: list[str] = RUBRICS["research"]
+    worker_code: Text = ROLES["code"]
+    worker_research: Text = ROLES["research"]
+    reviewer_code: Rubric = RUBRICS["code"]
+    reviewer_research: Rubric = RUBRICS["research"]
 
 
 class Config(Strict):
