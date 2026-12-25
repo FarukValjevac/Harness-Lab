@@ -411,9 +411,9 @@ def wrong_splits(suite: Suite) -> list[str]:
     if not set(tiny) <= set(studied) or len(set(tiny)) != len(tiny) or len(tiny) != min(5, len(studied)):
         wrong.append("tiny is not five tasks from eval")
     for folder in ("graders", "solutions", "setups"):
-        if any(path.stem in held_out for path in (suite.root / folder).glob("*")):
+        if any(path.name.split(".")[0] in held_out for path in (suite.root / folder).glob("*")):
             wrong.append(f"{folder} shows a held-out answer")
-        if any(path.stem not in held_out for path in (suite.root / "held-out" / folder).glob("*")):
+        if any(path.name.split(".")[0] not in held_out for path in (suite.root / "held-out" / folder).glob("*")):
             wrong.append(f"held-out/{folder} hides an answer that is not held out")
     return wrong
 
