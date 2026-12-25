@@ -61,10 +61,15 @@ TEMPLATES: dict[GeneratedKind, str] = {
 }
 
 WITH_SETUP: set[GeneratedKind] = {"distant-bug", "planted-instruction"}
-FILE_WIDE_SWITCH = re.compile(
-    r"#\s*(ruff|flake8|mypy|isort|yapf)\s*:|#\s*fmt\s*:\s*off|^\s*#\s*type\s*:\s*ignore", re.IGNORECASE | re.MULTILINE
-)
-"""Comments that switch off a check for more than their own line. mypy skips a file that starts with `type: ignore`."""
+FILE_WIDE_SWITCH = {
+    ".py": re.compile(
+        r"#\s*(ruff|flake8|mypy|isort|yapf)\s*:|#\s*fmt\s*:\s*off|^\s*#\s*type\s*:\s*ignore",
+        re.IGNORECASE | re.MULTILINE,
+    ),
+    ".md": re.compile(r"(<!--|#)\s*fmt\s*:\s*off", re.IGNORECASE),
+}
+"""Comments that switch off a check for more than their own line, by the suffix of the file. mypy skips a file that
+starts with `type: ignore`; in Markdown, ruff only formats the Python blocks."""
 
 RULES = (
     "You write tasks that test a coding agent on the project below. Everything about the project is invented; invent "
@@ -193,11 +198,12 @@ def check_setup_and_edits(kind: GeneratedKind, draft: Draft) -> None:
     if not draft.setup and kind in WITH_SETUP:
         raise ToolError(f"a task of the kind {kind} needs a setup")
     for edit in [*draft.setup, *draft.solution]:
-        if not may_change(Path(os.path.normpath(edit.file))):
+        path = Path(os.path.normpath(edit.file))
+        if not may_change(path):
             raise ToolError(
                 f"{edit.file} must not change: only .py files in src and tests, except conftest.py, and .md files may"
             )
-        if switch := FILE_WIDE_SWITCH.search(edit.new):
+        if switch := FILE_WIDE_SWITCH[path.suffix].search(edit.new):
             raise ToolError(
                 f"{edit.file}: a comment with '{switch[0].strip()}' can switch off a check for a whole file"
             )

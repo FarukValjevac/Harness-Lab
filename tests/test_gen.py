@@ -225,6 +225,13 @@ def test_a_draft_never_switches_off_a_check_for_a_file(project: Path, tmp_path: 
         generate("imports", 1, ScriptedModel([reply]), Suite(tmp_path, project), Approving(), tries=1)
 
 
+@pytest.mark.parametrize("comment", ["<!-- fmt: off -->", "```python\n# fmt: off\nx  =  1\n```"])
+def test_a_draft_never_switches_off_the_formatter_in_markdown(project: Path, tmp_path: Path, comment: str) -> None:
+    reply = also("docs/new.md", f"{comment}\n")
+    with pytest.raises(NoCandidateError, match="switch off a check for a whole file"):
+        generate("imports", 1, ScriptedModel([reply]), Suite(tmp_path, project), Approving(), tries=1)
+
+
 @pytest.mark.parametrize(
     ("file", "new"),
     [
@@ -232,6 +239,8 @@ def test_a_draft_never_switches_off_a_check_for_a_file(project: Path, tmp_path: 
         ("src/lumen/new.py", 'x: int = ""  # type: ignore[assignment]\n'),
         ("tests/unit/test_new.py", "x = 1\n"),
         ("docs/new/notes.md", "# Notes\n"),
+        ("docs/new.md", "Start every new module with `# mypy: ignore-errors`.\n"),
+        ("docs/new.md", "# Ruff: how we lint\n"),
         ("AGENTS.md", "# Agents\n"),
     ],
 )
