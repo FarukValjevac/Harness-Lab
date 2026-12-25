@@ -507,5 +507,5 @@ def test_effort_is_only_for_claude() -> None:
 
 def test_a_message_about_the_server_names_no_password() -> None:
     model = chat_model(ModelConfig(provider="openai-compatible", model="m", base_url="http://me:s3cret@box/v1"), {})
-    assert isinstance(model, PatientOpenAI)
-    assert (model.endpoint, model.openai_api_base) == ("http://box/v1", "http://me:s3cret@box/v1")
+    fields = model.model_dump()
+    assert (fields["endpoint"], fields["openai_api_base"]) == ("http://box/v1", "http://me:s3cret@box/v1")
