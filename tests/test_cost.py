@@ -159,7 +159,7 @@ def test_an_unreachable_reviewer_has_no_call_to_record(tmp_path: Path) -> None:
 def test_the_call_for_a_handoff_note_is_recorded(tmp_path: Path) -> None:
     tracer = Tracer(tmp_path / "run", secrets=[])
     script = [used(call("list_files"), 1_000_000, 0), used(say("note"), 1_000_000, 100_000)]
-    config = Config(prices=PRICES, harness=HarnessConfig(parts=without("Reviewer"), checks=[]))
+    config = Config(prices=PRICES, harness=HarnessConfig(parts=without("CheckGate", "Reviewer")))
     task = TaskSpec(id="t", goal="look around in the workspace", acceptance=["an answer"])
     model = ScriptedModel(script, name="m")
     run_session(task, Workspace(tmp_path), config, model, runner=LocalRunner(), emit=tracer.emit)
@@ -209,7 +209,7 @@ def limited_job(tmp_path: Path, worker: ScriptedModel, reviewer: ScriptedModel, 
     job = Job(tmp_path)
     ids = ["one", "two"][:features]
     job.start([TaskSpec(id=i, goal=f"Create the file {i}.py", acceptance=["the file exists"]) for i in ids])
-    config = Config(prices=PRICES, harness=HarnessConfig(checks=[], max_dollars=1))
+    config = Config(prices=PRICES, harness=HarnessConfig(parts=without("CheckGate"), max_dollars=1))
     stops: list[tuple[str, str]] = []
 
     def emit(event: str, data: dict[str, Any]) -> None:

@@ -2,7 +2,7 @@
 
 import os
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, get_args
 
@@ -106,8 +106,33 @@ class SandboxConfig(Strict):
     cpus: float = 1.0
 
 
-REPLACED = {"guides": "Guides", "reviewer": "Reviewer", "context_reset": "ContextReset"}
+REPLACED: dict[str, Part] = {"guides": "Guides", "reviewer": "Reviewer", "context_reset": "ContextReset"}
 """The on/off settings of v1, and the part that each one switched."""
+
+
+def v1_settings(table: Mapping[str, Any]) -> tuple[list[str], list[Part], list[str]]:
+    """What a `[harness]` table or an eval's entry still has from v1: its settings, the parts that they switched off,
+    and the `checks` line to write instead, if any."""
+    old = [f"`{name}`" for name in REPLACED if name in table]
+    off = [part for name, part in REPLACED.items() if table.get(name) is False]
+    checks, line = table.get("checks"), []
+    if checks == []:
+        old.append('`checks = []` (no "CheckGate" for code, no "CitationGuard" for research)')
+        off += ["CheckGate", "CitationGuard"]
+    elif isinstance(checks, list):
+        if "citations" in checks:
+            old.append("`checks`")
+            if rest := [check for check in checks if check != "citations"]:
+                line = [toml_list("checks", rest)]
+            else:
+                off.append("CheckGate")
+        elif old and "parts" not in table:  # next to v1's switches, a list without "citations" left them unchecked
+            off.append("CitationGuard")
+    return old, off, line
+
+
+def toml_list(name: str, values: Iterable[object]) -> str:
+    return f"{name} = [{', '.join(f'"{value}"' for value in values)}]"
 
 
 class HarnessConfig(Strict):
@@ -116,7 +141,10 @@ class HarnessConfig(Strict):
     parts: list[Part] = list(get_args(Part))
     """The parts to use, in any order: the code runs them in the one that works."""
     checks: list[Literal["ruff", "mypy", "pytest", "imports"]] = ["ruff", "mypy", "pytest", "imports"]
-    """What `CheckGate` runs: the checks that must pass before the agent may finish a code task."""
+    """What `CheckGate` runs: the checks that must pass before the agent may finish a code task.
+
+    Never empty: a session without checks is one without `CheckGate`.
+    """
     check_after_edit: bool = True
     """Run the fast checks (ruff, imports) after every edit and show the result right away."""
     review_rounds: int = 2
@@ -134,13 +162,14 @@ class HarnessConfig(Strict):
 
     @model_validator(mode="before")
     @classmethod
-    def _no_v1_settings(cls, data: dict[str, Any]) -> dict[str, Any]:
-        if old := [name for name in REPLACED if name in data]:
-            parts = ", ".join(f'"{REPLACED[name]}"' for name in old)
-            raise ValueError(f"replace {', '.join(old)} with `parts = [...]`: name {parts} there to switch it on")
-        if "citations" in data.get("checks", []):
-            raise ValueError('take "citations" out of `checks`: "CitationGuard" in `parts = [...]` switches it on')
-        return data
+    def _no_v1_settings(cls, data: Any) -> Any:
+        old, off, line = v1_settings(data) if isinstance(data, dict) else ([], [], [])
+        if not old:
+            return data
+        listed = data.get("parts")
+        parts = [part for part in (listed if isinstance(listed, list) else get_args(Part)) if part not in off]
+        what = f"replace {', '.join(old)} with the following (a part that is not in the list is off)"
+        raise ValueError("\n".join([what, toml_list("parts", parts), *line]))
 
     @model_validator(mode="after")
     def _dollar_limit_is_kept(self) -> Self:

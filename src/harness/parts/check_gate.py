@@ -65,8 +65,6 @@ class CheckGate(AnswerGate[GateState]):
         self.edit_tools = edit_tools
 
     def judge(self, answer: str, state: GateState) -> dict[str, Any] | None:
-        if not self.checks:
-            return None
         results = [c.run() for c in self.checks]
         report_checks(results)
         return None if all(r.ok for r in results) else {"last_feedback": failure_report(results)}

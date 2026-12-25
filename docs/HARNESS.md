@@ -40,18 +40,19 @@ flowchart LR
 `parts` in the `[harness]` table of [`harness.toml`](../harness.toml) lists the middleware a session uses, by class
 name. Leave a name out to switch that part off. The order of the list changes nothing: the code runs the parts in a
 fixed order, because some orders are wrong. The other settings there tune a part (`checks`, `review_rounds`,
-`max_steps`) or the job (`memory`, `max_resets`), and do nothing when their part is left out.
+`max_steps`) or the job (`memory`, `max_resets`), and do nothing when their part is left out. `checks` may not be empty:
+leave out `CheckGate` instead.
 
 | Left out | What happens |
 |---|---|
 | `Guides` | The prompt has no map of the workspace and no guide to a research answer, and there is no `read_doc` tool. |
 | `CheckGate`, `CitationGuard`, `Reviewer` | Nobody checks the code, the citations or the finished work. |
 | `ContextReset` | A session goes on until a limit ends it, however full the context is. |
-| `Budget` | A session has no limit on steps, time or dollars. `max_dollars` without it is an error. |
+| `Budget` | A session has no limit on steps, time or dollars; one that never answers crashes at LangGraph's recursion limit (9,999 graph steps, over a thousand model calls). `max_dollars` without it is an error. |
 | `LoopBreaker` | Nobody tells the model that it repeats a failing call. |
 | `TrimHistory` | The model reads its own long replies back in full. |
 | `ToolErrors` | An unexpected error in a tool ends the run with that error; an eval counts it as a failed run. Expected ones, such as a wrong path, still go back to the model. |
-| `ToolRepair` | A tool call written as text counts as the final answer, and one with broken JSON as an empty reply. A call of an unknown tool still gets an error back. |
+| `ToolRepair` | A tool call written as text counts as the final answer, and so does text beside a call with broken JSON; without such text, that call is an empty reply. `harness ping` does not repair calls then either. A call of an unknown tool still gets an error back. |
 
 The evals measure what each part adds by leaving it out: a configuration in [`evals.toml`](../evals.toml) names what
 it drops, such as `drop = ["Reviewer"]`. An eval runs unattended, so a configuration without `Budget` is an error

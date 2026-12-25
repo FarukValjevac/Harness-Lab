@@ -18,6 +18,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
+from langchain_core.messages.tool import tool_call
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.config import get_config
@@ -183,6 +184,19 @@ class ToolsInOrder(AgentMiddleware[Any, Any, Any]):
         for part in reversed(middleware):
             if type(part).wrap_tool_call is not AgentMiddleware.wrap_tool_call:
                 self.run = partial(part.wrap_tool_call, handler=self.run)
+
+    def wrap_model_call(
+        self, request: ModelRequest[Any], handler: Callable[[ModelRequest[Any]], ModelResponse[Any]]
+    ) -> ModelResponse[Any]:
+        """Gives a call without an id one: a tool's result names the call it answers."""
+        response = handler(request)
+        for reply in response.result:
+            if isinstance(reply, AIMessage):
+                calls = enumerate(reply.tool_calls)
+                reply.tool_calls = [
+                    tool_call(name=c["name"], args=c["args"], id=c["id"] or f"call_{i}") for i, c in calls
+                ]
+        return response
 
     def after_model(self, state: Any, runtime: Runtime[Any]) -> Hook:
         by_name = {tool.name: tool for tool in self.available}

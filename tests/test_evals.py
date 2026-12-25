@@ -6,7 +6,6 @@ from typing import Any, get_args
 import pytest
 from conftest import without
 from langchain_core.messages import AIMessage
-from pydantic import ValidationError
 from scripted import ScriptedModel, call, say, used
 
 from harness.agent import RunResult, run_session
@@ -167,10 +166,32 @@ def evals_toml(tmp_path: Path, entry: str) -> Path:
     return path
 
 
-@pytest.mark.parametrize("entry", ['drop = ["reviewer"]', "reviewer = false"], ids=["wrong name", "v1 switch"])
-def test_a_configuration_that_names_no_part_is_rejected(tmp_path: Path, entry: str) -> None:
-    with pytest.raises(ValidationError, match="Reviewer"):
+@pytest.mark.parametrize(
+    ("entry", "problem"),
+    [
+        ('drop = ["reviewer"]', "drop.0: Input should be 'Guides'"),
+        ("max_step = 1", "max_step: Extra inputs"),
+        ("checks = 3", "checks: Input should be a valid list"),
+    ],
+)
+def test_a_wrong_setting_is_named_with_its_configuration(tmp_path: Path, entry: str, problem: str) -> None:
+    with pytest.raises(ValueError, match=f'^"mine": {problem}'):
         load_configs(evals_toml(tmp_path, entry), BASE)
+
+
+@pytest.mark.parametrize(
+    ("entry", "advice"),
+    [
+        ("reviewer = false", 'drop = ["Reviewer"]'),
+        ("checks = []\ncheck_after_edit = false", 'drop = ["CheckGate", "CitationGuard"]'),
+        ('guides = false\nchecks = ["ruff", "citations"]', 'drop = ["Guides"]\nchecks = ["ruff"]'),
+        ('drop = ["Guides"]\ncontext_reset = false', 'drop = ["Guides", "ContextReset"]'),
+    ],
+)
+def test_a_v1_configuration_is_rejected_with_what_to_drop(tmp_path: Path, entry: str, advice: str) -> None:
+    with pytest.raises(ValueError, match=r'^"mine": replace `') as rejected:
+        load_configs(evals_toml(tmp_path, entry), BASE)
+    assert str(rejected.value).partition("\n")[2] == advice
 
 
 def test_only_a_configuration_that_says_so_runs_without_limits(tmp_path: Path) -> None:

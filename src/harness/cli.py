@@ -9,6 +9,7 @@ from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import tool
+from pydantic import ValidationError
 
 from harness import __version__
 from harness.config import CONFIG_FILE, Config, load_config
@@ -18,7 +19,7 @@ from harness.job import Job, run_job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.models import MissingKeyError, RateLimited, role_model, worker_and_reviewer
 from harness.parts.tool_repair import argument_error, repaired
-from harness.parts.tools import ToolError
+from harness.parts.tools import ToolError, problems
 from harness.repo import STATE_DIR, JobError
 from harness.task import SpecError, load_task
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
@@ -126,7 +127,18 @@ def led_out_of_a_job(workspace: Path) -> bool:
 
 def settings() -> Config | None:
     """The settings to use, or None after an error message."""
-    return None if CONFIG_FILE.exists() and in_a_job(CONFIG_FILE) else load_config()
+    if CONFIG_FILE.exists() and in_a_job(CONFIG_FILE):
+        return None
+    try:
+        return load_config()
+    except (OSError, ValueError) as exc:
+        print_invalid(CONFIG_FILE, exc)
+        return None
+
+
+def print_invalid(path: Path, exc: OSError | ValueError) -> None:
+    for problem in problems(exc) if isinstance(exc, ValidationError) else [exc]:
+        print(f"error: {path}: {problem}", file=sys.stderr)
 
 
 def chat_models(config: Config, *, reviewed: bool) -> tuple[BaseChatModel, BaseChatModel | None] | None:
@@ -197,9 +209,11 @@ def add(a: int, b: int) -> int:
     return a + b
 
 
-def tool_check(model: BaseChatModel) -> str | None:
-    """None if the model calls a tool when asked to, else what went wrong."""
-    reply = repaired(model.bind_tools([add]).invoke("Use the add tool to add 2 and 3."), {add.name})
+def tool_check(model: BaseChatModel, *, repair: bool) -> str | None:
+    """None if the model calls a tool when asked to, else what went wrong. `repair` as `ToolRepair` does in a run."""
+    reply = model.bind_tools([add]).invoke("Use the add tool to add 2 and 3.")
+    if repair:
+        reply = repaired(reply, {add.name})
     calls = [c for c in reply.tool_calls if c["name"] == add.name]
     if not calls:
         answer = reply.text.strip()[:200] or "(empty reply)"
@@ -216,7 +230,7 @@ def ping() -> int:
     failed = no_tool_call = False
     for role, table in config.models.items():
         try:
-            problem = tool_check(role_model(config, role))
+            problem = tool_check(role_model(config, role), repair="ToolRepair" in config.harness.parts)
             no_tool_call |= problem is not None
         except Exception as exc:  # whatever is wrong with one role, the others are still checked
             problem = str(exc) or type(exc).__name__
@@ -241,7 +255,11 @@ def evaluate(args: argparse.Namespace) -> int:
     if (config := settings()) is None or any(in_a_job(path) for path in paths):
         return 2
     suite = load_suite(args.suite)
-    configs = load_configs(args.configs, config.harness, split(args.only))
+    try:
+        configs = load_configs(args.configs, config.harness, split(args.only))
+    except (OSError, ValueError) as exc:
+        print_invalid(args.configs, exc)
+        return 2
     if (models := chat_models(config, reviewed=any("Reviewer" in c.harness.parts for c in configs))) is None:
         return 2
     model, reviewer = models

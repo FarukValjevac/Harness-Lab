@@ -249,6 +249,22 @@ def test_without_tool_repair_a_call_with_broken_arguments_gets_the_nudge() -> No
     assert result.ok and "Call a tool, or give your final answer" in model.calls[1][-1]["content"]
 
 
+@pytest.mark.parametrize("name", ["add", "multiply"])
+def test_without_tool_repair_a_call_without_an_id_is_answered(name: str) -> None:
+    calls = [tool_call(name=name, args={"a": 2, "b": 3}, id=None), tool_call(name="add", args={"a": 1, "b": 1}, id="c")]
+    result, model = run([AIMessage("", tool_calls=calls), say("5")])
+    assert result.ok
+    first, second = model.calls[1][-2:]
+    assert first["content"] == ("5" if name == "add" else "Error: multiply is not a valid tool, try one of [add].")
+    assert [c["id"] for c in model.calls[1][-3]["tool_calls"]] == [first["tool_call_id"], second["tool_call_id"]]
+
+
+def test_without_tool_repair_text_beside_a_broken_call_is_the_answer() -> None:
+    broken = invalid_tool_call(name="add", args="{a: 1", id="c", error=None)
+    result, _ = run([AIMessage("Let me add.", invalid_tool_calls=[broken])])
+    assert result.ok and result.answer == "Let me add."
+
+
 def test_a_tool_call_written_as_text_runs() -> None:
     result, model = run([say('{"name": "add", "arguments": {"a": 2, "b": 3}}'), say("5")], parts=[ToolRepair()])
     assert result.ok and result.steps == 2
@@ -343,7 +359,7 @@ def test_guides_reach_the_model_the_trace_and_the_handoff_note(tmp_path: Path) -
     (tmp_path / "AGENTS.md").write_text("- src/: code")
     model = ScriptedModel([used(call("list_files"), 9_000), say("note")])
     traced: list[Any] = []
-    config = Config(harness=HarnessConfig(parts=without("Reviewer"), checks=[]))
+    config = Config(harness=HarnessConfig(parts=without("CheckGate", "Reviewer")))
     run_session(
         CODE,
         Workspace(tmp_path),
@@ -364,7 +380,7 @@ def test_the_agent_can_read_the_docs_but_not_the_harness_files(tmp_path: Path) -
     (tmp_path / "AGENTS.md").symlink_to(tmp_path / ".harness" / "progress.md")
     (tmp_path / "docs" / "notes.md").symlink_to(tmp_path / ".harness" / "progress.md")
     model = ScriptedModel([call("read_doc", name="style"), call("read_doc", name="notes"), say("done")])
-    config = Config(harness=HarnessConfig(parts=without("Reviewer"), checks=[]))
+    config = Config(harness=HarnessConfig(parts=without("CheckGate", "Reviewer")))
     run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner())
     system = model.calls[0][0]["content"]
     assert "private notes" not in system and system.endswith("read_doc: style.")
@@ -388,7 +404,7 @@ def test_a_check_that_cannot_run_after_an_edit_is_an_error_to_read(tmp_path: Pat
 def test_guides_can_be_switched_off(tmp_path: Path) -> None:
     (tmp_path / "AGENTS.md").write_text("- src/: code")
     model = ScriptedModel([call("read_doc", name="x"), say("done")])
-    config = Config(harness=HarnessConfig(parts=without("Guides", "Reviewer"), checks=[]))
+    config = Config(harness=HarnessConfig(parts=without("Guides", "CheckGate", "Reviewer")))
     run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner())
     assert "AGENTS.md" not in model.calls[0][0]["content"]
     assert "unknown tool 'read_doc'" in model.calls[1][-1]["content"]
@@ -412,12 +428,12 @@ def test_research_guide_is_the_answer_format_not_the_code_map(tmp_path: Path) ->
 )
 def test_every_limit_comes_from_the_settings(tmp_path: Path, setting: dict[str, Any], status: str) -> None:
     model = ScriptedModel([call("list_files"), say("done")])  # its cost is unknown
-    config = Config(harness=HarnessConfig(parts=without("Reviewer"), checks=[], **setting))
+    config = Config(harness=HarnessConfig(parts=without("CheckGate", "Reviewer"), **setting))
     assert run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner()).status == status
 
 
 def test_a_full_context_at_the_step_limit_still_hands_off(tmp_path: Path) -> None:
     model = ScriptedModel([used(call("list_files"), 1_000_000), say("note")])
-    config = Config(harness=HarnessConfig(parts=without("Reviewer"), checks=[], max_steps=1))
+    config = Config(harness=HarnessConfig(parts=without("CheckGate", "Reviewer"), max_steps=1))
     result = run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner())
     assert (result.status, result.answer) == ("reset", "note")
