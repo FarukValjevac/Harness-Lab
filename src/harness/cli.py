@@ -7,7 +7,7 @@ import signal
 import sys
 import tempfile
 import traceback
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import Any, get_args
 
@@ -17,7 +17,7 @@ from langchain_core.tools import tool
 from pydantic import ValidationError
 
 from harness import __version__
-from harness.calibrate import Calibration, Place, settle, unusable
+from harness.calibrate import Calibration, Place, calibrations, settle, unusable
 from harness.config import CONFIG_FILE, Config, Part, Role, load_config
 from harness.cost import Spending
 from harness.evals import EvalStopped, eval_dir, load_configs, run_eval
@@ -352,7 +352,7 @@ def evaluate(args: argparse.Namespace) -> int:
 
     finished: list[Outcome] = []
 
-    def report(ending: str = "", nothing_finished: int = 0) -> int:
+    def report(ending: str, nothing_finished: int) -> int:
         results = None
         if finished or not ending:  # written before anything is printed: the terminal may be gone
             results = write_results(finished, meta, args.results, args.workers)
@@ -363,27 +363,42 @@ def evaluate(args: argparse.Namespace) -> int:
         print(f"\nresults: {results}")
         return 0
 
+    return until_stopped(
+        lambda: run_eval(
+            suite,
+            configs,
+            config,
+            model,
+            out,
+            tasks,
+            args.repeat,
+            reviewer=reviewer,
+            screener=screener,
+            progress=show_run,
+            workers=args.workers,
+            outcomes=finished,
+            meta=meta,
+        ),
+        report,
+        finished,
+        args.workers,
+    )
+
+
+def until_stopped(
+    work: Callable[[], object], report: Callable[[str, int], int], finished: list[Outcome], workers: int
+) -> int:
+    """Run an eval and report what it finished, also when it is stopped.
+
+    `report(ending, status)` gets how it was stopped, or "", and the exit code for that; it returns the exit code.
+    """
     # with one worker the exception ends the work itself, where Python may lose it: a second one must still count
-    with stopped_once() if args.workers > 1 else contextlib.nullcontext():
+    with stopped_once() if workers > 1 else contextlib.nullcontext():
         try:
-            run_eval(
-                suite,
-                configs,
-                config,
-                model,
-                out,
-                tasks,
-                args.repeat,
-                reviewer=reviewer,
-                screener=screener,
-                progress=show_run,
-                workers=args.workers,
-                outcomes=finished,
-                meta=meta,
-            )
+            work()
         except KeyboardInterrupt:
             ending = f"stopped after {len(finished)} runs"
-            if args.workers == 1:
+            if workers == 1:
                 return report(ending, 130)
             status = 1
             try:
@@ -395,7 +410,83 @@ def evaluate(args: argparse.Namespace) -> int:
                 os._exit(status)  # Python itself would wait for the threads that are still in a model call
         except EvalStopped as exc:
             return report(f"paused after {len(finished)} runs: {exc}", 1)
-        return report()
+        return report("", 0)
+
+
+def calibrate(args: argparse.Namespace) -> int:
+    paths = (args.candidates, args.hard, args.configs, args.runs, args.data)
+    if (config := settings()) is None or any(in_a_job(path) for path in paths):
+        return 2
+    try:
+        hard = load_suite(args.hard)
+        hard.splits()
+        bare = load_configs(args.configs, config.harness, ["bare"])
+        candidates = Suite(args.candidates, hard.workspace)
+        tasks = candidates.tasks(named := names_in(args.tasks))
+        args.data.read_text()
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    unknown = [name for name in named or [] if name not in {task.id for task in tasks}]
+    if not tasks or unknown or not bare:
+        which = ", ".join(unknown) or "tasks"
+        missing = f"no {which} in {args.candidates}" if bare else f'no configuration "bare" in {args.configs}'
+        print(f"error: {missing}", file=sys.stderr)
+        return 2
+    if (models := chat_models(config, set(bare[0].harness.parts))) is None:
+        return 2
+    model, reviewer, screener = models
+    runner = make_runner(config.sandbox)
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            wrong = unusable(candidates, tasks, hard, runner, Path(scratch))
+    except SandboxError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    for name, problem in wrong.items():
+        print(f"{name}: not tried: {problem}")
+    if not (usable := [task.id for task in tasks if task.id not in wrong]):
+        return 1
+
+    meta = run_meta(config, version_in_use(config, hard.workspace))
+    finished: list[Outcome] = []
+
+    def judge(ending: str, status: int) -> int:
+        dollars = total(finished, "dollars")
+        print("cost: not known" if dollars is None else f"cost: ${dollars:.2f}")
+        judged = {found.task for found in calibrations(finished, args.repeat)}
+        if ending:
+            left = ",".join(task for task in usable if task not in judged)
+            print(ending + (f"; not judged yet: --tasks {left}" if left else ""))
+        settle(finished, args.repeat, candidates, hard, args.split, args.data, meta, show_calibration)
+        return status
+
+    return until_stopped(
+        lambda: run_eval(
+            candidates,
+            bare,
+            config,
+            model,
+            eval_dir(args.runs, config.model().model),
+            usable,
+            args.repeat,
+            runner,
+            reviewer=reviewer,
+            screener=screener,
+            progress=show_run,
+            workers=args.workers,
+            outcomes=finished,
+            meta=meta,
+        ),
+        judge,
+        finished,
+        args.workers,
+    )
+
+
+def show_calibration(found: Calibration, outcome: str) -> None:
+    early = f", {found.stopped} stopped early" if found.stopped else ""
+    print(f"{found.task}: passed {found.passed} of {found.runs}{early}: {outcome}")
 
 
 def gen_task(kind: GeneratedKind, seed: int, role: Role, project: Path, out: Path) -> int:
@@ -426,77 +517,6 @@ def gen_task(kind: GeneratedKind, seed: int, role: Role, project: Path, out: Pat
     print(f"{candidate.task.id}: {candidate.task.goal}")
     print(f"written to {out} on try {candidate.tries}")
     return 0
-
-
-def calibrate(args: argparse.Namespace) -> int:
-    paths = (args.candidates, args.hard, args.configs, args.runs, args.data)
-    if (config := settings()) is None or any(in_a_job(path) for path in paths):
-        return 2
-    try:
-        hard = load_suite(args.hard)
-        hard.splits()
-        bare = load_configs(args.configs, config.harness, ["bare"])
-        candidates = Suite(args.candidates, hard.workspace)
-        tasks = candidates.tasks(names_in(args.tasks))
-        args.data.read_text()
-    except (OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-    if not tasks or not bare:
-        missing = f"no such candidates in {args.candidates}" if bare else f'no configuration "bare" in {args.configs}'
-        print(f"error: {missing}", file=sys.stderr)
-        return 2
-    if (models := chat_models(config, set(bare[0].harness.parts))) is None:
-        return 2
-    model, reviewer, screener = models
-    runner = make_runner(config.sandbox)
-    try:
-        with tempfile.TemporaryDirectory() as scratch:
-            wrong = unusable(candidates, tasks, hard, runner, Path(scratch))
-    except SandboxError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-    for name, problem in wrong.items():
-        print(f"{name}: not tried: {problem}")
-    if not (usable := [task.id for task in tasks if task.id not in wrong]):
-        return 1
-
-    meta = run_meta(config, version_in_use(config, hard.workspace))
-    finished: list[Outcome] = []
-    status = 0
-    try:
-        run_eval(
-            candidates,
-            bare,
-            config,
-            model,
-            eval_dir(args.runs, config.model().model),
-            usable,
-            args.repeat,
-            runner,
-            reviewer=reviewer,
-            screener=screener,
-            progress=show_run,
-            workers=args.workers,
-            outcomes=finished,
-            meta=meta,
-        )
-    except KeyboardInterrupt:
-        print("\nstopped, nothing is recorded")
-        sys.stdout.flush()
-        os._exit(130)  # Python itself would wait for the threads that are still in a model call
-    except EvalStopped as exc:
-        print(f"\nstopped after {len(finished)} runs, candidates without all of theirs are not judged: {exc}")
-        status = 1
-
-    def report(found: Calibration, outcome: str) -> None:
-        early = f", {found.stopped} stopped early" if found.stopped else ""
-        print(f"{found.task}: passed {found.passed} of {found.runs}{early}: {outcome}")
-
-    settle(finished, args.repeat, candidates, hard, args.split, args.data, meta, report)
-    dollars = total(finished, "dollars")
-    print("cost: not known" if dollars is None else f"cost: ${dollars:.2f}")
-    return status
 
 
 def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:

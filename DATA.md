@@ -65,4 +65,4 @@ made and who reviewed it.
 
 `harness calibrate` lets a model without the harness try each candidate several times. Only a candidate that it fails in
 most runs joins the hard tasks; runs that a limit or a crash ended are not counted as failures. The outcome of every
-candidate, admitted or not, is added to a table here.
+candidate that had all its runs, admitted or not, is added to a table here.

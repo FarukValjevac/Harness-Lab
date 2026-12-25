@@ -65,7 +65,8 @@ New tasks belong to the hard tier, on the larger project in `practice/hard/works
 checks from its folder (`uv run ruff check`, `uv run ruff format --check`, `uv run mypy .`, `uv run pytest`).
 [DATA.md](DATA.md) says how the data was made. `uv run harness gen-tasks --kind K --seed N` lets a model write a candidate;
 it needs a strong one, with `max_tokens` high enough for a whole task (16,000 or more). `uv run harness calibrate` then runs
-the candidates bare and admits those that the model fails in most runs.
+the candidates bare and admits those that the model fails in most runs. Give the worker enough `max_tokens` for that: a
+reply cut off counts as the model's last word. With too few `max_steps` or `max_minutes`, runs only stop early.
 
 A task needs no harness code. The easy tasks show the format:
 

@@ -9,7 +9,7 @@ import shutil
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import TypeAdapter
 
@@ -29,6 +29,7 @@ HELD_OUT = "held-out"
 """The split, and the folder with its answers: whoever improves the harness sees only the scores."""
 Split = Literal["eval", "held-out", "tiny"]
 SPLITS = TypeAdapter(dict[Split, list[str]])
+FACTS = TypeAdapter(list[list[str]])
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,10 @@ class Suite:
 
     def splits(self) -> dict[Split, list[str]]:
         """The ids of the tasks in each split."""
-        return SPLITS.validate_python(tomllib.loads((self.root / "splits.toml").read_text()))
+        splits = SPLITS.validate_python(tomllib.loads((self.root / "splits.toml").read_text()))
+        if missing := [name for name in get_args(Split) if name not in splits]:
+            raise ValueError(f"splits.toml: {', '.join(missing)} is missing")
+        return splits
 
     def grader(self, task_id: str, suffix: str) -> Path:
         return self._answer("graders", f"{task_id}{suffix}")
@@ -158,6 +162,11 @@ def broken_rule(suite: Suite, task: TaskSpec, runner: Runner, scratch: Path) -> 
     return "\n".join(f"the reference solution fails {r.name}: {r.report}" for r in results if not r.ok)
 
 
+def load_facts(suite: Suite, task: TaskSpec) -> list[list[str]]:
+    """What the answer has to say: for each fact, the phrases of which one is enough."""
+    return FACTS.validate_python(tomllib.loads(suite.grader(task.id, ".toml").read_text()).get("facts", []))
+
+
 def grade_research(suite: Suite, task: TaskSpec, answer: str, fetch: PageCache | None = None) -> Grade:
     cache = fetch or PageCache()
     if fetch is None:
@@ -167,7 +176,7 @@ def grade_research(suite: Suite, task: TaskSpec, answer: str, fetch: PageCache |
     cited = check_citations(answer, cache.texts())
     if not cited.ok:
         return Grade(False, f"citations: {cited.report.splitlines()[0]}")
-    groups = tomllib.loads(suite.grader(task.id, ".toml").read_text())["facts"]
+    groups = load_facts(suite, task)
     text = answer.lower()
     missing = [g[0] for g in groups if not any(phrase in text for phrase in g)]
     return Grade(not missing, f"missing facts: {', '.join(missing)}" if missing else "all facts present")

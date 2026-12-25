@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from harness.grading import HELD_OUT, Split, Suite, broken_rule
+from harness.grading import HELD_OUT, Split, Suite, broken_rule, load_facts
 from harness.results import Outcome
 from harness.task import TaskSpec
 from harness.tools.shell import Runner
@@ -47,13 +47,31 @@ def unusable(
 ) -> dict[str, str]:
     """Why a candidate cannot join, whatever a model does with it. Found out before a model costs anything."""
     taken = {task.id for task in hard.tasks()}
-    found = {}
-    for task in tasks:
-        if task.id in taken:
-            found[task.id] = "there is a hard task with this id already"
-        elif task.kind == "code" and (problem := broken_rule(candidates, task, runner, scratch / task.id)):
-            found[task.id] = problem
-    return found
+    return {
+        task.id: "there is a hard task with this id already" if task.id in taken else problem
+        for task in tasks
+        if (problem := _problem(candidates, task, runner, scratch / task.id)) or task.id in taken
+    }
+
+
+def _problem(candidates: Suite, task: TaskSpec, runner: Runner, scratch: Path) -> str:
+    if not (candidates.root / "tasks" / f"{task.id}.toml").exists():
+        return f"its file has to be tasks/{task.id}.toml"
+    try:
+        kind_of(candidates, task.id)
+        if task.kind == "code":
+            return broken_rule(candidates, task, runner, scratch)
+        return "" if load_facts(candidates, task) else "its grader has no facts"
+    except (OSError, ValueError) as exc:  # a missing file, or one that cannot be used
+        return str(exc)
+
+
+def kind_of(suite: Suite, task_id: str) -> str:
+    """The kind of hard task, from its file in `origins/`."""
+    path = suite.origin(task_id)
+    if not (kind := tomllib.loads(path.read_text()).get("kind")):
+        raise ValueError(f"{path.name} in origins/ names no kind")
+    return str(kind)
 
 
 def admit(task_id: str, candidates: Suite, hard: Suite, place: Place) -> None:
@@ -108,10 +126,8 @@ def settle(
 ) -> None:
     """Admit every candidate that proved hard, and record what was found for each."""
     for found in calibrations(outcomes, runs):
-        origin = candidates.origin(found.task)
-        kind = tomllib.loads(origin.read_text())["kind"] if origin.exists() else "not recorded"
         if found.hard:
             admit(found.task, candidates, hard, place)
         outcome = f"admitted to {place}" if found.hard else "not admitted"
-        record(data, found, outcome, kind, meta)
+        record(data, found, outcome, kind_of(candidates, found.task), meta)
         report(found, outcome)

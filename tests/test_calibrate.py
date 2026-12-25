@@ -7,6 +7,7 @@ from scripted import ScriptedModel, call, say, used
 
 from harness import cli
 from harness.calibrate import Calibration, calibrations
+from harness.evals import EvalStopped
 from harness.grading import Suite
 from harness.results import Outcome
 from harness.tools.shell import Outcome as Output
@@ -161,10 +162,107 @@ def test_the_command_shows_what_it_cost(command: Command, capsys: pytest.Capture
 
 def test_the_command_names_what_is_missing(command: Command, capsys: pytest.CaptureFixture[str]) -> None:
     assert command([]) == 2
-    assert "error: no such candidates in new" in capsys.readouterr().err
+    assert "error: no tasks in new" in capsys.readouterr().err
     write_candidate(Path("new"), "hard")
+    assert command([], "--tasks", "hard,hrad") == 2
+    assert "error: no hrad in new" in capsys.readouterr().err
     Path("evals.toml").write_text('[[config]]\nname = "full"\n')
     assert command([]) == 2
     assert 'no configuration "bare" in evals.toml' in capsys.readouterr().err
     with pytest.raises(SystemExit):
         command([], "--repeat", "1")
+
+
+def test_a_crash_while_grading_does_not_make_a_task_hard(command: Command, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(*args: Any) -> None:
+        raise RuntimeError("disk full")
+
+    write_candidate(Path("new"), "one")
+    monkeypatch.setattr("harness.evals.grade_code", full)
+    assert command(GIVE_UP * 3) == 0
+    assert "| 3 | 0 | 3 | not admitted |" in Path("DATA.md").read_text()
+
+
+@pytest.mark.parametrize("workers", ["1", "2"])
+@pytest.mark.parametrize(
+    ("stop", "ending", "status"),
+    [(EvalStopped("the daily cap"), "paused after 3 runs: the daily cap", 1), (KeyboardInterrupt(), "stopped", 130)],
+)
+def test_a_stop_keeps_the_tasks_that_have_all_their_runs(
+    command: Command,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    workers: str,
+    stop: BaseException,
+    ending: str,
+    status: int,
+) -> None:
+    def run_eval(*args: Any, outcomes: list[Outcome], **kwargs: Any) -> None:
+        outcomes += [Outcome("bare", task, "code", False, "", 1, 1, finished=True) for task in ("a", "a", "b")]
+        raise stop
+
+    def leave(code: int) -> None:
+        raise SystemExit(code)
+
+    for task in "ab":
+        write_candidate(Path("new"), task)
+    monkeypatch.setattr(cli, "run_eval", run_eval)
+    monkeypatch.setattr("os._exit", leave)
+    if workers == "2" and status == 130:
+        with pytest.raises(SystemExit, match="130"):
+            command([], "--repeat", "2", "--workers", workers)
+    else:
+        assert command([], "--repeat", "2", "--workers", workers) == status
+    out = capsys.readouterr().out
+    assert ending in out and "not judged yet: --tasks b" in out and "a: passed 0 of 2: admitted to eval" in out
+    assert Suite(Path("hard")).splits()["eval"] == ["a"]
+
+
+@pytest.mark.parametrize(
+    ("file", "text", "problem"),
+    [
+        ("tasks/one.toml", None, "its file has to be tasks/one.toml"),
+        ("origins/one.toml", 'made = "by hand"\n', "one.toml in origins/ names no kind"),
+        ("solutions/one.toml", None, "No such file"),
+        ("solutions/one.toml", '[[edit]]\nfile = "src/bug.py"\nold = "x"\nnew = ""\n', "not found once"),
+        ("tasks/one.toml", 'id = "one"\nkind = "research"\ngoal = "Find it out"\nacceptance = ["a"]\n', "No such file"),
+    ],
+)
+def test_a_candidate_with_a_wrong_file_is_not_tried(
+    command: Command, capsys: pytest.CaptureFixture[str], file: str, text: str | None, problem: str
+) -> None:
+    write_candidate(Path("new"), "one")
+    path = Path("new") / file
+    if text is None and path.parent.name == "tasks":
+        path.rename(path.with_name("01.toml"))
+    elif text is None:
+        path.unlink()
+    else:
+        path.write_text(text)
+    assert command([]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("one: not tried: ") and problem in out
+
+
+def test_research_without_facts_is_not_tried(command: Command, capsys: pytest.CaptureFixture[str]) -> None:
+    write_candidate(Path("new"), "one")
+    Path("new/tasks/one.toml").write_text(
+        'id = "one"\nkind = "research"\ngoal = "Find it out"\nacceptance = ["it is right"]\n'
+    )
+    Path("new/graders/one.toml").write_text("facts = []\n")
+    assert command([]) == 1
+    assert "one: not tried: its grader has no facts" in capsys.readouterr().out
+
+
+def test_nothing_is_run_without_all_three_splits(command: Command, capsys: pytest.CaptureFixture[str]) -> None:
+    write_candidate(Path("new"), "one")
+    Path("hard/splits.toml").write_text("eval = []\nheld-out = []\n")
+    assert command([]) == 2
+    assert "splits.toml: tiny is missing" in capsys.readouterr().err
+
+
+def test_tiny_takes_the_first_five_tasks(command: Command) -> None:
+    for task in "abcdef":
+        write_candidate(Path("new"), task)
+    assert command(GIVE_UP * 12, "--repeat", "2") == 0
+    assert Suite(Path("hard")).splits() == {"eval": list("abcdef"), "held-out": [], "tiny": list("abcde")}

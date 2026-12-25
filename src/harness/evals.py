@@ -130,6 +130,7 @@ def run_one(
     except SandboxError as exc:
         raise EvalStopped(str(exc)) from exc
     except Exception as exc:  # and so is one of the harness itself
+        finished = False
         grade = Grade(False, f"crash: {type(exc).__name__}: {exc}")
     records = read_trace(tracer.path) if tracer.path.exists() else []
     spent = summarize_trace(records)
