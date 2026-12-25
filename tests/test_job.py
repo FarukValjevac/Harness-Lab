@@ -530,16 +530,39 @@ def test_a_job_stops_before_it_deletes_files_whose_rule_cannot_be_put_back(tmp_p
 
 
 @pytest.mark.parametrize("around", [".venv", "od[d] *name "])
-def test_a_job_stops_before_it_deletes_files_that_an_attempt_put_into_a_new_repository(
-    tmp_path: Path, around: str
-) -> None:
+def test_ignored_files_stay_when_an_attempt_makes_their_folder_a_repository(tmp_path: Path, around: str) -> None:
     job = committed(tmp_path)
     ignored_files(tmp_path)
+    before = contents(tmp_path)
     job.start([spec("one")])
     git(tmp_path, "init", "-q", str(tmp_path / around))
-    with pytest.raises(NotDiscardedError, match="there is a new git repository around"):
-        discard_changes(tmp_path)
-    assert (tmp_path / around / "mine.txt").exists()
+    (tmp_path / around / "failed.py").write_text("x")
+    discard_changes(tmp_path)
+    assert {name: text for name, text in contents(tmp_path).items() if "failed" not in name} == before
+
+
+@pytest.mark.parametrize("repos", [["data"], ["data/deep"], ["data", "data/deep"]])
+@pytest.mark.parametrize("rule", ["committed", "uncommitted", "exclude"])
+def test_files_that_a_rule_above_ignores_stay_when_an_attempt_makes_a_repository_around_them(
+    tmp_path: Path, repos: list[str], rule: str
+) -> None:
+    (tmp_path / "app.py").write_text("x = 1\n")
+    if rule == "committed":
+        (tmp_path / ".gitignore").write_text("*.db\n")
+    job = committed(tmp_path)
+    if rule == "uncommitted":
+        (tmp_path / ".gitignore").write_text("*.db\n.gitignore\n")
+    elif rule == "exclude":
+        (tmp_path / ".git" / "info" / "exclude").write_text("*.db\n")
+    (tmp_path / "data" / "deep").mkdir(parents=True)
+    (tmp_path / "data" / "deep" / "mine.db").write_text("mine")
+    job.start([spec("one")])
+    for repo in repos:
+        git(tmp_path, "init", "-q", str(tmp_path / repo))
+        (tmp_path / repo / "failed.py").write_text("x")
+    discard_changes(tmp_path)
+    assert (tmp_path / "data" / "deep" / "mine.db").read_text() == "mine"
+    assert not list(tmp_path.rglob("failed.py")) and git(tmp_path, "status", "--short").stdout == ""
 
 
 def test_a_job_stops_before_it_deletes_files_when_the_kept_rules_are_gone(tmp_path: Path) -> None:

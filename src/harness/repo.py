@@ -183,9 +183,20 @@ def _back_to_last_commit(root: Path) -> None:
     # the rules first: with those of the attempt, git would leave files behind or write them differently
     _restore(root, RULE_FILES, problem)
     _put_back_rules(root, problem)
-    # -ff: a repository the attempt made goes too
-    or_refuse(git(root, "clean", "-q", "-ffd", f"--exclude=/{STATE_DIR}/"), problem)
+    # git does not look into a repository inside this one, and `clean` would delete all of it, ignored files included
+    while new := _new_repositories(root, problem):
+        for repo in new:
+            git_dir = root / repo / ".git"
+            shutil.rmtree(git_dir) if git_dir.is_dir() and not git_dir.is_symlink() else git_dir.unlink()
+        _put_back_rules(root, problem)  # git sees the rules in there only now
+    or_refuse(git(root, "clean", "-q", "-fd", f"--exclude=/{STATE_DIR}/"), problem)
     _restore(root, ALL_BUT_STATE, problem)
+
+
+def _new_repositories(root: Path, problem: str) -> list[str]:
+    """The folders that an attempt made a git repository. One from before the job is ignored, or no job starts."""
+    listed = git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", *ALL_BUT_STATE)
+    return [path for path in or_refuse(listed, problem).stdout.split("\0") if path.endswith("/")]
 
 
 def _put_back_rules(root: Path, problem: str) -> None:
@@ -203,10 +214,6 @@ def _put_back_rules(root: Path, problem: str) -> None:
         if in_real_folder and not file.is_file():
             with file.open("xb") as new:  # fails if anything is in the way: without its rule, `clean` deletes the rest
                 new.write(rules)
-    # git does not look into a repository inside this one: it reads no rules there, and `clean` deletes all of it
-    seen = or_refuse(git(root, "ls-files", "--cached", "--others", "-z", "--", *RULE_FILES), problem).stdout.split("\0")
-    if hidden := [path for path in kept if (root / path).is_file() and path not in seen]:
-        raise JobError(f"{problem}: there is a new git repository around {hidden[0]}; remove its .git folder")
 
 
 def _restore(root: Path, paths: tuple[str, ...], problem: str) -> None:
