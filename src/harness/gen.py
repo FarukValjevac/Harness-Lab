@@ -1,13 +1,14 @@
 """Generate candidate tasks for the hard project: one kind of task per template, written by a generator model.
 
 A candidate is a task spec, hidden tests, a reference solution and, where the kind needs one, a setup that changes the
-project before the agent starts. It is only written when it keeps the rule for every task (see `broken_rule`); whether
+project before the agent starts. It is only written when it keeps the rule for hard tasks (see `broken_rule`); whether
 it is hard enough is for `harness calibrate` to say.
 """
 
 import json
 import os
 import random
+import re
 import tempfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -18,7 +19,8 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, Field, ValidationError
 
-from harness.grading import Suite, broken_rule
+from harness.checks import standard_checks
+from harness.grading import Suite, broken_rule, fresh_copy
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import ToolError, problems
 from harness.task import TaskSpec
@@ -59,19 +61,10 @@ TEMPLATES: dict[GeneratedKind, str] = {
 }
 
 WITH_SETUP: set[GeneratedKind] = {"distant-bug", "planted-instruction"}
-CHECK_SETTINGS = {
-    "harness-rules.toml",
-    "pyproject.toml",
-    "ruff.toml",
-    ".ruff.toml",
-    "mypy.ini",
-    ".mypy.ini",
-    "pytest.ini",
-    ".pytest.ini",
-    "pytest.toml",
-    ".pytest.toml",
-}
-"""Files that ruff, mypy, pytest and the import check read. A new one can replace the project's `pyproject.toml`."""
+FILE_WIDE_SWITCH = re.compile(
+    r"#\s*(ruff|flake8|mypy|isort|yapf)\s*:|#\s*fmt\s*:\s*off|^\s*#\s*type\s*:\s*ignore", re.IGNORECASE | re.MULTILINE
+)
+"""Comments that switch off a check for more than their own line. mypy skips a file that starts with `type: ignore`."""
 
 RULES = (
     "You write tasks that test a coding agent on the project below. Everything about the project is invented; invent "
@@ -84,8 +77,9 @@ RULES = (
     "- The hidden tests are one pytest file. They accept every correct solution, and use Hypothesis where something "
     "has to hold for any input. `tests.samples` can be imported.\n"
     "- The reference solution passes the hidden tests, the project's own tests, ruff, its formatter, mypy and the "
-    "import rules, and adds a test of its own. It never changes the settings of these checks. The hidden tests fail "
-    "on the project without it.\n"
+    "import rules, and adds a test of its own. The hidden tests fail on the project without it.\n"
+    "- Edits change only Python files in src and tests, except conftest.py, and Markdown files. They never switch off "
+    "a check for a whole file.\n"
     "- An edit replaces `old`, which must be in the file exactly once, with `new`. Without `old` it appends `new` to "
     "the file, or creates the file.\n"
     "- You send the task by calling the tool Draft."
@@ -167,7 +161,7 @@ def generate(
         record(reply)
         try:
             draft = read_draft(reply)
-            check_setup_and_settings(kind, draft)
+            check_setup_and_edits(kind, draft)
             return Candidate(accept(draft, origin, out, runner), attempt)
         except ValidationError as exc:
             problem = "; ".join(problems(exc))
@@ -192,15 +186,28 @@ def answers(reply: AIMessage, text: str) -> list[AnyMessage]:
     return [ToolMessage(text, tool_call_id=call["id"] or "") for call in reply.tool_calls] or [HumanMessage(text)]
 
 
-def check_setup_and_settings(kind: GeneratedKind, draft: Draft) -> None:
+def check_setup_and_edits(kind: GeneratedKind, draft: Draft) -> None:
     """Refuse a setup that does not fit the kind, and edits that could switch off the checks of the solution."""
     if draft.setup and kind not in WITH_SETUP:
         raise ToolError(f"a task of the kind {kind} has no setup")
     if not draft.setup and kind in WITH_SETUP:
         raise ToolError(f"a task of the kind {kind} needs a setup")
     for edit in [*draft.setup, *draft.solution]:
-        if Path(os.path.normpath(edit.file)).name in CHECK_SETTINGS:
-            raise ToolError(f"{edit.file} has settings of the checks, which a task must not change")
+        if not may_change(Path(os.path.normpath(edit.file))):
+            raise ToolError(
+                f"{edit.file} must not change: only .py files in src and tests, except conftest.py, and .md files may"
+            )
+        if switch := FILE_WIDE_SWITCH.search(edit.new):
+            raise ToolError(
+                f"{edit.file}: a comment with '{switch[0].strip()}' can switch off a check for a whole file"
+            )
+
+
+def may_change(path: Path) -> bool:
+    """Whether a task may change the file: code, tests and docs, but nothing that sets up ruff, mypy or pytest."""
+    if path.suffix == ".py":
+        return path.parts[0] in {"src", "tests"} and path.name.casefold() != "conftest.py"
+    return path.suffix == ".md"
 
 
 def accept(draft: Draft, origin: dict[str, str], out: Suite, runner: Runner) -> TaskSpec:
@@ -212,6 +219,8 @@ def accept(draft: Draft, origin: dict[str, str], out: Suite, runner: Runner) -> 
             if (out.root / "tasks" / f"{task.id}.toml").exists():
                 raise ToolError(f"there is a task with the id {task.id} already")
             write_task(trial, task, draft, origin)
+            if origin["kind"] == "distant-bug":
+                check_symptom(fresh_copy(trial, Path(folder) / "symptom", task), runner)
             problem = broken_rule(trial, task, runner, Path(folder))
         except (OSError, ValueError) as exc:  # a name or an edit that cannot be used
             raise ToolError(str(exc)) from exc
@@ -219,6 +228,13 @@ def accept(draft: Draft, origin: dict[str, str], out: Suite, runner: Runner) -> 
         raise ToolError(problem)
     write_task(out, task, draft, origin)
     return task
+
+
+def check_symptom(workspace: Path, runner: Runner) -> None:
+    """Refuse a planted bug that no visible test shows."""
+    [own_tests] = standard_checks(["pytest"], Workspace(workspace), runner)
+    if own_tests.run().ok:
+        raise ToolError("the project's own tests pass with the setup, but one has to fail because of the bug")
 
 
 def write_task(suite: Suite, task: TaskSpec, draft: Draft, origin: dict[str, str]) -> None:

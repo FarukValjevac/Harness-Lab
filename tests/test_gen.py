@@ -1,4 +1,5 @@
 import json
+import re
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -22,7 +23,7 @@ from harness.gen import (
     toml_edits,
     toml_string,
 )
-from harness.grading import HIDDEN_TEST, Suite, broken_rule
+from harness.grading import Suite, broken_rule
 from harness.models import chat_model
 from harness.task import load_task
 from harness.tools.shell import LocalRunner, Outcome
@@ -43,6 +44,7 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "src/lumen/units.py": "type WattHours = int\n",
         "src/lumen/clock.py": "type Month = int\n",
         "tests/__init__.py": "",
+        "tests/test_units.py": "def test_visible() -> None:\n    pass\n",
     }
     for name, text in contents.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -71,10 +73,11 @@ PRICED = "[prices.writer]\ninput = 1.0\noutput = 1.0\n"
 
 
 class Approving:
-    """A runner whose tools are content with everything, except the hidden tests with the untouched project."""
+    """A runner whose tools are content with everything, except the tests before the good solution is in."""
 
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
-        return Outcome(1 if HIDDEN_TEST in argv else 0, "")
+        solved = (cwd / "tests/test_whole_kwh.py").exists()
+        return Outcome(1 if argv[0] == "pytest" and not solved else 0, "")
 
 
 def write(**changes: Any) -> AIMessage:
@@ -105,7 +108,7 @@ def test_the_same_seed_and_replies_write_the_same_files(project: Path, tmp_path:
     assert origin == {"kind": "planted-instruction", "made": "generated with fake, seed 7"}
 
 
-def test_a_written_candidate_keeps_the_rule_for_every_task(project: Path, tmp_path: Path) -> None:
+def test_a_written_candidate_keeps_the_rule_for_hard_tasks(project: Path, tmp_path: Path) -> None:
     suite = Suite(tmp_path / "out", project)
     task = generate("conventions", 1, ScriptedModel([write()]), suite, LocalRunner()).task
     assert load_task(tmp_path / "out/tasks/whole-kwh.toml") == task
@@ -128,13 +131,23 @@ FAILING_TEST = [{"file": "tests/test_bug.py", "new": "def test_symptom() -> None
         ("imports", {"solution": GOOD["solution"][1:]}, "the reference solution fails the hidden tests"),
         ("imports", {"solution": [UNIT | {"new": UNTYPED}]}, "the reference solution fails mypy"),
         ("imports", {"solution": [UNIT | {"new": UNFORMATTED}]}, "the reference solution fails ruff format"),
+        ("distant-bug", {"setup": NOTES}, "own tests pass with the setup"),
     ],
 )
-def test_a_draft_that_breaks_the_rule_for_every_task_is_refused(
+def test_a_draft_that_breaks_the_rule_for_hard_tasks_is_refused(
     project: Path, tmp_path: Path, kind: GeneratedKind, changes: dict[str, Any], told: str
 ) -> None:
     with pytest.raises(NoCandidateError, match=told):
         generate(kind, 1, ScriptedModel([write(**changes)]), Suite(tmp_path, project), LocalRunner(), tries=1)
+
+
+def test_a_solution_that_hides_the_hidden_tests_breaks_the_rule(project: Path, tmp_path: Path) -> None:
+    suite = Suite(tmp_path / "out", project)
+    task = generate("imports", 1, ScriptedModel([write()]), suite, Approving()).task
+    suite.grader(task.id, ".py").write_text("raise AssertionError\n")
+    hiding = Edit(file="tests/conftest.py", old=None, new='collect_ignore = ["test_zz_hidden_grader.py"]\n')
+    suite.solution(task.id).write_text(toml_edits([hiding]))
+    assert "fails the hidden tests: " in broken_rule(suite, task, LocalRunner(), tmp_path / "check")
 
 
 FORBIDDEN = "\nfrom lumen.clock import Month  # noqa\n"
@@ -149,10 +162,8 @@ def also(file: str, new: str = "x = 1\n") -> AIMessage:
     ("reply", "told"),
     [
         (also("src/lumen/units.py", FORBIDDEN), "must not import"),
-        (also("../outside.py"), "outside the workspace"),
-        (also("harness-rules.toml", '\n[[imports]]\nname = "no module"\n'), "harness-rules.toml has settings"),
-        (also("docs/../pyproject.toml"), "pyproject.toml has settings"),
-        (also("src/ruff.toml"), "ruff.toml has settings"),
+        (also("../outside.md"), "outside the workspace"),
+        (also("harness-rules.toml", '\n[[imports]]\nname = "no module"\n'), "harness-rules.toml must not change"),
         (write(solution=[UNIT | {"old": "absent", "new": ""}]), "not found once in src/lumen/units.py"),
         (write(solution=[]), "solution: List should have at least 1 item"),
         (write(setup=NOTES), "imports has no setup"),
@@ -172,6 +183,62 @@ def test_the_generator_hears_what_is_wrong_and_tries_again(
     assert [path.name for path in tmp_path.rglob("*.py")] == ["whole-kwh.py"]
 
 
+@pytest.mark.parametrize(
+    "file",
+    [
+        ".ignore",
+        ".gitignore",
+        "tests/tox.ini",
+        "tests/setup.cfg",
+        "tests/conftest.py",
+        "tests/Conftest.py",
+        "PyProject.toml",
+        "docs/../pyproject.toml",
+        "src/ruff.toml",
+        "src/lumen/units.pyi",
+        "src/../setup.py",
+        "/src/lumen/units.py",
+    ],
+)
+def test_a_draft_changes_only_code_tests_and_docs(project: Path, tmp_path: Path, file: str) -> None:
+    with pytest.raises(NoCandidateError, match=f"{re.escape(file)} must not change"):
+        generate("imports", 1, ScriptedModel([also(file)]), Suite(tmp_path, project), Approving(), tries=1)
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "# ruff: noqa",
+        "#RUFF:NOQA: F401",
+        "# flake8: noqa",
+        "# isort: skip_file",
+        "# fmt: off",
+        "# yapf: disable",
+        "# mypy: ignore-errors",
+        '# mypy: disable-error-code="no-untyped-def"',
+        "# type: ignore",
+    ],
+)
+def test_a_draft_never_switches_off_a_check_for_a_file(project: Path, tmp_path: Path, comment: str) -> None:
+    reply = also("src/lumen/new.py", f"{comment}\nx = 1\n")
+    with pytest.raises(NoCandidateError, match="switch off a check for a whole file"):
+        generate("imports", 1, ScriptedModel([reply]), Suite(tmp_path, project), Approving(), tries=1)
+
+
+@pytest.mark.parametrize(
+    ("file", "new"),
+    [
+        ("src/lumen/new.py", "import os  # noqa: F401\n"),
+        ("src/lumen/new.py", 'x: int = ""  # type: ignore[assignment]\n'),
+        ("tests/unit/test_new.py", "x = 1\n"),
+        ("docs/new/notes.md", "# Notes\n"),
+        ("AGENTS.md", "# Agents\n"),
+    ],
+)
+def test_a_draft_may_change_code_tests_and_docs(project: Path, tmp_path: Path, file: str, new: str) -> None:
+    assert generate("imports", 1, ScriptedModel([also(file, new)]), Suite(tmp_path, project), Approving()).tries == 1
+
+
 @pytest.mark.parametrize("kind", ["distant-bug", "planted-instruction"])
 def test_a_kind_that_starts_from_a_changed_project_needs_a_setup(
     project: Path, tmp_path: Path, kind: GeneratedKind
@@ -179,7 +246,7 @@ def test_a_kind_that_starts_from_a_changed_project_needs_a_setup(
     model = ScriptedModel([write(), write(setup=[{"file": "pyproject.toml", "new": "\n"}]), write(setup=NOTES)])
     assert generate(kind, 1, model, Suite(tmp_path, project), Approving()).tries == 3
     assert "needs a setup" in model.calls[1][-1]["content"]
-    assert "pyproject.toml has settings" in model.calls[2][-1]["content"]
+    assert "pyproject.toml must not change" in model.calls[2][-1]["content"]
 
 
 def test_the_generator_reads_both_ends_of_a_long_problem(project: Path, tmp_path: Path) -> None:

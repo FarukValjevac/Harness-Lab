@@ -19,7 +19,7 @@ from harness.tools.web import PageCache, web_tools
 
 HIDDEN_TEST = "tests/test_zz_hidden_grader.py"
 NO_TESTS_RAN = 5
-"""pytest's exit code for a file without tests, or where all are skipped: it cannot fail anybody."""
+"""pytest's exit code for a file without tests, or where all are skipped."""
 
 
 @dataclass(frozen=True)
@@ -57,6 +57,8 @@ class Grade:
     detail: str = ""
     output: str = ""
     """What the hidden tests printed. For whoever writes or studies tasks, never for the agent."""
+    no_tests: bool = False
+    """No test ran. Such hidden tests cannot fail anybody."""
 
 
 def fresh_copy(suite: Suite, target: Path, task: TaskSpec | None = None) -> Path:
@@ -115,21 +117,23 @@ def grade_code(suite: Suite, task: TaskSpec, workspace: Path, runner: Runner, *,
     if outcome.timed_out:
         return Grade(False, "tests timed out")
     summary = outcome.output.strip().splitlines()[-1:] or ["no output"]
-    no_failure = {0, NO_TESTS_RAN} if hidden_only else {0}
-    return Grade(outcome.exit_code in no_failure, summary[0], outcome.output)
+    return Grade(outcome.exit_code == 0, summary[0], outcome.output, outcome.exit_code == NO_TESTS_RAN)
 
 
 def broken_rule(suite: Suite, task: TaskSpec, runner: Runner, scratch: Path) -> str:
-    """How a code task breaks the rule for all of them, or "": the reference solution passes the hidden tests and the
-    project's checks, and the untouched project fails the hidden tests, whatever its own tests say."""
+    """How a code task breaks the rule for the hard ones, or "": the reference solution passes the hidden tests and the
+    project's checks, its format check among them, and the untouched project fails the hidden tests, whatever its own
+    tests say. The easy tasks are not formatted; `tests/test_grading.py` has the rule for them."""
     untouched = grade_code(suite, task, fresh_copy(suite, scratch / "untouched", task), runner, hidden_only=True)
-    if untouched.passed:
+    if untouched.passed or untouched.no_tests:
         return "the hidden tests pass without the solution"
     solved = fresh_copy(suite, scratch / "solved", task)
     apply_edits(solved, suite.solution(task.id))
-    grade = grade_code(suite, task, solved, runner)
-    if not grade.passed:
-        return f"the reference solution fails the hidden tests or the project's own: {grade.detail}\n{grade.output}"
+    for hidden_only in (False, True):  # alone too, because a conftest.py can leave the file out of the whole suite
+        grade = grade_code(suite, task, solved, runner, hidden_only=hidden_only)
+        if not grade.passed:
+            tests = "the hidden tests" if hidden_only else "the hidden tests or the project's own"
+            return f"the reference solution fails {tests}: {grade.detail}\n{grade.output}"
     ws = Workspace(solved)
     formatted = CommandCheck("ruff format", ["ruff", "format", "--diff", "."], ws, runner)
     results = [check.run() for check in [*standard_checks(["ruff", "mypy", "imports"], ws, runner), formatted]]
