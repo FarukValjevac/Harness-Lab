@@ -1,10 +1,11 @@
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from harness.fence import MINIMUM, ImproveSettings
 from harness.improve import RULED, verdict
-from harness.results import Outcome
+from harness.results import UNGRADED, Outcome
 
 SETTINGS = ImproveSettings.model_validate(
     {
@@ -71,11 +72,29 @@ def test_a_version_below_an_objective_is_rolled_back_however_much_better_it_is()
     assert verdict(before, runs(10, judge_score=2.0), SETTINGS).kept
 
 
-def test_what_was_never_measured_decides_nothing() -> None:
+def test_what_neither_version_measured_decides_nothing() -> None:
     found = verdict(runs(judge_score=None), runs(14, judge_score=None), SETTINGS)
-    assert found.kept and found.reasons[1:] == ["judge_score: not known for the new version"]
+    assert found.kept and found.reasons[1:] == ["judge_score: measured for neither version"]
+
+
+def test_a_measure_known_for_only_one_version_counts_against_the_new_one() -> None:
     found = verdict(runs(dollars=None), runs(14), SETTINGS)
-    assert found.kept and found.reasons[1:] == ["dollars_per_task: not known for the version in use"]
+    assert not found.kept and found.reasons[0] == "dollars_per_task: not known for the version in use"
+
+
+@pytest.mark.parametrize("lost", ["before", "after"])
+def test_an_answer_that_the_judge_could_not_grade_is_never_an_improvement(lost: str) -> None:
+    versions = {"before": runs(), "after": runs(14)}
+    versions[lost][0] = replace(versions[lost][0], judge_score=None, grade=UNGRADED)
+    found = verdict(versions["before"], versions["after"], SETTINGS)
+    assert not found.kept and found.reasons[0] == "judge_score: the judge could not grade 1 of the answers"
+
+
+def test_an_objective_that_is_met_exactly_is_met() -> None:
+    before = [o for n in range(5) for o in runs(0)]
+    after = [replace(o, passed=n % 5 < 4) for n, o in enumerate(sorted(before, key=lambda o: o.task))]
+    objectives = SETTINGS.objectives.model_copy(update={"pass_rate": 0.8})
+    assert verdict(before, after, SETTINGS.model_copy(update={"objectives": objectives})).kept
 
 
 def test_repeated_runs_count_as_their_average() -> None:
