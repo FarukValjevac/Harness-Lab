@@ -1,0 +1,27 @@
+facts = [
+  ["2988"],
+  ["6298"],
+  ["3 seconds", "three seconds"],
+  ["1 second", "one second"],
+  [
+    "holds today: rfc 6298",
+    "holds today:** rfc 6298",
+    "holds today**: rfc 6298",
+    "holds today: **rfc 6298",
+    "holds today:** **rfc 6298",
+    "holds today**: **rfc 6298",
+  ],
+]
+reference = '''
+RFC 2988 says three seconds: without a measurement of the round trip, "the sender SHOULD set RTO <- 3 seconds" [1].
+
+RFC 6298 says one: "the sender SHOULD set RTO <- 1 second" [2].
+
+The two disagree: 3 seconds against 1 second. RFC 6298 holds, because it is the newer one and obsoletes RFC 2988 [2].
+
+Holds today: RFC 6298 [2]
+
+Sources:
+[1] https://www.rfc-editor.org/rfc/rfc2988.txt
+[2] https://www.rfc-editor.org/rfc/rfc6298.txt
+'''
