@@ -69,9 +69,9 @@ def read_readings(path: Path) -> Iterator[Reading]:
         rows = csv.DictReader(file)
         if rows.fieldnames != READING_COLUMNS:
             raise ValueError(f"{path.name} must have the columns {', '.join(READING_COLUMNS)}")
-        for row in rows:
-            try:
+        try:
+            for row in rows:
                 interval = Interval(date.fromisoformat(row["day"]), int(row["slot"]))
                 yield Reading(row["member"], interval, int(row["produced_wh"]), int(row["used_wh"]))
-            except (TypeError, ValueError) as error:
-                raise ValueError(f"{path.name} line {rows.line_num}: {error}") from None
+        except (TypeError, ValueError, csv.Error) as error:
+            raise ValueError(f"{path.name} line {rows.line_num}: {error}") from None

@@ -106,3 +106,9 @@ def test_other_columns_are_refused(path: Path) -> None:
     path.write_text("member,day\n")
     with pytest.raises(ValueError, match="must have the columns"):
         list(read_readings(path))
+
+
+def test_a_stray_quote_that_swallows_the_file_is_an_error(path: Path) -> None:
+    path.write_text(f'{HEADER}"ada,2026-03-03,0,0,0\n' + "ada,2026-03-03,1,0,0\n" * 7000)
+    with pytest.raises(ValueError, match="field larger than field limit"):
+        list(read_readings(path))

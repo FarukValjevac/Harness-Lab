@@ -16,7 +16,7 @@ one: read the rule, then write the code. Every rule has a number (R5.2), and cod
 - `rules-5-battery.md`: charging, losses, rights to the battery's energy
 - `rules-6-tariff.md`: bands, prices, fees
 - `rules-7-billing.md`: lines, rounding, balances, the pool's money
-- `worked-example.md`: one month calculated by hand, also a test
+- `worked-example.md`: one month worked out step by step, also a test
 
 ## Other docs
 
