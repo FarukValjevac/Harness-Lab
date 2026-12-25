@@ -276,12 +276,40 @@ def test_unreachable_server_raises_model_error(ask: Ask, clock: Clock) -> None:
 @pytest.mark.parametrize("status", [401, 429, 503])
 def test_a_key_quoted_in_an_error_is_redacted_before_the_cut(ask: Ask, status: int) -> None:
     key = "gsk-0123456789"
-    error = {"error": {"message": "x" * 250 + key}}  # the cut would leave a part of the key
+    error = {"error": {"message": "x" * 275 + key}}  # the cut at 300 characters falls inside the key
 
     with pytest.raises(ModelError) as raised:
         openrouter = {"provider": "openrouter", "base_url": None, "max_wait_s": 1000}
         ask(lambda _: httpx2.Response(status, json=error), env={"OPENROUTER_API_KEY": key}, **openrouter)
-    assert "gsk" not in str(raised.value) and "xxx[redac" in str(raised.value)
+    text = str(raised.value)
+    assert "gsk" not in text and "xxx[redact" in text and "[redacted]" not in text
+
+
+ANTHROPIC = {"provider": "anthropic", "model": "claude-x", "base_url": None}
+OPENROUTER = {"provider": "openrouter", "base_url": None}
+
+
+@pytest.mark.parametrize(
+    ("config", "answer", "shown"),
+    [
+        (ANTHROPIC, httpx2.ConnectError("refused gsk-0123456789"), "cannot reach .*refused"),
+        (ANTHROPIC, httpx2.Response(401, json={"error": {"message": "bad key gsk-0123456789"}}), "HTTP 401: .*bad key"),
+        (OPENROUTER, httpx2.Response(200, json={"error": "bad key gsk-0123456789"}), "unexpected response: .*bad key"),
+    ],
+    ids=["unreachable", "refused", "unexpected"],
+)
+def test_no_error_shows_the_key(
+    ask: Ask, config: dict[str, Any], answer: httpx2.Response | Exception, shown: str
+) -> None:
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    key = "gsk-0123456789"
+    with pytest.raises(ModelError, match=rf"{shown} \[redacted\]") as raised:
+        ask(handler, env={"ANTHROPIC_API_KEY": key, "OPENROUTER_API_KEY": key}, **config)
+    assert "gsk" not in str(raised.value)
 
 
 def test_requests_are_spaced_to_the_per_minute_limit(monkeypatch: pytest.MonkeyPatch, clock: Clock) -> None:
