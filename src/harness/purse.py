@@ -1,12 +1,17 @@
 """The spending limit of a round, in dollars or, for local models, in minutes."""
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import get_args
 
-from harness.config import Config
+from harness.config import Config, Role
 from harness.fence import Round
-from harness.rounds import CONFIGURATION, Lab, Measured, RoundError, measured
-from harness.trace import read_trace
+from harness.results import Outcome
+from harness.rounds import CONFIGURATION, Lab, Measured, RoundError, is_json, measured, session_models
+
+REPORTS_COST = {"ollama", "openrouter"}
+"""Providers whose calls are free, or that say what each one cost."""
 
 
 class TooExpensive(Exception):
@@ -26,34 +31,36 @@ class Cost:
         return Cost((self.dollars or 0) + (other.dollars or 0) if known else None, self.minutes + other.minutes)
 
 
+def spent(lab: Lab) -> dict[str, Cost]:
+    """What the round in progress spent, by part, from its traces: these also have what a stopped run cost."""
+    folder = lab.round_folder()
+    parts = {"improver": cost(folder / "trace.jsonl", None)[0], "evaluations": Cost(), "judge": Cost()}
+    for split in lab.runs.glob("measured/*/*"):
+        seconds = {found.folder: found.outcome.seconds for found in measured(split)}
+        # never deeper: the workspace of a run is next to its trace, with files of the agent in it
+        for trace in split.glob(f"{folder.name}-*/{CONFIGURATION}/*/trace.jsonl"):
+            run, judge = cost(trace, seconds.get(trace.parent))
+            parts["evaluations"] += run
+            parts["judge"] += judge
+    return parts
+
+
 @dataclass(frozen=True)
 class Purse:
-    """What a round may spend and has spent, read from the traces: these also have what a stopped run cost."""
+    """What a round may still spend. An amount is in the unit of its limit."""
 
     lab: Lab
     limits: Round
 
-    def spent(self) -> dict[str, Cost]:
-        """By part of the round."""
-        folder = self.lab.round_folder()
-        spent = {"improver": cost(folder / "trace.jsonl")[0], "evaluations": Cost(), "judge": Cost()}
-        # never deeper: the workspace of a run is next to its trace, with files of the agent in it
-        for trace in self.lab.runs.glob(f"measured/*/*/{folder.name}-*/{CONFIGURATION}/*/trace.jsonl"):
-            run, judge = cost(trace)
-            spent["evaluations"] += run
-            spent["judge"] += judge
-        return spent
-
     def left(self) -> float:
-        """In the unit of the limit."""
-        total = sum(self.spent().values(), Cost())
+        total = sum(spent(self.lab).values(), Cost())
         if self.limits.minutes_limit is not None:
             return self.limits.minutes_limit - total.minutes
         assert self.limits.spending_limit_usd is not None
         if total.dollars is None:
             raise RoundError(
-                "the cost of a model call is not known, so spending_limit_usd cannot be kept. Give each hosted model "
-                "a price in harness.toml and end this round with --stop, or set minutes_limit instead"
+                "the cost of a model call is not known, so spending_limit_usd cannot be kept; end this round with "
+                "--stop, and set minutes_limit instead or use models with a price in harness.toml"
             )
         return self.limits.spending_limit_usd - total.dollars
 
@@ -64,53 +71,80 @@ class Purse:
         if (left := self.left()) <= 0:
             raise TooExpensive(f"the round's limit is used up ({self.show(-left)} over)")
 
-    def estimate(self, config: Config, runs: int) -> float | None:
-        """What so many runs would cost at the highest cost per task seen. None: nothing was measured so far."""
-        per_model: dict[str, list[float]] = {}
-        for file in self.lab.runs.glob("measured/*/*/outcomes.jsonl"):
-            for found in measured(file.parent):
-                if (paid := self._paid(found, config)) is not None:
-                    per_model.setdefault(found.model, []).append(paid)
-        # with no runs of this model yet, those of any other one, at this one's price
-        seen = per_model.get(config.model().model) or [paid for found in per_model.values() for paid in found]
-        return runs * max(seen) if seen else None
-
-    def _paid(self, found: Measured, config: Config) -> float | None:
-        """For one task, in the unit of the limit and at the prices of this configuration's worker."""
-        outcome = found.outcome
-        if self.limits.minutes_limit is not None:
-            return outcome.seconds / 60
-        if outcome.dollars is None or outcome.judge_dollars is None:
-            return None
-        return outcome.dollars * price_ratio(config, found.model) + outcome.judge_dollars
-
     def fits(self, config: Config, runs: int) -> None:
         """Raises unless so many runs fit into what is left."""
+        if not runs:
+            return
         self.check()
         estimate, left = self.estimate(config, runs), self.left()
-        if runs and estimate is not None and estimate > left:
+        if estimate is not None and estimate > left:
             raise TooExpensive(
                 f"{runs} runs would cost about {self.show(estimate)}, and the round has {self.show(left)} left"
             )
 
+    def estimate(self, config: Config, runs: int, split: str = "*") -> float | None:
+        """What so many runs would cost at the highest cost per task seen. None: there is nothing to go by."""
+        files = self.lab.runs.glob(f"measured/*/{split}-*/outcomes.jsonl")
+        seen = [found for file in files for found in measured(file.parent)]
+        same = [found for found in seen if found.models == session_models(config)]
+        # with no runs of these models yet, those of other ones, at the price of these
+        paid = [amount for found in same or seen if (amount := self._paid(found, config)) is not None]
+        return runs * max(paid) if paid else None
 
-def price_ratio(config: Config, seen: str) -> float:
-    """How much more a token of this configuration's worker costs than one of the model seen, at most."""
-    new, old = config.prices.get(config.model().model), config.prices.get(seen)
-    if config.model().model == seen or not new or not old:
+    def _paid(self, found: Measured, config: Config) -> float | None:
+        """For one task, with the models of this configuration."""
+        outcome = found.outcome
+        if self.limits.minutes_limit is not None:
+            return outcome.seconds / 60
+        dollars = at_new_prices(outcome, found.models, config)
+        return None if dollars is None or outcome.judge_dollars is None else dollars + outcome.judge_dollars
+
+
+def at_new_prices(outcome: Outcome, models: dict[str, str], config: Config) -> float | None:
+    """What a run that was made with `models` would at most have cost with those of the configuration."""
+    new = session_models(config)
+    if models == new:
+        return outcome.dollars
+    ratios = [price_ratio(config, models[role], new[role]) for role in new]
+    if outcome.dollars and None not in ratios:
+        return outcome.dollars * max(ratio for ratio in ratios if ratio is not None)
+    prices = [config.prices[model] for model in new.values() if model in config.prices]
+    if len(prices) < len(new) or outcome.tokens is None:
+        return None
+    return outcome.tokens * max(max(price.input, price.output) for price in prices) / 1_000_000
+
+
+def price_ratio(config: Config, old: str, new: str) -> float | None:
+    """How much more a token of the new model costs, at most. None: a price is missing, or was 0."""
+    if old == new:
         return 1.0
-    pairs = ((new.input, old.input), (new.output, old.output))
-    return max((now / before for now, before in pairs if before), default=1.0)
+    before, now = config.prices.get(old), config.prices.get(new)
+    if not before or not now or not before.input or not before.output:
+        return None
+    return max(now.input / before.input, now.output / before.output)
 
 
-def cost(trace: Path) -> tuple[Cost, Cost]:
-    """What a traced run cost: the run itself, and the judge."""
-    parts = {False: Cost(), True: Cost()}
-    clock = 0.0
-    for record in read_trace(trace) if trace.exists() else []:
+def unpriced(config: Config) -> list[str]:
+    """The models that a round uses whose cost nobody would know."""
+    used = [config.model(role) for role in get_args(Role)]
+    return sorted({m.model for m in used if m.provider not in REPORTS_COST and m.model not in config.prices})
+
+
+def cost(trace: Path, seconds: float | None) -> tuple[Cost, Cost]:
+    """What a traced run cost: the run itself, and the judge.
+
+    `seconds` is how long the run took with its grading, if it ended; the trace has no event for the end of that.
+    """
+    dollars: dict[bool, float | None] = {False: 0.0, True: 0.0}
+    clock, thinking = {False: 0.0, True: 0.0}, 0.0
+    # a line may be cut short: by a stop, or because another worker writes it at this moment
+    lines = trace.read_text(errors="replace").split("\n") if trace.exists() else []
+    for record in (json.loads(line) for line in lines if is_json(line)):
         judge = record["event"] == "judge"
-        call = record.get("call")
-        seconds = record.get("seconds", max(0.0, record["elapsed_s"] - clock))
-        clock = record["elapsed_s"]
-        parts[judge] += Cost(call["cost"] if call else 0.0, seconds / 60)
-    return parts[False], parts[True]
+        if call := record.get("call"):
+            known, paid = dollars[judge], call["cost"]
+            dollars[judge] = None if known is None or paid is None else known + paid
+        clock[judge] = record["elapsed_s"]
+        thinking += record.get("seconds", 0)  # of the improver, whose clock starts anew with every event
+    run = clock[False] + thinking if seconds is None else seconds
+    return Cost(dollars[False], run / 60), Cost(dollars[True], max(0.0, clock[True] - run) / 60)
