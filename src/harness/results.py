@@ -127,7 +127,7 @@ def _rate(items: list[Outcome]) -> str:
     return f"{sum(o.passed for o in items)}/{len(items)}" if items else "–"
 
 
-def _table(*rows: list[str]) -> list[str]:
+def table(*rows: list[str]) -> list[str]:
     lines = [f"| {' | '.join(row)} |" for row in rows]
     return [lines[0], "|" + "---|" * len(rows[0]), *lines[1:]]
 
@@ -198,14 +198,14 @@ def results_table(outcomes: list[Outcome], meta: dict[str, Any], date: str | Non
         "",
         f"Harness version: {meta['harness']}",
         "",
-        *_table(
+        *table(
             ["Role", "Provider", "Model", "Endpoint"],
             *([role, m["provider"], m["model"], m["base_url"]] for role, m in meta["roles"].items()),
         ),
         "",
         "Averages per run; every task counts the same:",
         "",
-        *_table(
+        *table(
             [
                 "Harness",
                 "Passed",
@@ -223,11 +223,11 @@ def results_table(outcomes: list[Outcome], meta: dict[str, Any], date: str | Non
         "",
         "<details><summary>Per task</summary>",
         "",
-        *_table(["Task", *configs], *([task, *(marks[name, task] for name in configs)] for task in tasks)),
+        *table(["Task", *configs], *([task, *(marks[name, task] for name in configs)] for task in tasks)),
         "",
         "Totals of all runs:",
         "",
-        *_table(
+        *table(
             ["Harness", "Task", "Passed", "Without a person", *(titles[measure] for measure in totals)],
             *(
                 row
@@ -249,10 +249,13 @@ def results_path(outcomes: list[Outcome], model_name: str, results_dir: Path) ->
     """Date, model and the configurations compared, never an existing file: two evals never overwrite each other."""
     model = model_name.replace("/", "-").replace(":", "-")
     configs = "+".join(dict.fromkeys(o.config for o in outcomes))
-    stem = f"{datetime.now().strftime('%Y-%m-%d')}-{model}-{configs}"
-    path, n = results_dir / f"{stem}.md", 2
+    return free_path(results_dir, f"{datetime.now().strftime('%Y-%m-%d')}-{model}-{configs}")
+
+
+def free_path(folder: Path, stem: str) -> Path:
+    path, n = folder / f"{stem}.md", 2
     while path.exists():
-        path, n = results_dir / f"{stem}-{n}.md", n + 1
+        path, n = folder / f"{stem}-{n}.md", n + 1
     return path
 
 

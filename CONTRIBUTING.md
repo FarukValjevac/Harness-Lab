@@ -100,9 +100,9 @@ hand, or with which model and prompt) for [DATA.md](DATA.md).
 
 ## Eval results
 
-Results are files in `results/`, written by `harness eval`. A pull request that adds results:
+Results are files in `results/`, written by `harness eval` and `harness study`. A pull request that adds results:
 
-- adds the file `harness eval` wrote, unedited, and names the model, provider, machine and the exact command;
+- adds the file that the command wrote, unedited, and names the model, provider, machine and the exact command;
 - updates [results/README.md](results/README.md), and the README's Results section only when the new run changes
   what the README claims;
 - never includes traces with private data: `runs/` is ignored by git.

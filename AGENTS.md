@@ -41,6 +41,7 @@ Read these before you plan or change anything; open the others when the work tou
   keeps its last step, and the harness's own git.
 - `src/harness/trace.py`, `evals.py`, `results.py`, `grading.py`, `lessons.py`: traces, eval runner, measures and
   results files, hidden graders, lessons.
+- `src/harness/study.py`: the same configurations under several worker models, with one spending limit and results file.
 - `src/harness/langfuse.py`: sends finished traces to Langfuse when its keys are set; nothing goes there otherwise.
 - `src/harness/judge.py`: a model that grades research answers against a reference; its grade never decides a pass.
 - `src/harness/dispatch.py`: runs eval tasks on several workers at once.
@@ -69,12 +70,12 @@ Read these before you plan or change anything; open the others when the work tou
 - `DATA.md`: how the practice data was made and checked. `practice/LICENSE`: CC-BY-4.0 for all of `practice/`; the
   code is MIT.
 - `harness.toml`: settings and the list of `parts` in use. `evals.toml`: the configurations an eval compares, each
-  with the parts it drops.
+  with the parts it drops. `study.toml`: the worker models that `harness study` can compare.
 - `improve.toml`: what a change to the harness has to achieve, what a round may cost, and the fence: the paths that no
   proposal may change. Only the maintainer edits it. `.github/CODEOWNERS` names the same paths.
 - `versions/`: versions of the settings and of the worker's rules, each with what changed, why and who approved it; read by
   `src/harness/versions.py`. `recipes/`: how the improver works, as text it follows.
-- `results/`: eval results, written by `harness eval`, with `results/README.md` explaining them. `runs/`: traces,
+- `results/`: eval results, written by `harness eval` and `harness study`, with `results/README.md` explaining them. `runs/`: traces,
   ignored by git.
 - `docs/`: how the harness works (`HARNESS.md`), models (`MODELS.md`), v2 (`V2_SPEC.md`, `PLAN_V2.md`), code standards
   and process.

@@ -208,13 +208,15 @@ def run_eval(
     workers: int = 1,
     outcomes: list[Outcome] | None = None,
     *,
+    starting: Callable[[EvalConfig], EvalConfig] = lambda config: config,
     meta: dict[str, Any],
 ) -> list[Outcome]:
     """Every task under every configuration, `workers` runs at once.
 
     The outcomes are in the order of the runs, whichever finishes first. `outcomes` receives them while the eval goes
-    on, so a caller still has them when it is stopped. `progress` hears of one run at a time, as they finish. `meta`
-    (see `run_meta`) starts every trace.
+    on, so a caller still has them when it is stopped. `progress` hears of one run at a time, as they finish, in the
+    thread that made it; before the run, `starting` gives its configuration there. `meta` (see `run_meta`) starts every
+    trace.
 
     With several workers, Ctrl-C raises once every command has ended and nothing is recorded any more. Threads may still
     wait for a model then, and go on with their run after it answers: end the process. A second Ctrl-C would disturb
@@ -229,6 +231,8 @@ def run_eval(
 
     def work(index: int) -> None:
         eval_config, task, n = runs[index]
+        with saving:
+            eval_config = starting(eval_config)
         run_dir = out / eval_config.name / (task.id if repeat == 1 else f"{task.id}-{n}")
         # LangChain changes a model on its first call, which fails while another thread uses the same one
         own = model.model_copy()

@@ -134,6 +134,21 @@ the hidden grader alone decides what passed. A run without an answer gets an F. 
 left out of the average, and the judge's cost has its own column. The easy tasks have no reference answers. Use a strong
 model for `[models.judge]`; without that table, the worker's model grades its own work.
 
+### A study over several models
+
+`harness study --models haiku,harness-coder --repeat 3` runs the configurations of `evals.toml` on the `held-out` tasks
+with one worker model after the other ([`study.py`](../src/harness/study.py)). The names are tables in
+[`study.toml`](../study.toml); all other settings come from `harness.toml`. A reviewer, screener or judge without a
+table there is the studied model itself, so the tables then compare each model with its own review. The results file
+starts with a table of what each part adds to each model, in points of the pass rate and with the noise of that
+difference. Then come the dollars per passed task, and for each model the table that `harness eval` writes.
+
+`--limit-usd` is for all runs of the study together, the judge included. Every run may spend its share of what is left
+when it starts: all of it with one worker, less if several runs are at work. A configuration without `Budget` has nothing
+that ends a run there. No further run starts if it may not fit, going by the most expensive run so far. The limit can
+still be passed by the last calls of the runs at work and by the judge. The file then says that the study is not
+complete, and shows a dash for what did not run in full; a run that the limit ended is left out.
+
 ## Choosing the parts
 
 `parts` in the `[harness]` table of [`harness.toml`](../harness.toml) lists the middleware a session uses, by class
