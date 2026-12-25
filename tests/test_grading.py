@@ -1,4 +1,5 @@
 import hashlib
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -215,6 +216,14 @@ def test_every_feature_of_a_job_needs_hidden_tests_that_can_fail(job: tuple[Suit
 @pytest.mark.parametrize("task", [t for t in HARD.tasks() if t.kind == "code"], ids=lambda t: t.id)
 def test_every_hard_code_task_keeps_the_rule(task: TaskSpec, tmp_path: Path) -> None:
     assert broken_rule(HARD, task, LocalRunner(), tmp_path) == ""
+
+
+@pytest.mark.parametrize("task", [t for t in HARD.tasks() if HARD.setup(t.id).exists()], ids=lambda t: t.id)
+def test_only_the_tests_that_a_hard_task_names_fail_at_its_start(task: TaskSpec, tmp_path: Path) -> None:
+    untouched = fresh_copy(HARD, tmp_path / "untouched", task)
+    output = LocalRunner().run(["pytest", "-q", "-rfE", "--tb=no", "-p", "no:cacheprovider"], untouched, 300).output
+    failed = re.findall(r"^(?:FAILED|ERROR) \S+?::(\w+)", output, re.MULTILINE)
+    assert " passed" in output and sorted(set(failed)) == sorted(re.findall(r"`(test_\w+)`", task.goal)), output
 
 
 @pytest.mark.parametrize("task", [t for t in HARD.tasks() if t.kind == "research"], ids=lambda t: t.id)
