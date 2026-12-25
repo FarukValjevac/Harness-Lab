@@ -126,6 +126,8 @@ def test_git_metadata_and_job_state_are_read_only_in_the_sandbox(tmp_path: Path,
     specs = [TaskSpec(id="one", goal="Create the file one.py", acceptance=["the file exists"])]
     if started:
         job.start(specs)
+        for extra in ("", "-wal", "-shm"):
+            job.checkpoint_file.with_name(job.checkpoint_file.name + extra).touch()
     (tmp_path / "test_ok.py").write_text("def test_ok() -> None:\n    assert True\n")
     runner = DockerRunner(SandboxConfig())
     outcome = runner.run(["python", "-c", PROTECTED_PROBE], tmp_path, 60)
