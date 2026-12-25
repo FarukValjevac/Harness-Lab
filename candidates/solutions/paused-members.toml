@@ -1,0 +1,190 @@
+[[edit]]
+file = "docs/files.md"
+old = '''
+left = 2026-08-31       # optional
+'''
+new = '''
+left = 2026-08-31       # optional
+paused_from = 2026-02-01   # optional, together with paused_until (R2.10)
+paused_until = 2026-02-20
+'''
+
+[[edit]]
+file = "docs/rules-2-members.md"
+old = '''
+  gets their first bill for the next one.
+'''
+new = '''
+  gets their first bill for the next one.
+- **R2.10** A member can **pause** once. The first and the last day of the pause belong to it; both are after the joining
+  day and before the leaving day. On a paused day the member is not active. Whoever belongs to the cooperative on every
+  day of December and pauses all through it still gets a bill for it, which R7.9 settles in full.
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+from lumen.members import Member, active_in, beam_days, counted_thirds
+'''
+new = '''
+from lumen.members import Member, beam_days, billed_in, counted_thirds
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+    """The bill of every member who was active in the month (R2.7), in alphabetical order."""
+    billed = active_in(members, month)
+'''
+new = '''
+    """The bill of every member who gets one (R2.7, R2.10), in alphabetical order."""
+    billed = billed_in(members, month)
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+        left=_field(entry, "left", date, of) if "left" in entry else None,
+'''
+new = '''
+        left=_field(entry, "left", date, of) if "left" in entry else None,
+        paused=_paused(entry, of),
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+    )
+'''
+new = '''
+    )
+
+
+def _paused(entry: dict[str, Any], of: str) -> tuple[date, date] | None:
+    if "paused_from" not in entry and "paused_until" not in entry:
+        return None
+    return _field(entry, "paused_from", date, of), _field(entry, "paused_until", date, of)
+'''
+
+[[edit]]
+file = "src/lumen/members.py"
+old = '''
+    left: date | None = None
+'''
+new = '''
+    left: date | None = None
+    paused: tuple[date, date] | None = None
+    """The first and the last day of a pause (R2.10)."""
+'''
+
+[[edit]]
+file = "src/lumen/members.py"
+old = '''
+            raise ValueError(f"{self.id}: the leaving day must be after the joining day")
+'''
+new = '''
+            raise ValueError(f"{self.id}: the leaving day must be after the joining day")
+        if self.paused is not None:
+            first, last = self.paused
+            if last < first:
+                raise ValueError(f"{self.id}: the pause ends before it starts")
+            if first <= self.joined or (self.left is not None and last >= self.left):
+                raise ValueError(f"{self.id}: the pause must be between joining and leaving")
+'''
+
+[[edit]]
+file = "src/lumen/members.py"
+old = '''
+        """Active from the day after joining until the leaving day (R2.4, R2.5)."""
+'''
+new = '''
+        """Belongs to the cooperative on that day and does not pause (R2.10)."""
+        return self.belongs_on(day) and not self.pauses_on(day)
+
+    def belongs_on(self, day: date) -> bool:
+        """From the day after joining until the leaving day (R2.4, R2.5)."""
+'''
+
+[[edit]]
+file = "src/lumen/members.py"
+old = '''
+        return self.joined < day and (self.left is None or day <= self.left)
+'''
+new = '''
+        return self.joined < day and (self.left is None or day <= self.left)
+
+    def pauses_on(self, day: date) -> bool:
+        return self.paused is not None and self.paused[0] <= day <= self.paused[1]
+'''
+
+[[edit]]
+file = "src/lumen/members.py"
+old = '''
+def active_in(members: list[Member], month: Month) -> list[Member]:
+    """The members with at least one active day in a month (R2.7), in alphabetical order."""
+    return sorted((m for m in members if active_days(m, month)), key=lambda m: m.id)
+'''
+new = '''
+def billed_in(members: list[Member], month: Month) -> list[Member]:
+    """Who gets a bill (R2.7), in December also who pauses all month (R2.10), alphabetically."""
+    days = month.days()
+    return sorted(
+        (
+            m
+            for m in members
+            if active_days(m, month)
+            or (month.is_december and all(m.belongs_on(day) for day in days))
+        ),
+        key=lambda m: m.id,
+    )
+'''
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+from datetime import date
+'''
+new = '''
+from dataclasses import replace
+from datetime import date
+'''
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+from lumen.members import active_days, active_in, active_on, beam_days, counted_thirds
+'''
+new = '''
+from lumen.members import active_days, active_on, beam_days, billed_in, counted_thirds
+'''
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+    assert active_in([bo], MARCH) == []
+    assert active_in([bo], Month(2026, 4)) == [bo]
+'''
+new = '''
+    assert billed_in([bo], MARCH) == []
+    assert billed_in([bo], Month(2026, 4)) == [bo]
+
+
+def test_a_paused_member_is_not_active() -> None:
+    """R2.10"""
+    bo = replace(member("bo"), paused=(date(2026, 3, 11), date(2026, 3, 20)))
+    assert (active_days(bo, MARCH), counted_thirds(bo, MARCH)) == (21, 2)
+
+
+def test_only_december_is_billed_during_a_pause() -> None:
+    """R2.10"""
+    bo = replace(member("bo"), paused=(date(2026, 11, 1), date(2027, 1, 31)))
+    assert [billed_in([bo], Month(2026, number)) for number in (11, 12)] == [[], [bo]]
+
+
+@pytest.mark.parametrize(("first", "last"), [(5, 4), (1, 3), (20, 25)])
+def test_impossible_pauses_are_refused(first: int, last: int) -> None:
+    """R2.10"""
+    bo = member("bo", joined=date(2026, 3, 1), left=date(2026, 3, 25))
+    with pytest.raises(ValueError, match="bo: the pause"):
+        replace(bo, paused=(date(2026, 3, first), date(2026, 3, last)))
+'''

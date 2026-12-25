@@ -1,0 +1,7 @@
+id = "spreadsheet-mark"
+goal = "Lumen refuses readings files that a spreadsheet program saved. `docs/ticket-0187.txt` is the support ticket with the reason. Make Lumen read such files."
+acceptance = [
+  "Readings files with the mark at the start are read like the same file without it",
+  "Nothing else about the readings changes",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

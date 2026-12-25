@@ -1,0 +1,7 @@
+id = "loss-price"
+goal = "The members have voted: from now on the battery's losses cost 17 cents per kWh instead of 15. Carry this out in the project."
+acceptance = [
+  "Every bill and statement charges losses at 17 cents per kWh",
+  "No place in the project still says or calculates otherwise",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

@@ -1,0 +1,7 @@
+id = "too-full-battery"
+goal = "Closing April 2026 stops with `the battery level must be 0 to 10000 Wh, not 10001`: the month before ended with more energy in the battery than it holds. `tests/test_settlement.py`, `test_the_battery_never_holds_more_than_its_capacity`, shows one case and fails. Make this impossible."
+acceptance = [
+  "The level stays between 0 and the capacity after every slot, for every battery and surplus, and all energy is still accounted for",
+  "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

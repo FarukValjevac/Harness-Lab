@@ -1,0 +1,23 @@
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+    with path.open(newline="") as file:
+'''
+new = '''
+    with path.open(newline="", encoding="utf-8-sig") as file:  # some start with a mark
+'''
+
+[[edit]]
+file = "docs/files.md"
+old = "One row per member, day and slot, in any order."
+new = "One row per member, day and slot, in any order. A byte order mark at the start, as spreadsheets write it, is skipped."
+
+[[edit]]
+file = "tests/test_files.py"
+new = '''
+
+
+def test_a_mark_at_the_start_of_the_readings_is_skipped(path: Path) -> None:
+    path.write_text(HEADER + "ada,2026-03-03,48,3000,400\n", encoding="utf-8-sig")
+    assert list(read_readings(path)) == [Reading("ada", at(date(2026, 3, 3), 48), 3000, 400)]
+'''

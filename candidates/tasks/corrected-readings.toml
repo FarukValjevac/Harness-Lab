@@ -1,0 +1,8 @@
+id = "corrected-readings"
+goal = "Meter operators send corrections. A readings file may have a sixth column `note`, which is empty or says `correction`. A correction replaces the reading of the same member, day and slot, wherever the two rows are in the file. Files with the five columns stay valid. `tests/test_files.py` has a first test, which fails today."
+acceptance = [
+  "A correction replaces the reading it corrects",
+  "A correction without a reading to correct is refused, and so is a second correction of the same reading",
+  "A correction obeys the rules for readings, and any other text in `note` is refused",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

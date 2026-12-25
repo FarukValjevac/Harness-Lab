@@ -1,0 +1,85 @@
+[[edit]]
+file = "src/lumen/metering.py"
+old = "    def day_of(self, member: str, day: date)"
+new = '''
+    def has(self, member: str, interval: Interval) -> bool:
+        """Whether the member's meter was read in an interval; if not, R3.3 fills it."""
+        return interval.slot in self._days.get((member, interval.day), {})
+
+    def day_of(self, member: str, day: date)'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+    level_after: WattHours
+    lost: WattHours
+'''
+new = '''
+    level_after: WattHours
+    lost: WattHours
+    filled: int = 0
+    """How many members had no reading (R3.3)."""
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+from dataclasses import dataclass
+'''
+new = '''
+from dataclasses import dataclass, replace
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+        settled.append(settle_interval(interval, active, now, battery, level))
+'''
+new = '''
+        result = settle_interval(interval, active, now, battery, level)
+        filled = sum(not book.has(member.id, interval) for member in active)
+        settled.append(replace(result, filled=filled))
+'''
+
+[[edit]]
+file = "src/lumen/report.py"
+old = "band, flows in Wh, loss and battery level."
+new = "band, flows in Wh, loss, battery level, filled readings."
+
+[[edit]]
+file = "src/lumen/report.py"
+old = "\"lost\", \"level\"]"
+new = "\"lost\", \"level\", \"filled\"]"
+
+[[edit]]
+file = "src/lumen/report.py"
+old = '''
+            str(result.level_after),
+'''
+new = '''
+            str(result.level_after),
+            str(result.filled),
+'''
+
+[[edit]]
+file = "docs/files.md"
+old = "one settled day, a row for each slot |"
+new = "one settled day, a row for each slot; `filled` counts the members without a reading (R3.3) |"
+
+[[edit]]
+file = "tests/test_report.py"
+old = "\"0\", \"0\", \"0\", \"0\", \"0\"]"
+new = "\"0\", \"0\", \"0\", \"0\", \"0\", \"0\"]"
+
+[[edit]]
+file = "tests/test_settlement.py"
+old = "def test_a_member_is_settled_from"
+new = '''
+def test_filled_readings_are_counted() -> None:
+    """R3.3"""
+    book = MeterBook([ADA, BO], [Reading(m, at(DAY, 0), 0, 40) for m in ("ada", "bo")])
+    settled = settle_day(DAY, [ADA, BO], book, BATTERY, 0)
+    assert [result.filled for result in settled] == [0] + [2] * 95
+
+
+def test_a_member_is_settled_from'''

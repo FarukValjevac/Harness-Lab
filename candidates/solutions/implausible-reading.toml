@@ -1,0 +1,45 @@
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+CRUMB_LIMIT: WattHours = 10
+'''
+new = '''
+CRUMB_LIMIT: WattHours = 10
+MOST_IN_A_SLOT: WattHours = 25_000
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+            raise ValueError(f"{self.member}: a reading must not be negative")
+'''
+new = '''
+            raise ValueError(f"{self.member}: a reading must not be negative")
+        if max(self.produced, self.used) > MOST_IN_A_SLOT:  # R3.7
+            day, slot = self.interval.day, self.interval.slot
+            raise ValueError(f"{self.member}: more than {MOST_IN_A_SLOT} Wh on {day} slot {slot}")
+'''
+
+[[edit]]
+file = "docs/rules-3-metering.md"
+old = '''
+
+## Missing readings'''
+new = '''
+- **R3.7** Refused in the same way: a reading that says more than 25,000 Wh were produced or used in the slot.
+
+## Missing readings'''
+
+[[edit]]
+file = "tests/test_metering.py"
+old = "def test_refused_readings() -> None:"
+new = '''
+@pytest.mark.parametrize("amounts", [(25_001, 0), (0, 25_001)])
+def test_more_than_25_kwh_in_a_slot_is_refused(amounts: tuple[int, int]) -> None:
+    """R3.7"""
+    assert Reading("ada", at(DAY), 25_000, 25_000).used == 25_000
+    with pytest.raises(ValueError, match="ada: more than 25000 Wh on 2026-03-03 slot 0"):
+        Reading("ada", at(DAY), *amounts)
+
+
+def test_refused_readings() -> None:'''

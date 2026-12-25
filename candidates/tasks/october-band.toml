@@ -1,0 +1,7 @@
+id = "october-band"
+goal = "`tests/test_tariff.py`, `test_only_one_day_has_a_gift_hour`, fails: an ordinary Sunday in October 2027 is priced as if the clock changed. Fix it."
+acceptance = [
+  "All days of all years get the right bands, slots and clock times",
+  "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

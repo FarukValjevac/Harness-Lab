@@ -1,0 +1,84 @@
+[[edit]]
+file = "src/lumen/tariff.py"
+old = "LOSS_PRICE: CentsPerKwh = 15"
+new = "LOSS_PRICE: CentsPerKwh = 17"
+
+[[edit]]
+file = "docs/rules-6-tariff.md"
+old = "The loss price is 15 cents"
+new = "The loss price is 17 cents"
+
+[[edit]]
+file = "docs/worked-example.md"
+old = "| losses | 163 × 15 = 2445: 2 | 54 × 15 = 810: 1 | 73 × 15 = 1095: 1 | 4350: 4 |"
+new = "| losses | 163 × 17 = 2771: 3 | 54 × 17 = 918: 1 | 73 × 17 = 1241: 1 | 4930: 5 |"
+
+[[edit]]
+file = "docs/worked-example.md"
+old = "| Sum of the lines | 726 |"
+new = "| Sum of the lines | 727 |"
+
+[[edit]]
+file = "docs/worked-example.md"
+old = "| Balance | 666 |"
+new = "| Balance | 667 |"
+
+[[edit]]
+file = "docs/worked-example.md"
+old = "| Due (R7.8) | 666 |"
+new = "| Due (R7.8) | 667 |"
+
+[[edit]]
+file = "docs/worked-example.md"
+old = "add up to 1592 cents"
+new = "add up to 1593 cents"
+
+[[edit]]
+file = "docs/worked-example.md"
+old = "and 1525 to the fund"
+new = "and 1526 to the fund"
+
+[[edit]]
+file = "tests/test_worked_example.py"
+old = "\"ada\": [4, 21, 6, 2, -7,"
+new = "\"ada\": [4, 21, 6, 3, -7,"
+
+[[edit]]
+file = "tests/test_worked_example.py"
+old = "[bill.balance for bill in closed.bills] == [666,"
+new = "[bill.balance for bill in closed.bills] == [667,"
+
+[[edit]]
+file = "tests/test_worked_example.py"
+old = "[bill.due for bill in closed.bills] == [666,"
+new = "[bill.due for bill in closed.bills] == [667,"
+
+[[edit]]
+file = "tests/test_worked_example.py"
+old = "[16, 40, 68, 4, -12,"
+new = "[16, 40, 68, 5, -12,"
+
+[[edit]]
+file = "tests/test_worked_example.py"
+old = "(67, 1525)"
+new = "(67, 1526)"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "for m in (\"ada\", \"bo\")] == [4, 5]"
+new = "for m in (\"ada\", \"bo\")] == [4, 6]"
+
+[[edit]]
+file = "tests/test_statement.py"
+old = "totals[Line.LOSSES] == 2"
+new = "totals[Line.LOSSES] == 3"
+
+[[edit]]
+file = "tests/test_statement.py"
+old = "closed.statement.fund == 1092"
+new = "closed.statement.fund == 1093"
+
+[[edit]]
+file = "tests/test_properties.py"
+old = "round_to_cents(lost * 15)"
+new = "round_to_cents(lost * 17)"

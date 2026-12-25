@@ -1,0 +1,59 @@
+name: Calibrate trial
+on:
+  push:
+    branches: [108-hard-tasks]
+    paths: [.github/workflows/calibrate-trial.yml]
+permissions:
+  contents: read
+jobs:
+  calibrate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - name: Settings for Haiku
+        run: |
+          uv sync --locked
+          sed -i -e 's/^provider = "ollama".*/provider = "anthropic"\neffort = "medium"\nmax_tokens = 16000/' \
+            -e 's/^model = "harness-coder".*/model = "claude-haiku-5-5"/' \
+            -e 's/^max_steps = .*/max_steps = 60/' -e 's/^max_minutes = .*/max_minutes = 15/' \
+            -e 's/^context_tokens = 8192.*/context_tokens = 100000\nmax_dollars = 0.08/' harness.toml
+          printf '\n[prices."claude-haiku-5-5"]\ninput = 0.1\noutput = 0.5\ncache_read = 0.01\ncache_write = 0.125\n' >> harness.toml
+      - name: Calibrate
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          mkdir -p runs && cp -r candidates runs/candidates
+          uv run harness ping
+          uv run harness calibrate --repeat 3 --workers 4
+      - if: always()
+        run: |
+          uv run python - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          from harness.config import load_config
+          from harness.grading import Suite, grade_code
+          from harness.tools.shell import make_runner
+          runner = make_runner(load_config(Path("harness.toml")).sandbox)
+          suite = Suite(Path("runs/candidates"), Path("practice/hard/workspace"))
+          tasks, total = {t.id: t for t in suite.tasks()}, 0.0
+          for path in sorted(Path("runs").glob("*/*/*/trace.jsonl")):
+              records = [json.loads(line) for line in path.open()]
+              costs = [r["call"]["cost"] for r in records if r.get("call")]
+              total += sum(c or 0 for c in costs)
+              stops = [r["status"] + ": " + r["reason"][:120] for r in records if r["event"] == "stop"]
+              name = path.parent.name
+              task = tasks[name.rsplit("-", 1)[0]]
+              grade = grade_code(suite, task, path.parent / "workspace", runner)
+              print("=====", name, "PASS" if grade.passed else "FAIL", f"${sum(c or 0 for c in costs):.4f}",
+                    "unknown cost" if None in costs else "", len(costs), "calls", stops, flush=True)
+              if not grade.passed:
+                  print(grade.detail[:300])
+                  print("\n".join(l[:220] for l in grade.output.splitlines() if l.startswith(("E ", "FAILED", "ERROR")))[:2500])
+          print(f"TOTAL ${total:.4f}")
+          PY
+      - if: always()
+        run: git add -A practice DATA.md && git diff --cached --stat && git diff --cached DATA.md practice/hard/splits.toml

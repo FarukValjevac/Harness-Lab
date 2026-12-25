@@ -1,0 +1,6 @@
+id = "battery-percent"
+goal = "The statement's last line should also say how full the battery is, as a whole percentage of its capacity, rounded down: `battery at the end of the month: 0.375 kWh (3%)`. A cooperative whose battery has a capacity of 0 gets the line without a percentage."
+acceptance = [
+  "`python -m lumen statement` prints the percentage",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

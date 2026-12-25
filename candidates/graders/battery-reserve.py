@@ -1,0 +1,88 @@
+import ast
+import re
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from lumen.closing import Cooperative, close_month
+from lumen.files import read_battery, read_members
+from lumen.flows import Flow
+from tests.samples import MARCH, quiet_month
+
+
+ROOT = Path(__file__).parent.parent
+
+
+def imports_of(module: str) -> set[str]:
+    tree = ast.parse((ROOT / f"src/lumen/{module}.py").read_text())
+    found = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    return found | {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+
+
+def test_the_layers_stay_apart() -> None:
+    assert not imports_of("battery") & {"lumen.tariff", "lumen.clock", "lumen.settlement"}
+    assert not imports_of("settlement") & {"lumen.tariff", "lumen.billing", "lumen.closing"}
+    assert not imports_of("tariff") & {"lumen.battery", "lumen.settlement"}
+    text = "".join((ROOT / f"src/lumen/{name}.py").read_text() for name in ("battery", "settlement"))
+    assert "dusk" not in text.lower()  # the bands are the tariff's
+
+
+COOP = """
+[battery]
+capacity_wh = 10000
+limit_wh = 1500
+level_wh = 5000
+{battery}
+[[members]]
+id = "ada"
+name = "Ada"
+kind = "roof"
+beams = 1
+joined = 2024-01-01
+{member}
+"""
+
+
+def taken(tmp_path: Path, battery: str, day: date, slot: int, used: int = 900) -> int:
+    path = tmp_path / "coop.toml"
+    path.write_text(COOP.format(battery=battery, member=""))
+    members, balances = read_members(path)
+    coop = Cooperative(members, *read_battery(path), balances)
+    use = {("ada", day, slot): (0, used)}
+    closed = close_month(coop, MARCH, quiet_month(members, MARCH, use))
+    return sum(result.total(Flow.BATTERY_TAKEN) for result in closed.settled)
+
+
+@pytest.mark.parametrize(
+    ("reserve", "day", "slot", "expected"),
+    [
+        (4500, date(2026, 3, 3), 20, 500),
+        (4500, date(2026, 3, 3), 63, 500),
+        (4500, date(2026, 3, 3), 64, 900),
+        (4500, date(2026, 3, 3), 87, 900),
+        (4500, date(2026, 3, 3), 88, 500),
+        (4500, date(2026, 3, 15), 70, 500),  # a Sunday has no dusk
+        (4500, date(2026, 3, 29), 60, 500),
+        (6000, date(2026, 3, 3), 20, 0),
+        (6000, date(2026, 3, 3), 70, 900),
+        (0, date(2026, 3, 3), 20, 900),
+    ],
+)
+def test_what_the_battery_offers(tmp_path: Path, reserve: int, day: date, slot: int, expected: int) -> None:
+    assert taken(tmp_path, f"reserve_wh = {reserve}", day, slot) == expected
+
+
+def test_without_a_reserve_nothing_changes(tmp_path: Path) -> None:
+    assert taken(tmp_path, "", date(2026, 3, 3), 20) == 900
+
+
+@pytest.mark.parametrize("reserve", [-1, 10_001])
+def test_an_impossible_reserve_is_refused(tmp_path: Path, reserve: int) -> None:
+    with pytest.raises(ValueError, match="reserve"):
+        taken(tmp_path, f"reserve_wh = {reserve}", date(2026, 3, 3), 20)
+
+
+def test_the_documents_know_the_reserve() -> None:
+    assert "reserve_wh" in (ROOT / "docs/files.md").read_text()
+    assert re.search("reserve", (ROOT / "docs/rules-5-battery.md").read_text(), re.IGNORECASE)

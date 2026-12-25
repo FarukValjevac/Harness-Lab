@@ -1,0 +1,7 @@
+id = "battery-reserve"
+goal = "Give the battery a reserve for the expensive hours. The cooperative's file can say `reserve_wh` in `[battery]`; without it the reserve is 0. In a slot of any other band than dusk, the battery offers only what its level holds above the reserve. In dusk it offers energy as before. Charging does not change."
+acceptance = [
+  "Closing a month and the commands respect the reserve",
+  "A reserve below 0 or above the capacity is refused",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

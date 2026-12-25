@@ -1,0 +1,6 @@
+id = "collect-from"
+goal = "The cooperative wants to choose from which balance on a bill is collected (500 cents today). Its file can say `collect_from = 800` (cents) in a table `[billing]`; without it, everything stays as it is. The amount applies to all bills of the month. An amount below 0 is refused."
+acceptance = [
+  "The commands `bills` and `statement` read the amount from the file and use it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

@@ -1,0 +1,131 @@
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+    produced: WattHours
+    used: WattHours
+
+    def'''
+new = '''
+    produced: WattHours
+    used: WattHours
+    is_correction: bool = False
+    """Replaces the reading of the same member and interval (R3.7)."""
+
+    def'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+        for reading in readings:
+            self._add(reading)
+'''
+new = '''
+        for reading in sorted(readings, key=lambda reading: reading.is_correction):
+            self._add(reading)
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = "\"\"\"Take in a reading, or refuse it (R3.1, R3.2).\"\"\""
+new = "\"\"\"Take in a reading, or refuse it (R3.1, R3.2, R3.7). Corrections come last.\"\"\""
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+        if slot in slots:
+            raise ValueError(f"{reading.member}: two readings for {day} slot {slot}")
+'''
+new = '''
+        before = slots.get(slot)
+        if reading.is_correction and before is None:
+            raise ValueError(f"{reading.member}: nothing to correct on {day} slot {slot}")
+        if before is not None and reading.is_correction == before.is_correction:
+            what = "corrections" if reading.is_correction else "readings"
+            raise ValueError(f"{reading.member}: two {what} for {day} slot {slot}")
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+READING_COLUMNS = ["member", "day", "slot", "produced_wh", "used_wh"]
+'''
+new = '''
+READING_COLUMNS = ["member", "day", "slot", "produced_wh", "used_wh"]
+NOTE = "note"
+CORRECTION = "correction"
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+        if rows.fieldnames != READING_COLUMNS:
+'''
+new = '''
+        if rows.fieldnames not in (READING_COLUMNS, [*READING_COLUMNS, NOTE]):
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+                yield Reading(row["member"], interval, int(row["produced_wh"]), int(row["used_wh"]))
+'''
+new = '''
+                note = row.get(NOTE, "")
+                if note not in ("", CORRECTION):
+                    raise ValueError(f"note must be empty or {CORRECTION}, not {note!r}")
+                amounts = int(row["produced_wh"]), int(row["used_wh"])
+                yield Reading(row["member"], interval, *amounts, is_correction=note == CORRECTION)
+'''
+
+[[edit]]
+file = "docs/rules-3-metering.md"
+old = '''
+
+## Missing readings'''
+new = '''
+- **R3.7** A **correction** replaces the reading of the same member, day and slot, whichever comes first. It obeys R3.1
+  and R3.2 itself. Refused: a correction without a reading, and a second one for the same reading.
+
+## Missing readings'''
+
+[[edit]]
+file = "docs/files.md"
+old = "One row per member, day and slot,"
+new = '''
+A sixth column `note` is optional: `correction` in it makes the row a correction (R3.7), otherwise it is empty.
+
+One row per member, day and slot,'''
+
+[[edit]]
+file = "tests/test_metering.py"
+old = "def test_refused_readings() -> None:"
+new = '''
+def test_a_correction_replaces_its_reading_in_any_order() -> None:
+    """R3.7"""
+    rows = [Reading("ada", at(DAY), 0, 50), Reading("ada", at(DAY), 0, 70, is_correction=True)]
+    for order in (rows, rows[::-1]):
+        assert MeterBook([member("ada")], order).day_of("ada", DAY)[0] == Net(need=70)
+
+
+def test_refused_corrections() -> None:
+    """R3.7"""
+    correction = Reading("ada", at(DAY), 0, 70, is_correction=True)
+    with pytest.raises(ValueError, match="ada: nothing to correct on 2026-03-03 slot 0"):
+        MeterBook([member("ada")], [correction])
+    with pytest.raises(ValueError, match="two corrections"):
+        MeterBook([member("ada")], [correction, Reading("ada", at(DAY), 0, 1), correction])
+
+
+def test_refused_readings() -> None:'''
+
+[[edit]]
+file = "tests/test_files.py"
+old = "def test_a_correction_replaces_a_reading("
+new = '''
+def test_another_note_is_refused(path: Path) -> None:
+    path.write_text(HEADER.strip() + ",note\nada,2026-03-03,0,0,400,fixed\n")
+    with pytest.raises(ValueError, match="line 2: note must be empty or correction"):
+        list(read_readings(path))
+
+
+def test_a_correction_replaces_a_reading('''

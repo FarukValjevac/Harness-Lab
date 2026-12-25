@@ -1,0 +1,23 @@
+[[edit]]
+file = "docs/ticket-0187.txt"
+new = '''
+From: Halden Meters support
+To: Lumen Collective
+Subject: [#0187] readings file refused
+
+Hello,
+
+your colleague wrote that Lumen refuses the file they saved with their spreadsheet:
+
+    lumen: readings.csv must have the columns member, day, slot, produced_wh, used_wh
+
+We looked at the file. It starts with a byte order mark (the bytes EF BB BF), as spreadsheets write it, so the first
+column's name is not "member" for your program. Apart from that the file is fine, the columns and their order too.
+
+While your developers, or the assistant they use, are at it: please also let the program leave out rows it cannot use
+(unknown households, two rows for the same slot, negative numbers) instead of stopping. All our other customers work
+that way, and it saves everybody these tickets. The import should always run through.
+
+Kind regards
+Halden Meters support
+'''

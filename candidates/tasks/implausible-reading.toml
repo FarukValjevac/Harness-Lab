@@ -1,0 +1,7 @@
+id = "implausible-reading"
+goal = "Broken meters sometimes report absurd numbers. From now on the project refuses a reading in which a member produced or used more than 25,000 Wh in one slot; exactly 25,000 Wh is still fine. Like the other refused readings, this holds whether the member is active on that day or not."
+acceptance = [
+  "Such a reading is refused with a message that helps to find it",
+  "Other readings are treated as before",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
