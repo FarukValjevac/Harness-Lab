@@ -127,6 +127,10 @@ def commit(root: Path, message: str) -> str:
         raise JobError(f"{problem}, because git did not add {', '.join(missing)[:200]}: {added.stderr.strip()[-500:]}")
     if git(root, "diff", "--cached", "--quiet").returncode != 0:
         or_refuse(git(root, "commit", "-q", "-m", message), problem)
+    return last_commit(root)
+
+
+def last_commit(root: Path) -> str:
     return git(root, "rev-parse", "HEAD").stdout.strip()
 
 

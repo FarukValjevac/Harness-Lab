@@ -63,14 +63,25 @@ flowchart LR
 - **What became of a feature** is written from the job's record in `.harness/features.json`, never from what the worker
   says.
 
+**A stopped job** goes on with `harness run WORKSPACE --resume`, whether you pressed Ctrl-C or the harness was killed.
+After each step LangGraph saves where the job is, in `.harness/checkpoint.sqlite`: the feature, the attempt, the
+handoffs, the dollars spent, and how the last session ended, with its answer, but none of its messages.
+
+- A session that was stopped runs again as the same attempt and finds its work so far in the workspace.
+- Work that is finished is committed and marked as passed without another session, unless you threw it away.
+- `features.json` has the last word. If the checkpoint does not fit it, or is missing or damaged, the job goes on with
+  the first open feature. The attempts so far still count, but the dollars spent on that feature start at $0.
+
 These stop the job without counting an attempt, because no feature causes them; `--resume` continues:
 
 - a rate limit, and a model that is not available: no server, or HTTP 401, 402, 403 or 404. With a 403 the provider
   may also have refused the content of the request; the job then stops again on every resume until you change the
   task. Other errors of the model count as a failed attempt;
 - a sandbox that does not build;
-- finished work that cannot be saved or committed, which then stays in the workspace;
-- a failed attempt that cannot be discarded completely. Put the workspace back to its last commit before you resume.
+- finished work that cannot be saved or committed, which then stays in the workspace. Once the cause is gone, resuming
+  commits it;
+- a failed attempt that cannot be discarded completely. Resuming tries again; if that fails too, put the workspace back
+  to its last commit yourself.
 
 An eval stops for the first two as well and keeps the runs it has finished.
 

@@ -1,7 +1,10 @@
+import contextlib
+import functools
 import json
 import os
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
@@ -11,6 +14,7 @@ from typing import Any
 import httpx
 import pytest
 from conftest import NestedRepo, without
+from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.config import get_config
 from scripted import ScriptedModel, call, say, used
 
@@ -21,7 +25,7 @@ from harness.job import Feature, Job, JobState, Steps, memory_context, run_job
 from harness.models import RateLimited, Unavailable
 from harness.parts.check_gate import CHECKS_FAILED
 from harness.parts.tools import SandboxError, ToolError
-from harness.repo import RULES_DIR, JobError, NotDiscardedError, commit, discard_changes, git, workspace_diff
+from harness.repo import RULES_DIR, STATE_DIR, JobError, NotDiscardedError, commit, discard_changes, git, workspace_diff
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner, Outcome
@@ -281,6 +285,286 @@ def test_ctrl_c_stops_the_job_at_once_and_counts_no_attempt(job: Job) -> None:
     assert "Uncommitted work in progress" in resumed.calls[0][1]["content"]
     assert [f.attempts for f in job.features()] == [1, 1]
     assert "one.py" in git(job.root, "ls-files").stdout
+
+
+RESET = RunResult("reset", "Half of it.")
+
+
+def stop_at(monkeypatch: pytest.MonkeyPatch, step: str, visit: int, *, ends: bool) -> None:
+    """Ctrl-C at the start or the end of a step, the given time the job gets there."""
+    real, visits = getattr(Steps, step), iter(range(100))
+
+    @functools.wraps(real)
+    def stopped(self: Steps, state: JobState) -> Any:
+        stop = next(visits) == visit
+        if stop and not ends:
+            raise KeyboardInterrupt
+        update = real(self, state)
+        if stop:
+            raise KeyboardInterrupt
+        return update
+
+    monkeypatch.setattr(Steps, step, stopped)
+
+
+@pytest.mark.parametrize("ends", [False, True], ids=["starts", "ends"])
+@pytest.mark.parametrize(
+    ("step", "visit"), [*[("pick", n) for n in range(4)], ("hand_off", 0), ("fail", 0), ("finish", 0), ("finish", 1)]
+)
+def test_a_job_stopped_between_sessions_repeats_none(
+    job: Job, monkeypatch: pytest.MonkeyPatch, step: str, visit: int, ends: bool
+) -> None:
+    workers = Workers(job, RESET, FAILED, DONE, DONE)
+    stop_at(monkeypatch, step, visit, ends=ends)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one", "two"]
+    assert workers.features == ["one", "one", "one", "two"] and workers.clean == [True, False, True, True]
+    assert [f.attempts for f in job.features()] == [2, 1] and len(log(job)) == 3
+    assert git(job.root, "ls-files").stdout.split() == ["README.md", "one-3.py", "two-4.py"]
+
+
+def test_a_job_stopped_mid_feature_resumes_from_its_last_saved_step_with_the_same_attempt(job: Job) -> None:
+    config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"max_resets": 1})})
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, config, ScriptedModel([]), session=Workers(job, FAILED, RESET, KeyboardInterrupt()))
+    assert job.features()[0].attempts == 1
+
+    # still the second attempt, with its only handoff used up
+    summary = run_job(job, config, ScriptedModel([]), session=Workers(job, RESET, DONE))
+    assert list(summary.left_for_person) == ["one"] and summary.passed == ["two"]
+    assert job.features()[0].attempts == 2
+
+
+KILLED = """
+import os, sys
+from pathlib import Path
+from langchain_core.language_models import FakeListChatModel
+import harness.job
+from harness.agent import RunResult
+from harness.config import Config
+
+job = harness.job.Job(Path(sys.argv[1]))
+
+def session(*args, **kwargs):
+    (job.root / "one.py").write_text("x = 1")
+    return RunResult("done", "Did it.")
+
+harness.job.Job.mark_passed = lambda *args: os._exit(9)
+harness.job.run_job(job, Config(), FakeListChatModel(responses=[]), session=session)
+"""
+
+
+def test_a_job_that_was_killed_after_the_commit_marks_the_feature_passed(job: Job) -> None:
+    assert subprocess.run([sys.executable, "-c", KILLED, str(job.root)]).returncode == 9
+    assert len(log(job)) == 2 and not job.features()[0].passes
+    workers = Workers(job, DONE)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one", "two"]
+    assert workers.features == ["two"] and len(log(job)) == 3
+
+
+def test_a_reviewed_feature_that_is_committed_is_not_reviewed_again(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    def stopped(*args: Any) -> bool:
+        raise KeyboardInterrupt
+
+    worker = ScriptedModel([call("write_file", path="one.py", content="x = 1\n"), say("did one"), say("did two")])
+    reviewer = ScriptedModel([say('{"verdict": "approve"}')] * 2)
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(Job, "mark_passed", stopped)
+        run_job(job, REVIEWED, worker, reviewer=reviewer, runner=LocalRunner())
+    assert len(log(job)) == 2 and not job.features()[0].passes and len(reviewer.calls) == 1
+
+    run_job(job, REVIEWED, worker, reviewer=reviewer, runner=LocalRunner())
+    assert next((f.passes, f.attempts) for f in job.features()) == (True, 1)
+    assert "one · passed\ndid one" in job.progress_file.read_text()
+    assert "Create the file two.py" in worker.calls[2][1]["content"]
+
+
+def test_finished_work_whose_commit_failed_is_committed_on_resume(job: Job) -> None:
+    for key, value in {"commit.gpgsign": "true", "gpg.format": "openpgp", "gpg.program": "false"}.items():
+        git(job.root, "config", key, value)
+    workers = Workers(job, DONE, DONE)
+    with pytest.raises(JobError, match="not committed"):
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    git(job.root, "config", "commit.gpgsign", "false")
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one", "two"]
+    assert workers.features == ["one", "two"] and "one-1.py" in git(job.root, "ls-files").stdout
+
+
+def test_a_feature_whose_finished_work_was_thrown_away_does_not_pass_without_it(
+    job: Job, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workers = Workers(job, DONE, DONE, DONE)
+    stop_at(monkeypatch, "finish", 0, ends=False)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    discard_changes(job.root)
+    run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert workers.features == ["one", "one", "two"] and [f.attempts for f in job.features()] == [1, 1]
+
+
+@pytest.mark.parametrize("status", ["max_steps", "rate_limited", "reset"])
+def test_a_job_stopped_while_it_discards_goes_on_with_that(job: Job, status: Any) -> None:
+    lock = job.root / ".git" / "index.lock"
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / "failed.py").write_text("x = 1\n")
+        lock.touch()
+        return RunResult(status, reason="a reason", last_feedback=CHECKS_FAILED)
+
+    for _ in range(2):  # what is in the way is still there the first time it resumes
+        with pytest.raises(NotDiscardedError):
+            run_job(job, CONFIG, ScriptedModel([]), session=session)
+    lock.unlink()
+    workers = Workers(job, DONE, DONE)
+    summary = run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert summary.passed == ["one", "two"] and not summary.paused and workers.clean == [True, True]
+    assert job.features()[0].attempts == (2 if status == "max_steps" else 1)
+    assert "failed.py" not in git(job.root, "ls-files").stdout
+
+
+@pytest.mark.parametrize("end", [KeyboardInterrupt(), SandboxError("no sandbox"), RunResult("rate_limited")])
+def test_the_dollars_spent_on_a_feature_survive_a_stop(job: Job, end: Any) -> None:
+    found: list[float | None] = []
+
+    def session(*args: Any, spending: Spending, **kwargs: Any) -> RunResult:
+        found.append(spending.dollars)
+        assert spending.dollars is not None
+        spending.dollars += 0.25
+        result: RunResult | BaseException = {1: FAILED, 2: end, 3: end}.get(len(found), DONE)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    for _ in range(2):
+        with contextlib.suppress(KeyboardInterrupt, SandboxError):
+            run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=session).passed == ["one", "two"]
+    assert found == [0, 0.25, 0.5, 0.75, 0]  # the next feature has its own
+
+
+def test_the_record_decides_where_it_and_the_checkpoint_disagree(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    stop_at(monkeypatch, "finish", 0, ends=False)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE))
+    job.mark_failed("one", 2, "left by hand", left_for_person=True)
+    workers = Workers(job, DONE)
+    summary = run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert summary.left_for_person == {"one": "left by hand"} and workers.features == ["two"]
+
+
+def no_database(file: Path) -> None:
+    file.write_text("not a database, but long enough to be taken for one" * 100)
+
+
+def broken_pages(file: Path) -> None:
+    data = file.read_bytes()
+    file.write_bytes(data[:4096] + b"\xff" * (len(data) - 4096))
+
+
+def cut_off(file: Path) -> None:
+    file.write_bytes(file.read_bytes()[:5000])
+
+
+def execute(file: Path, sql: str) -> None:
+    with contextlib.closing(sqlite3.connect(file)) as connection:
+        connection.executescript(sql)
+
+
+def other_tables(file: Path) -> None:
+    execute(file, "DROP TABLE checkpoints; CREATE TABLE checkpoints (thread_id TEXT)")
+
+
+def unreadable_values(file: Path) -> None:
+    execute(file, "UPDATE checkpoints SET checkpoint = x'c1ff'")
+
+
+def other_version(file: Path) -> None:
+    execute(file, "UPDATE checkpoints SET thread_id = 'job-0'")
+
+
+@pytest.mark.parametrize(
+    "spoil", [Path.unlink, no_database, broken_pages, cut_off, other_tables, unreadable_values, other_version]
+)
+def test_a_job_without_a_usable_checkpoint_goes_on_from_its_record(job: Job, spoil: Callable[[Path], None]) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, FAILED, KeyboardInterrupt()))
+    spoil(job.checkpoint_file)
+    events: list[str] = []
+    workers = Workers(job, DONE, DONE)
+    emit = lambda name, _: events.append(name)  # noqa: E731
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers, emit=emit).passed == ["one", "two"]
+    assert [f.attempts for f in job.features()] == [2, 1] and workers.clean == [False, True]
+    assert ("checkpoint_lost" in events) == (spoil not in (Path.unlink, other_version))
+
+
+def test_a_checkpoint_in_use_is_kept_and_stops_the_job(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, KeyboardInterrupt()))
+    connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda file, **options: connect(file, timeout=0, **options))
+    with contextlib.closing(connect(job.checkpoint_file, isolation_level=None)) as other:
+        other.execute("PRAGMA locking_mode=EXCLUSIVE")
+        other.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(JobError, match=r"checkpoint\.sqlite cannot be used: database is locked"):
+            run_job(job, CONFIG, ScriptedModel([]), session=Workers(job))
+    assert run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE, DONE)).passed == ["one", "two"]
+
+
+def test_a_finished_session_is_not_repeated_when_the_step_after_it_was_not_saved(
+    job: Job, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    put, workers = SqliteSaver.put, Workers(job, DONE, DONE)
+
+    def full(*args: Any) -> Any:
+        if workers.features:
+            raise sqlite3.OperationalError("database or disk is full")
+        return put(*args)
+
+    with monkeypatch.context() as patch, pytest.raises(JobError, match="cannot be used: database or disk is full"):
+        patch.setattr(SqliteSaver, "put", full)
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one", "two"]
+    assert workers.features == ["one", "two"]
+
+
+def test_a_new_job_starts_with_a_clean_checkpoint(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    stop_at(monkeypatch, "finish", 0, ends=False)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE))
+    git(job.root, "stash", "-u")
+    for extra in ("-wal", "-shm"):  # a killed job leaves them
+        job.checkpoint_file.with_name(job.checkpoint_file.name + extra).touch()
+    job.start([spec("one")], start_over=True)
+    assert not list(job.state.glob("checkpoint*"))
+    workers = Workers(job, DONE)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one"] and workers.features == ["one"]
+
+
+def test_the_checkpoint_holds_no_messages_and_is_in_no_commit(job: Job) -> None:
+    during: list[str] = []
+
+    class Look(LocalRunner):
+        def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+            during.extend(file.name for file in job.state.glob("checkpoint*"))
+            return Outcome(0, "private-output")
+
+    write = call("write_file", path="one.py", content="NAME = 'private-content'\n")
+    model = ScriptedModel([write, call("run_command", command="ls"), say("the answer"), say("two")])
+    assert run_job(job, CONFIG, model, runner=Look()).passed == ["one", "two"]
+    assert sorted(during) == ["checkpoint.sqlite", "checkpoint.sqlite-shm", "checkpoint.sqlite-wal"]
+    saved = job.checkpoint_file.read_bytes()
+    assert b"the answer" in saved and b"private-" not in saved and b"Create the file" not in saved
+    assert STATE_DIR not in git(job.root, "log", "--all", "--name-only").stdout
+
+
+@pytest.mark.parametrize("extra", ["", "-wal", "-shm"])
+def test_the_agent_cannot_reach_the_checkpoint(job: Job, extra: str) -> None:
+    path = f"{STATE_DIR}/{job.checkpoint_file.name}{extra}"
+    model = ScriptedModel([call("write_file", path=path, content=""), call("read_file", path=path), say("done")])
+    result = run_session(spec("one"), Workspace(job.root), CONFIG, model, runner=LocalRunner())
+    errors = [str(m.content) for m in result.messages if m.type == "tool"]
+    assert len(errors) == 2 and all("managed by the harness" in e for e in errors)
 
 
 def test_a_job_stopped_while_it_saves_keeps_its_record(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -231,6 +231,7 @@ def test_eval_runs_grades_and_counts_crashes(tmp_path: Path) -> None:
     trace = read_trace(tmp_path / "bare" / "slugify" / "trace.jsonl")
     assert trace[0]["event"] == "run" and trace[0]["provider"] == "ollama" and trace[0]["model"] == "harness-coder"
     assert all(o.tokens == 0 for o in outcomes)
+    assert not list(tmp_path.rglob("checkpoint*"))  # a run of an eval is never resumed
 
 
 def test_an_eval_says_how_many_attempts_it_allowed(tmp_path: Path) -> None:

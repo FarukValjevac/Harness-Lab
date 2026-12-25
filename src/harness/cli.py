@@ -76,6 +76,8 @@ def console(event: str, data: dict[str, Any]) -> None:
         print(f"  review: {data['verdict']}")
     elif event == "review_passthrough":
         print("  review: let through without approval")
+    elif event == "checkpoint_lost":
+        print(f"the saved step of the job cannot be read ({data['reason']}); going on from its record")
     elif event == "crash":
         print(f"  ■ crash: {data['error']}")
     elif event == "stop":
@@ -191,7 +193,8 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
     except (SandboxError, ToolError, JobError) as exc:  # not the agent's fault: no sandbox, or git or the disk refused
         if isinstance(exc, NotDiscardedError):
             work = (
-                "Before you resume, put the workspace back to its last commit: the next attempt builds on what is left."
+                "Resuming tries again to discard them. If that fails too, put the workspace back to its last commit "
+                "yourself."
             )
         else:
             work = "Its work so far is still in the workspace."
@@ -199,7 +202,7 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
         print(
             f"error: {exc}\n"
             f"The feature is still open and this attempt does not count. {work} "
-            "What the agent answered is in the trace; resuming asks the model again.\n"
+            "What the agent answered is in the trace; resuming repeats the step that failed.\n"
             f"resume later: harness run {workspace} --resume",
             file=sys.stderr,
         )
@@ -347,7 +350,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "ping":
         return ping()
     if args.command == "run":
-        return run(args.workspace, args.task, args.resume, args.start_over, args.runs)
+        try:
+            return run(args.workspace, args.task, args.resume, args.start_over, args.runs)
+        except KeyboardInterrupt:
+            job = Job(args.workspace)
+            resume = (
+                f"; resume later: harness run {args.workspace} --resume" if job.exists() and job.next_open() else ""
+            )
+            print(f"\nstopped{resume}", file=sys.stderr)
+            return 130
     if args.command == "eval":
         return evaluate(args)
     if args.command == "lessons":
