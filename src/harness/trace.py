@@ -220,6 +220,8 @@ class TraceSummary:
     unknown_costs: int
     """Model calls whose cost is not known."""
     duration_s: float
+    uncounted: int = 0
+    """Model calls whose tokens the provider did not count. They are missing in `tokens`."""
 
     def parts(self) -> tuple[str, ...]:
         cost = _dollars(self.cost)
@@ -248,8 +250,10 @@ def summarize_trace(records: Iterable[dict[str, Any]]) -> TraceSummary:
     tools = [r for r in items if r["event"] == "tool"]
     failed = sum(not t["ok"] for t in tools)
     tokens = sum((c.get("prompt_tokens") or 0) + (c.get("completion_tokens") or 0) for c in calls)
+    uncounted = sum(c.get("prompt_tokens") is None for c in calls)
     duration_s = float(items[-1]["elapsed_s"]) if items else 0.0
-    return TraceSummary(len(calls), len(tools), failed, tokens, sum(known), len(costs) - len(known), duration_s)
+    unknown = len(costs) - len(known)
+    return TraceSummary(len(calls), len(tools), failed, tokens, sum(known), unknown, duration_s, uncounted)
 
 
 def render_html(records: Iterable[dict[str, Any]], title: str, summary: TraceSummary | None = None) -> str:

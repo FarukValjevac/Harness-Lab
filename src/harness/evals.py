@@ -141,7 +141,7 @@ def run_one(
         grade.detail,
         steps=sum(r["event"] == "model" for r in records),
         seconds=round(time.monotonic() - started, 1),
-        tokens=spent.tokens,
+        tokens=None if spent.uncounted else spent.tokens,
         passthroughs=sum(r["event"] == "review_passthrough" for r in records),
         max_attempts=eval_config.harness.max_attempts,
         calls=spent.model_calls,

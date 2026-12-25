@@ -123,9 +123,10 @@ When to use it:
 The results table shows, per configuration, the averages of one run: passes, the share finished without a person (the
 harness took the task as done; the hidden grader may still fail it), cost, tokens, model calls, steps (the worker's calls)
 and time. Tokens, calls and cost include the reviewer, the screener and handoff notes. With `--repeat N` each average has
-its **noise** (±): how far it would move by chance if every task ran once more, as one standard deviation, estimated from
-how much the runs of the same task differ ([`results.py`](../src/harness/results.py)). A difference smaller than that is
-no finding. The totals per task are below the table.
+its **noise** (±): how far an average over one run of each task moves by chance, as one standard deviation, estimated from
+how much the runs of the same task differ ([`results.py`](../src/harness/results.py)). Two equal configurations, run
+once each, differ by more than that about half of the time, so take only a difference of about three times the noise as a
+finding; averages of N repeats move √N times less. The totals per task are below the table.
 
 ## Choosing the parts
 

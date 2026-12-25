@@ -20,8 +20,8 @@ class Outcome:
     steps: int
     """Replies of the worker."""
     seconds: float
-    tokens: int = 0
-    """Prompt and completion tokens of every model call in the run."""
+    tokens: int | None = 0
+    """Prompt and completion tokens of every model call in the run. None: the provider did not count them all."""
     passthroughs: int = 0
     """Times the reviewer let work through without approval, because its rounds were used up."""
     max_attempts: int = 1
@@ -59,9 +59,15 @@ def _values(outcomes: list[Outcome], measure: str) -> list[float] | None:
     return known if len(known) == len(values) else None
 
 
+def _by_task(outcomes: list[Outcome]) -> list[list[Outcome]]:
+    return [[o for o in outcomes if o.task == task] for task in dict.fromkeys(o.task for o in outcomes)]
+
+
 def average(outcomes: list[Outcome], measure: str) -> float | None:
-    values = _values(outcomes, measure)
-    return fmean(values) if values else None
+    """Every task counts the same, also when a stopped eval ran some of them more often."""
+    per_task = [_values(runs, measure) for runs in _by_task(outcomes)]
+    known = [fmean(values) for values in per_task if values]
+    return fmean(known) if known and len(known) == len(per_task) else None
 
 
 def total(outcomes: list[Outcome], measure: str) -> float | None:
@@ -72,12 +78,12 @@ def total(outcomes: list[Outcome], measure: str) -> float | None:
 def noise(outcomes: list[Outcome], measure: str) -> float | None:
     """How far the average over one run of each task moves by chance: its standard deviation.
 
-    It comes from how much the runs of the same task differ, not from how much the tasks differ. None if a task ran
-    only once.
+    It comes from how much the runs of the same task differ, not from how much the tasks differ. The average over N
+    runs of each task moves √N times less. None if a task ran only once.
     """
     spreads = []
-    for task in {o.task for o in outcomes}:
-        values = _values([o for o in outcomes if o.task == task], measure)
+    for runs in _by_task(outcomes):
+        values = _values(runs, measure)
         if values is None or len(values) < 2:
             return None
         spreads.append(variance(values))
@@ -149,10 +155,18 @@ def results_table(outcomes: list[Outcome], meta: dict[str, Any], date: str | Non
             *([role, m["provider"], m["model"], m["base_url"]] for role, m in meta["roles"].items()),
         ),
         "",
-        "Averages per run:",
+        "Averages per run; every task counts the same:",
         "",
         *_table(
-            ["Harness", "Passed", "Code", "Research", *list(titles.values())[1:], "Pass-throughs", "Max attempts"],
+            [
+                "Harness",
+                "Passed",
+                "Code",
+                "Research",
+                *list(titles.values())[1:],
+                "Pass-throughs (total)",
+                "Max attempts",
+            ],
             *(_configuration(name, rows) for name, rows in configs.items()),
         ),
         "",
