@@ -49,10 +49,7 @@ flowchart LR
     L -. every event .-> Tr[Trace] --> E[Evals · lessons]
 ```
 
-The parts: an agent loop, tools locked to the workspace and a Docker sandbox, guides, checks the agent cannot skip,
-citation checks, a reviewer, job memory, context reset, traces, evals and lessons. Those that steer, check or limit the
-agent are the `parts` list in [`harness.toml`](harness.toml). Leave one out to switch it off, which is how the evals
-measure what each one adds. What each part does and where its code is: [docs/HARNESS.md](docs/HARNESS.md).
+The parts that steer, check or limit the agent are the `parts` list in [`harness.toml`](harness.toml). Leave one out to switch it off, which is how the evals measure what each one adds. What each part does and where its code is: [docs/HARNESS.md](docs/HARNESS.md).
 
 ## Quickstart
 
@@ -90,7 +87,7 @@ uv sync
 
 **Choose the model:**
 
-- **Local, with Ollama.** Free, and nothing leaves your machine. This is what `harness.toml` names already:
+- **Local, with Ollama.** Free, and the model runs on your machine. This is what `harness.toml` names already:
 
   ```sh
   ollama pull qwen2.5-coder:3b               # about 2 GB
@@ -116,8 +113,9 @@ Hosted models cost money, unless the provider says otherwise: [docs/MODELS.md](d
 uv run harness ping                       # the model answers and can call tools
 cp -r practice/easy/workspace /tmp/textkit
 uv run harness run /tmp/textkit --task practice/easy/tasks/slugify.toml
-uv run harness trace runs/<the new run>   # open the printed HTML file in a browser
 ```
+
+At the end it prints the path of an HTML file with everything that happened: open it in a browser. The 3B model often doesn't finish this task, and a run can take many minutes.
 
 The first command in the sandbox builds a small Docker image with pytest, ruff, mypy and Hypothesis; after that, commands start in about a second.
 
@@ -128,7 +126,7 @@ The first command in the sandbox builds a small Docker image with pytest, ruff, 
 | `harness ping` | Checks that the model of each role in `harness.toml` answers and can call tools, one line per role (the agent works only through tools). |
 | `harness run WORKSPACE --task T.toml [--task …]` | Starts a job and works through the tasks feature by feature. A feature that fails is tried once more from a clean start (`max_attempts`), then left for a person, and the job goes on. The end lists what became of each feature and why. Refuses to start if the workspace has uncommitted changes, or an unfinished job (`--start-over` replaces it). |
 | `harness run WORKSPACE --resume` | Continues an interrupted job from its last saved step, without counting a new attempt. Ctrl-C stops a job at once. Features left for a person stay with that person: to try them again, start a new job with their tasks. |
-| `harness eval [--only bare,full] [--tasks …] [--repeat N] [--workers N]` | Runs the task suite for the configurations in [`evals.toml`](evals.toml) and writes a results table to `results/`. `--workers` runs several tasks at once, which [helps with a hosted model](docs/HARNESS.md#running-an-eval), hardly with a local one. `--split` runs one split of the hard tasks instead, which are still being made. |
+| `harness eval [--only bare,full] [--tasks …] [--repeat N] [--workers N]` | Runs the task suite for the configurations in [`evals.toml`](evals.toml) and writes a results table to `results/`. `--workers` runs several tasks at once, which [helps with a hosted model](docs/HARNESS.md#running-an-eval), hardly with a local one. `--split` runs one split of the hard tasks instead (`eval`, `held-out` or `tiny`). |
 | `harness study --models a,b [--repeat N] [--limit-usd X] [--workers N]` | Work in progress: runs the same configurations on the held-out hard tasks under each worker model named in [`study.toml`](study.toml), and writes one results file with [what each part adds to each model](docs/HARNESS.md#a-study-over-several-models). |
 | `harness gen-tasks --kind K --seed N [--generator ROLE]` | Lets the model of a role write a candidate for a hard task on [Lumen Collective](practice/hard/workspace): spec, hidden tests, reference solution. It is written to `runs/candidates/` only if the solution passes the hidden tests and the untouched project fails them. |
 | `harness trace RUN_DIR` | Prints a one-line summary of a trace and turns it into one HTML page. |
@@ -155,10 +153,11 @@ Every part in [`harness.parts`](src/harness/parts) is ordinary LangChain middlew
 from langchain.agents import create_agent
 from harness.parts import Budget, LoopBreaker, ToolErrors
 
+# model: any LangChain chat model, tools: your own
 agent = create_agent(model, tools=tools, middleware=[LoopBreaker(), Budget(max_calls=10), ToolErrors()])
 ```
 
-[`examples/drop_in.py`](examples/drop_in.py) is a complete agent with them. What each part does: [docs/HARNESS.md](docs/HARNESS.md).
+[`examples/drop_in.py`](examples/drop_in.py) is a complete agent with them, for the local model. What each part does: [docs/HARNESS.md](docs/HARNESS.md).
 
 ## Self-improvement
 
@@ -166,12 +165,12 @@ agent = create_agent(model, tools=tools, middleware=[LoopBreaker(), Budget(max_c
 
 `harness improve` runs one round. The `improver` model reads the failed runs of the hard tasks and proposes a change to the settings, to the worker's rules or, with `--level code`, to the code of the parts. What keeps it safe:
 
-- **A person decides.** Nothing is tried before you approve it, and a reason you give with a rejection goes back to the improver.
+- **A person decides.** No change is measured or kept before you approve it, and a reason you give with a rejection goes back to the improver. With `--level code` the change is written and checked in the sandbox before you see it. Read it well: approved code runs on your machine, outside the sandbox and with your rights ([what it could do](docs/HARNESS.md#rounds-that-change-the-code)).
 - **Code judges.** An approved change is measured on held-out tasks, of which the improver only sees averages. A fixed rule keeps it or rolls it back.
-- **A fence.** The tasks, the graders, the evals, the sandbox and the rule itself are paths that no proposal may change ([`improve.toml`](improve.toml)).
-- **A limit** on what a round may spend.
+- **A fence.** No proposal may change the tasks, the graders, the evals, the sandbox or the rule itself. [`improve.toml`](improve.toml) lists the closed files; in `harness.toml` only a few tables are open.
+- **A limit** on what a round may spend, in dollars or in minutes. Dollars need the [price](docs/MODELS.md#prices) of every Anthropic model in `harness.toml`.
 
-A version that is kept becomes a folder in [`versions/`](versions). Changed code becomes a local branch, and nothing is pushed. How a round works: [docs/HARNESS.md](docs/HARNESS.md#rounds-of-improvement).
+A version that is kept becomes a folder in [`versions/`](versions), and its settings and rules are used from then on. Changed code becomes a local branch, and nothing is pushed. How a round works: [docs/HARNESS.md](docs/HARNESS.md#rounds-of-improvement).
 
 ## Tracing to Langfuse
 

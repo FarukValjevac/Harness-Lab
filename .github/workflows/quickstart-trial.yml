@@ -38,7 +38,7 @@ jobs:
           import re
           readme, text = open("README.md").read(), open("harness.toml").read()
           table = re.search(r'  \[models\.worker\]\n  provider = "anthropic".*?(?=  ```)', readme, re.S)[0].replace("\n  ", "\n").strip()
-          text = re.sub(r"\[models\.worker\].*?(?=\n# \[models\.reviewer\])", lambda _: table + "\n", text, count=1, flags=re.S)
+          text = re.sub(r"^\[models\.worker\].*?(?=\n# \[models\.reviewer\])", lambda _: table + "\n", text, count=1, flags=re.S | re.M)
           text = re.sub(r"^context_tokens = 8192", "context_tokens = 100000", text, flags=re.M)
           open("harness.toml", "w").write(text)
           PY
@@ -50,4 +50,4 @@ jobs:
           uv run harness ping
           cp -r practice/easy/workspace /tmp/textkit
           uv run harness run /tmp/textkit --task practice/easy/tasks/slugify.toml || echo "exit $?"
-          uv run harness trace runs/* | cut -c1-300
+          for run in runs/*; do uv run harness trace "$run" | cut -c1-300; done
