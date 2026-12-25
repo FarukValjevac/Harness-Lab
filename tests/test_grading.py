@@ -1,3 +1,4 @@
+import hashlib
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -5,16 +6,67 @@ from pathlib import Path
 import pytest
 
 from harness.grading import HIDDEN_TEST, apply_edits, fresh_copy, grade_code, grade_research, load_suite
+from harness.repo import git
 from harness.tools.shell import LocalRunner, Outcome
 from harness.tools.web import Page, PageCache
 
-SUITE = load_suite(Path(__file__).parent.parent / "practice")
+EASY = Path(__file__).parent.parent / "practice/easy"
+SUITE = load_suite(EASY)
 CODE_TASKS = [t for t in SUITE.tasks() if t.kind == "code"]
 
 
 def test_suite_size() -> None:
     kinds = [t.kind for t in SUITE.tasks()]
     assert kinds.count("code") >= 8 and kinds.count("research") >= 3
+
+
+def easy_changes(easy: Path) -> dict[str, str]:
+    """What differs from v1's files, whose checksums are in easy.sha256. Files that git ignores do not count."""
+    lines = (Path(__file__).parent / "easy.sha256").read_text().splitlines()
+    frozen = {name: digest for digest, name in (line.split("  ", 1) for line in lines)}
+    listed = git(easy, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    assert listed.returncode == 0, listed.stderr
+    paths = {name: easy / name for name in listed.stdout.split("\0") if name}
+    found = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items() if path.is_file()}
+    found |= {name: f"link to {path.readlink()}" for name, path in paths.items() if path.is_symlink()}
+    return {
+        name: "added" if name not in frozen else "removed" if name not in found else "changed"
+        for name in sorted(frozen.keys() | found.keys())
+        if frozen.get(name) != found.get(name)
+    }
+
+
+def test_the_easy_tasks_are_v1s_byte_for_byte() -> None:
+    changes = easy_changes(EASY)
+    assert not changes, (
+        f"practice/easy is frozen, but these files are not v1's: {changes}. v2 is compared with v1's results on "
+        "exactly these tasks, so any edit, even a better test or a typo, makes the results incomparable. Undo it, "
+        "and do not update easy.sha256. New tasks belong in the hard tier."
+    )
+
+
+def test_any_edit_of_the_easy_tasks_is_noticed(tmp_path: Path) -> None:
+    easy = tmp_path / "easy"
+    shutil.copytree(EASY, easy, ignore=shutil.ignore_patterns("__pycache__", ".*"))
+    assert git(easy, "init", "--quiet").returncode == 0
+    assert easy_changes(easy) == {}
+    (easy / "tasks/roman.toml").write_bytes((EASY / "tasks/roman.toml").read_bytes().replace(b"\n", b"\r\n"))
+    (easy / "graders/chunk.py").unlink()
+    (easy / "tasks/new.toml").touch()
+    (easy / "workspace/hard").symlink_to(EASY.parent / "hard/workspace")
+    (easy / "graders/roman.py").unlink()
+    (easy / "graders/roman.py").symlink_to(EASY / "graders/roman.py")
+    assert easy_changes(easy) == {
+        "graders/chunk.py": "removed",
+        "graders/roman.py": "changed",
+        "tasks/new.toml": "added",
+        "tasks/roman.toml": "changed",
+        "workspace/hard": "added",
+    }
+
+
+def test_git_never_converts_the_line_endings_of_the_easy_tasks() -> None:
+    assert git(EASY, "check-attr", "text", "tasks/roman.toml").stdout == "tasks/roman.toml: text: unset\n"
 
 
 def test_untouched_workspace_is_green_and_never_leaks_graders(tmp_path: Path) -> None:

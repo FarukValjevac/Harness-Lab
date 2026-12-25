@@ -42,9 +42,11 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/trace.py`, `evals.py`, `grading.py`, `lessons.py`: traces, eval runner, hidden graders, lessons.
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,
   a chat model per role, the providers' clients, what each call cost, commands.
-- `practice/`: the eval suite: `workspace/` project, `tasks/`, hidden `graders/`, reference `solutions/`.
-  `hard/workspace/` is Lumen Collective, the project for v2's hard tasks: an environment and checks of its own.
-- `DATA.md`: how the practice data was made and checked.
+- `practice/easy/`: the eval suite, v1's tasks: `workspace/` project, `tasks/`, hidden `graders/`, reference
+  `solutions/`. Frozen byte for byte: never edit, add or remove a file there.
+- `practice/hard/workspace/`: Lumen Collective, the project for v2's hard tasks: an environment and checks of its own.
+- `DATA.md`: how the practice data was made and checked. `practice/LICENSE`: CC-BY-4.0 for all of `practice/`; the
+  code is MIT.
 - `harness.toml`: settings and the list of `parts` in use. `evals.toml`: the configurations an eval compares, each
   with the parts it drops.
 - `results/`: eval results, written by `harness eval`, with `results/README.md` explaining them. `runs/`: traces,
@@ -69,7 +71,7 @@ Read these before you plan or change anything; open the others when the work tou
 - Tests never call a real model or the network; Docker tests are marked `docker`.
 - Every harness part is a name in the `parts` list of `harness.toml`, so an eval can drop it. A new part also needs a
   probe in `tests/test_evals.py` that shows its effect.
-- A practice task needs a task, a hidden grader and a reference solution; `tests/test_grading.py` checks code tasks.
+- A practice task needs a task, a hidden grader and a reference solution; `tests/test_grading.py` checks the easy ones.
 - Results in `results/` and the README come only from real runs; never edit or invent numbers.
 - Commits and pull request titles: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`, `ci:`, `chore:`, imperative,
   under 72 characters. One issue, one branch (`<issue>-<slug>`), one pull request with `Closes #<issue>`.

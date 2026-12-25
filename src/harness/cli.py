@@ -46,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="where traces are written, outside the workspace (default: runs/)",
     )
     ev = commands.add_parser("eval", help="run the task suite under several harness configurations")
-    ev.add_argument("--suite", type=Path, default=Path("practice"), help="task suite (default: practice/)")
+    ev.add_argument("--suite", type=Path, default=Path("practice/easy"), help="task suite (default: practice/easy/)")
     ev.add_argument("--configs", type=Path, default=Path("evals.toml"), help="configurations to compare")
     ev.add_argument("--only", default="", help="comma-separated config names, e.g. bare,full")
     ev.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")

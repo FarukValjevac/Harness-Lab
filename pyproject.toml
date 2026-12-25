@@ -33,7 +33,8 @@ dev = ["pytest>=8.3", "ruff>=0.8", "mypy>=1.13"]
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-extend-exclude = ["practice/hard/workspace"]  # checked on its own, with its own settings, see ci.yml
+# the easy tasks are frozen, and the hard project is checked on its own, with its own settings (see ci.yml)
+extend-exclude = ["practice/easy", "practice/hard/workspace"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]

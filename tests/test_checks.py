@@ -46,7 +46,7 @@ def test_import_rules(ws: Workspace) -> None:
     ]
 
 
-@pytest.mark.parametrize("project", ["workspace", "hard/workspace"])
+@pytest.mark.parametrize("project", ["easy/workspace", "hard/workspace"])
 def test_practice_projects_keep_their_import_rules(project: str) -> None:
     ws = Workspace(Path(__file__).parent.parent / "practice" / project)
     modules = {module_name(ws, path) for path in ws.files(ws.root / "src")}

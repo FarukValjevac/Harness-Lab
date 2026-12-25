@@ -21,7 +21,7 @@ from harness.tools.shell import Outcome as Output
 from harness.trace import read_trace
 
 ROOT = Path(__file__).parent.parent
-SUITE = load_suite(ROOT / "practice")
+SUITE = load_suite(ROOT / "practice/easy")
 
 
 BASE = HarnessConfig(checks=["imports"])  # the check that needs no program

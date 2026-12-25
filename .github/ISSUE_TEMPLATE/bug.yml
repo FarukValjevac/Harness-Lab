@@ -6,7 +6,7 @@ body:
     id: command
     attributes:
       label: Command
-      placeholder: uv run harness run /tmp/textkit --task practice/tasks/slugify.toml
+      placeholder: uv run harness run /tmp/textkit --task practice/easy/tasks/slugify.toml
     validations:
       required: true
   - type: input
