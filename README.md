@@ -107,6 +107,7 @@ The first command in the sandbox builds a small Docker image with pytest, ruff, 
 | `harness gen-tasks --kind K --seed N [--generator ROLE]` | Lets the model of a role write a candidate for a hard task on [Lumen Collective](practice/hard/workspace): spec, hidden tests, reference solution. It is written to `runs/candidates/` only if the solution passes the hidden tests and the untouched project fails them. |
 | `harness trace RUN_DIR` | Prints a one-line summary of a trace and turns it into one HTML page. |
 | `harness lessons [RUNS_DIR] [--workspace W]` | Writes `failures.md` and proposes rules for repeated failures. |
+| `harness versions [v001 v002]` | Lists the harness's [versions](docs/HARNESS.md#versions) with what changed and who approved it. With two names it shows the diff between them. |
 
 ## Models
 

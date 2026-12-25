@@ -47,7 +47,7 @@ from harness.parts.context_reset import prompt_tokens
 from harness.parts.ending import ending
 from harness.parts.tool_repair import call_with_id
 from harness.repo import workspace_diff
-from harness.task import RESEARCH_FORMAT, ROLES, TaskSpec, task_prompt
+from harness.task import RESEARCH_FORMAT, TaskSpec, task_prompt
 from harness.tools.files import Workspace, file_tools
 from harness.tools.shell import Runner, command_tool, make_runner
 from harness.tools.web import PageCache, web_tools
@@ -305,12 +305,15 @@ def run_session(
     tools: list[StructuredTool]
     guides: Callable[[], Guides]
     gate: dict[Part, Callable[[], AnyPart]]
+    told = config.instructions
     if spec.kind == "research":
+        system, rubric = told.worker_research, told.reviewer_research
         cache = PageCache()
         tools = web_tools(cache, web_client)
         guides = partial(Guides, text=RESEARCH_FORMAT)  # AGENTS.md is about code
         gate = {"CitationGuard": lambda: CitationGuard(cache.texts)}
     else:
+        system, rubric = told.worker_code, told.reviewer_code
         runner = runner or make_runner(config.sandbox)
         tools = [*file_tools(ws), command_tool(ws, runner, config.sandbox)]
         guides = partial(Guides, ws.root, may_read=ws.contains)
@@ -341,6 +344,7 @@ def run_session(
             review_model,
             task_prompt(spec),
             kind=spec.kind,
+            rubric=rubric,
             work=lambda answer: answer if spec.kind == "research" else workspace_diff(ws),
             rounds=h.review_rounds,
             call_record=partial(spending.record, review_model),
@@ -355,7 +359,7 @@ def run_session(
         task,
         model=model,
         tools=tools,
-        system=ROLES[spec.kind],
+        system=system,
         parts=parts,
         emit=emit,
         spending=spending,

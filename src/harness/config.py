@@ -5,8 +5,12 @@ import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, get_args
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from harness.parts.reviewer import RUBRICS
+from harness.task import ROLES
 
 Provider = Literal["anthropic", "openrouter", "ollama", "openai-compatible"]
 Role = Literal["worker", "reviewer", "improver", "judge", "screener"]
@@ -39,7 +43,16 @@ CONFIG_FILE = Path("harness.toml")
 
 
 class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)  # a URL in it can hold a password
+
+
+def is_clear_url(text: str) -> bool:
+    try:
+        url = urlsplit(text)
+        _ = url.port  # raises ValueError if it is not a port
+    except ValueError:
+        return False
+    return url.scheme in ("http", "https") and bool(url.hostname) and "@" not in url.path + url.query + url.fragment
 
 
 class ModelConfig(Strict):
@@ -62,6 +75,17 @@ class ModelConfig(Strict):
     max_wait_s: float = 120.0
     """Longest wait for a rate limit to reset. A longer one (a daily cap) pauses the job, to be resumed later."""
 
+    @field_validator("base_url")
+    @classmethod
+    def _base_url_is_clear(cls, base_url: str | None) -> str | None:
+        """Refuse a URL in which `endpoint` could take a password for another part. The message never quotes it."""
+        if base_url and not is_clear_url(base_url):
+            raise ValueError(
+                'must be a full http:// or https:// URL with a valid host and port, and without "@" after the host; '
+                "in a user name or password, write / ? # and @ as %2F %3F %23 and %40"
+            )
+        return base_url
+
     @model_validator(mode="after")
     def _effort_is_for_claude(self) -> Self:
         if self.effort and self.provider != "anthropic":
@@ -74,6 +98,17 @@ class ModelConfig(Strict):
         if self.provider in PRESETS:
             return PRESETS[self.provider][0]
         raise ValueError("provider 'openai-compatible' needs base_url")
+
+    def endpoint(self) -> str:
+        """The address for traces, results and messages.
+
+        Of a `base_url` only the scheme, host and port: every other part, the path too, can hold a password or a key.
+        Empty if `base_url` is missing, which matters only once the role is used.
+        """
+        if self.base_url:
+            url = urlsplit(self.base_url)
+            return f"{url.scheme}://{url.netloc.rpartition('@')[2]}"
+        return PRESETS.get(self.provider, ("", None))[0]
 
     def key_env(self) -> str | None:
         """The environment variable that holds this model's API key, if it needs one."""
@@ -205,6 +240,20 @@ class HarnessConfig(Strict):
         return self
 
 
+Text = Annotated[str, Field(pattern=r"\S")]
+"""Not empty, and more than white space."""
+Rubric = Annotated[list[Text], Field(min_length=1)]
+
+
+class Instructions(Strict):
+    """What the worker is told and what the reviewer judges by, for code and for research tasks."""
+
+    worker_code: Text = ROLES["code"]
+    worker_research: Text = ROLES["research"]
+    reviewer_code: Rubric = RUBRICS["code"]
+    reviewer_research: Rubric = RUBRICS["research"]
+
+
 class Config(Strict):
     models: dict[Role, ModelConfig] = {"worker": ModelConfig()}
     """One model per role. A role left out uses the worker's model."""
@@ -212,6 +261,7 @@ class Config(Strict):
     """Per model id, for providers that do not report what a call cost."""
     sandbox: SandboxConfig = SandboxConfig()
     harness: HarnessConfig = HarnessConfig()
+    instructions: Instructions = Instructions()
 
     def model(self, role: Role = "worker") -> ModelConfig:
         return self.models.get(role) or self.models.get("worker") or ModelConfig()

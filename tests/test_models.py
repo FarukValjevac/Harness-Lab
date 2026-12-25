@@ -42,6 +42,31 @@ def test_anthropic_caches_the_system_prompt() -> None:
     assert model.model_kwargs == CACHE_SYSTEM_PROMPT
 
 
+@pytest.mark.parametrize("variable", ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_URL"])
+@pytest.mark.parametrize(
+    ("base_url", "used"),
+    [
+        (None, "https://api.anthropic.com/v1/messages"),
+        ("https://gateway.example/claude", "https://gateway.example/claude/v1/messages"),
+        ("https://gateway.example/claude/v1", "https://gateway.example/claude/v1/messages"),
+    ],
+)
+def test_claude_is_called_at_the_configured_address_whatever_the_environment_says(
+    monkeypatch: pytest.MonkeyPatch, variable: str, base_url: str | None, used: str
+) -> None:
+    monkeypatch.setenv(variable, "https://proxy.example")
+    claude, urls = Claude([text("ok")]), []
+
+    def handler(_: Any, request: httpx2.Request) -> httpx2.Response:
+        urls.append(str(request.url))
+        return claude(request)
+
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", handler)
+    config = ModelConfig(provider="anthropic", model="claude-x", base_url=base_url)
+    chat_model(config, KEYS).invoke("x")
+    assert urls == [used] and used.startswith(config.endpoint())
+
+
 def test_openrouter_uses_its_endpoint_and_key() -> None:
     model = chat_model(ModelConfig(provider="openrouter", model="vendor/model"), KEYS)
     assert isinstance(model, ChatOpenAI)
@@ -274,7 +299,7 @@ def test_a_server_that_cannot_be_reached_is_unavailable(ask: Ask, clock: Clock) 
     def handler(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ConnectError("refused")
 
-    with pytest.raises(Unavailable, match=r"cannot reach http://box/v1.*check that it runs"):
+    with pytest.raises(Unavailable, match=r"cannot reach http://box: .*check that it runs"):
         ask(handler)
     assert clock.sleeps == [1.0, 2.0]
 
@@ -503,3 +528,9 @@ def test_used_up_credits_are_unavailable(ask: Ask, message: str) -> None:
 def test_effort_is_only_for_claude() -> None:
     with pytest.raises(ValueError, match="effort works only with"):
         ModelConfig(effort="low")
+
+
+def test_a_message_about_the_server_names_no_password() -> None:
+    model = chat_model(ModelConfig(provider="openai-compatible", model="m", base_url="http://me:s3cret@box/v1"), {})
+    fields = model.model_dump()
+    assert (fields["endpoint"], fields["openai_api_base"]) == ("http://box", "http://me:s3cret@box/v1")

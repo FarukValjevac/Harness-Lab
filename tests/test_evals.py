@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage
 from scripted import ScriptedModel, call, say, used
 
 from harness.agent import RunResult, run_session
-from harness.config import DEFAULT_PARTS, Config, HarnessConfig, Part, SandboxConfig, load_config
+from harness.config import DEFAULT_PARTS, Config, HarnessConfig, ModelConfig, Part, SandboxConfig, load_config
 from harness.evals import EvalConfig, EvalStopped, Outcome, load_configs, results_table, run_eval, write_results
 from harness.grading import apply_edits, load_suite
 from harness.job import Job
@@ -18,12 +18,13 @@ from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
 from harness.tools.shell import Outcome as Output
-from harness.trace import read_trace
+from harness.trace import read_trace, run_meta
 
 ROOT = Path(__file__).parent.parent
 SUITE = load_suite(ROOT / "practice/easy")
 
 
+META = run_meta(Config(), "v001")
 BASE = HarnessConfig(checks=["imports"])  # the check that needs no program
 CONFIGS = load_configs(ROOT / "evals.toml", BASE)
 
@@ -245,12 +246,14 @@ def test_eval_runs_grades_and_counts_crashes(tmp_path: Path) -> None:
         tasks=["slugify", "chunk", "roman"],
         runner=LocalRunner(),
         session=solve,
+        meta=META,
     )
     assert [(o.task, o.passed) for o in outcomes] == [("chunk", False), ("roman", False), ("slugify", True)]
     assert outcomes[1].detail == "crash: RuntimeError: model went away"
     assert (tmp_path / "results.json").exists()
     trace = read_trace(tmp_path / "bare" / "slugify" / "trace.jsonl")
     assert trace[0]["event"] == "run" and trace[0]["provider"] == "ollama" and trace[0]["model"] == "harness-coder"
+    assert trace[0]["harness"] == "v001" and trace[0]["roles"] == META["roles"]
     assert all(o.tokens == 0 for o in outcomes)
     assert not list(tmp_path.rglob("checkpoint*"))  # a run of an eval is never resumed
 
@@ -265,7 +268,7 @@ def test_an_eval_says_how_many_attempts_it_allowed(tmp_path: Path) -> None:
     twice = EvalConfig("twice", HarnessConfig(max_attempts=2))
     config = Config(sandbox=SandboxConfig(kind="local"))
     [outcome] = run_eval(
-        SUITE, [twice], config, ScriptedModel([]), tmp_path, ["chunk"], runner=LocalRunner(), session=crash
+        SUITE, [twice], config, ScriptedModel([]), tmp_path, ["chunk"], runner=LocalRunner(), session=crash, meta=META
     )
     assert sessions == ["chunk", "chunk"]
     assert outcome.max_attempts == 2 and outcome.detail == "crash: RuntimeError: model went away"
@@ -301,6 +304,7 @@ def test_eval_stops_on_what_no_run_causes_and_keeps_finished_runs(tmp_path: Path
             tasks=["chunk", "roman", "slugify"],
             runner=LocalRunner(),
             session=solve,
+            meta=META,
         )
     saved = json.loads((tmp_path / "results.json").read_text())
     assert [r["task"] for r in saved] == ["chunk"]
@@ -318,6 +322,7 @@ def test_eval_counts_work_the_reviewer_let_through(tmp_path: Path) -> None:
         out=tmp_path,
         tasks=["chunk", "slugify"],
         runner=LocalRunner(),
+        meta=META,
     )
     assert [(o.task, o.passthroughs) for o in outcomes] == [("chunk", 0), ("slugify", 1)]
     events = [r["event"] for r in read_trace(tmp_path / "reviewed" / "slugify" / "trace.jsonl")]
@@ -331,8 +336,8 @@ def test_results_table() -> None:
         Outcome("full", "a", "code", True, "", 6, 120, 9000, 1, 2),
         Outcome("full", "r", "research", True, "", 8, 120, 12000, 2, 2),
     ]
-    table = results_table(outcomes, "qwen2.5-coder:3b", date="2026-11-29", provider="ollama")
-    assert table.startswith("### Results · qwen2.5-coder:3b via ollama · 2026-11-29")
+    table = results_table(outcomes, META, date="2026-11-29")
+    assert table.startswith("### Results · harness-coder via ollama · 2026-11-29\n")
     assert "| Avg tokens | Pass-throughs | Max attempts |" in table
     assert "| bare | **0/2** (0%) | 0/1 | 0/1 | 7.0 | 1.0 min | 1,500 | 0 | 1 |" in table
     assert "| full | **2/2** (100%) | 1/1 | 1/1 | 7.0 | 2.0 min | 10,500 | 3 | 2 |" in table
@@ -341,8 +346,36 @@ def test_results_table() -> None:
 
 def test_results_files_name_the_configurations_and_never_overwrite(tmp_path: Path) -> None:
     outcomes = [Outcome(c, "slugify", "code", True, "", 3, 1.0) for c in ("bare", "full", "bare")]
-    first = write_results(outcomes, "qwen2.5-coder:3b", tmp_path)
-    second = write_results(outcomes, "qwen2.5-coder:3b", tmp_path)
+    meta = run_meta(Config(models={"worker": ModelConfig(model="qwen2.5-coder:3b")}), "v001")
+    first = write_results(outcomes, meta, tmp_path)
+    second = write_results(outcomes, meta, tmp_path)
     assert first.name.endswith("-qwen2.5-coder-3b-bare+full.md")
     assert second.name.endswith("-qwen2.5-coder-3b-bare+full-2.md")
     assert first.read_text() == second.read_text()
+
+
+def test_a_results_file_names_the_version_and_the_model_of_every_role(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MODEL_KEY", "key-in-the-name")
+    screener = ModelConfig(
+        provider="openai-compatible",
+        model="key-in-the-name",
+        base_url="http://me:pass@box:1234/key-in-the-path/v1?token=abc",
+    )
+    config = Config(models={"worker": ModelConfig(), "screener": screener})
+    outcomes = [Outcome("bare", "a", "code", True, "", 3, 60)]
+    text = write_results(outcomes, run_meta(config, "1a2b3c4"), tmp_path).read_text()
+    assert text.splitlines()[1:12] == [
+        "",
+        "Harness version: 1a2b3c4",
+        "",
+        "| Role | Provider | Model | Endpoint |",
+        "|---|---|---|---|",
+        "| worker | ollama | harness-coder | http://localhost:11434/v1 |",
+        "| reviewer | ollama | harness-coder | http://localhost:11434/v1 |",
+        "| improver | ollama | harness-coder | http://localhost:11434/v1 |",
+        "| judge | ollama | harness-coder | http://localhost:11434/v1 |",
+        "| screener | openai-compatible | [redacted] | http://box:1234 |",
+        "",
+    ]

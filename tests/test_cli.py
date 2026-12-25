@@ -170,12 +170,12 @@ def test_ping_checks_the_other_roles_when_a_model_cannot_be_built(
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     (ws.parent / "harness.toml").write_text(
         '[models.worker]\nprovider = "openai-compatible"\nmodel = "a"\n'
-        '[models.judge]\nprovider = "openai-compatible"\nmodel = "b"\nbase_url = "http://host:port/v1"\n' + REVIEWER
+        '[models.judge]\nprovider = "openai-compatible"\nmodel = "b"\n' + REVIEWER
     )
     assert main(["ping"]) == 1
     worker, judge, reviewer = capsys.readouterr().err.splitlines()
     assert worker == "worker · openai-compatible · a: ✗ provider 'openai-compatible' needs base_url"
-    assert judge == "judge · openai-compatible · b: ✗ Invalid port: 'port'"
+    assert judge == "judge · openai-compatible · b: ✗ provider 'openai-compatible' needs base_url"
     assert reviewer.startswith("reviewer · anthropic · claude-x: ✗") and "set ANTHROPIC_API_KEY" in reviewer
 
 

@@ -30,7 +30,7 @@ from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner, StoppableRunner
 from harness.tools.shell import Outcome as Output
-from harness.trace import read_trace
+from harness.trace import read_trace, run_meta
 
 ROOT = Path(__file__).parent.parent
 SUITE = load_suite(ROOT / "practice/easy")
@@ -38,6 +38,7 @@ SIX = [task.id for task in SUITE.tasks() if task.kind == "code"][:6]
 GOALS = {task.id: task.goal for task in SUITE.tasks()}
 BARE = EvalConfig("bare", HarnessConfig(parts=["Budget"], max_attempts=1))
 CONFIG = Config(sandbox=SandboxConfig(kind="local"))
+META = run_meta(CONFIG, "v001")
 SOON = 10
 """Seconds until a thread that waits for another one gives up, and its test fails."""
 
@@ -58,7 +59,7 @@ def evaluate(out: Path, work: Work, workers: int = 3, tasks: list[str] = SIX, **
         work(spec.id)
         return RunResult("done", answer="done")
 
-    kwargs = {"model": ScriptedModel([]), "runner": QuickRunner(), "session": session, **kwargs}
+    kwargs = {"model": ScriptedModel([]), "runner": QuickRunner(), "session": session, "meta": META, **kwargs}
     return run_eval(SUITE, [BARE], CONFIG, out=out, tasks=tasks, workers=workers, **kwargs)
 
 
@@ -303,6 +304,7 @@ def test_what_the_parts_report_reaches_the_trace_of_their_own_run(tmp_path: Path
         SIX[:2],
         runner=QuickRunner(),
         workers=2,
+        meta=META,
     )
     assert [o.passed for o in outcomes] == [True, True]
     for task, other in (SIX[:2], SIX[1::-1]):
@@ -405,6 +407,7 @@ def test_ctrl_c_ends_the_commands_and_records_nothing_after_it(tmp_path: Path) -
                 progress=lambda _: one_done.set(),
                 workers=3,
                 outcomes=finished,
+                meta=META,
             )
         assert subprocess.run(["pgrep", "-f", str(sleeping)], capture_output=True).stdout == b""
         assert not server.over.is_set()  # it did not wait for the model

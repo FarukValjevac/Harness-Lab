@@ -1,7 +1,8 @@
 # Practice data
 
 How the data in `practice/` was made and checked. All of it was made for harness-lab; nothing is copied from other
-projects, courses or real organisations. It is licensed under [CC-BY-4.0](practice/LICENSE).
+projects, courses or real organisations. It is licensed under [CC-BY-4.0](practice/LICENSE), and so
+are the copies of its `AGENTS.md` in `versions/`.
 
 ## The easy tasks (`practice/easy/`)
 

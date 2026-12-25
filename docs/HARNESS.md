@@ -35,6 +35,7 @@ flowchart LR
 | **Traces** | Every event as JSON lines, secrets removed, viewable as one HTML page. `harness run` keeps them, and its settings, outside the workspace. | [`trace.py`](../src/harness/trace.py) |
 | **Evals** | A practice project with 8 coding and 4 research tasks, hidden graders, and a runner that compares harness configurations. | [`evals.py`](../src/harness/evals.py), [`dispatch.py`](../src/harness/dispatch.py), [`grading.py`](../src/harness/grading.py), [`practice/`](../practice) |
 | **Lessons** | Classifies failures across traces and proposes `AGENTS.md` rules for repeated ones; a human accepts them. | [`lessons.py`](../src/harness/lessons.py) |
+| **Versions** | The settings and the worker's rules as files, so a change can be read, measured and undone. See [Versions](#versions). | [`versions.py`](../src/harness/versions.py), [`versions/`](../versions) |
 
 ## Jobs
 
@@ -146,6 +147,38 @@ unless its own `drop` names it.
 `Screener` is the one part that is not in the list by default: it costs a model call for every new tool result, which
 small local models cannot afford. Uncomment it in `harness.toml` to use it. An entry in `evals.toml` measures it with a
 `parts` list of its own that names it.
+
+## Instructions
+
+What the worker is told and what the reviewer judges by are settings too, each with the built-in text as its default.
+An `[instructions]` table in `harness.toml` replaces them; none of them may be empty:
+
+| Setting | What it is |
+|---|---|
+| `worker_code`, `worker_research` | The start of the worker's system prompt, a text. |
+| `reviewer_code`, `reviewer_research` | The reviewer's rubric, a list of points. |
+
+## Versions
+
+A version is a folder in [`versions/`](../versions):
+
+- `harness.toml`: the settings;
+- `AGENTS.md`: the rules the worker reads in the hard practice project;
+- `version.toml`: what changed, why, who proposed it, who approved it (missing until somebody has), when, and the
+  version it is based on. `v001` has no approval and no base: it is what was in use before.
+
+`harness versions` lists them, `v001` as the start and any other without approval as not approved, and
+`harness versions v001 v002` shows what changed between two. [`recipes/`](../recipes) holds how an improver finds the
+next one; `r001.md` is based on what `harness lessons` does and says where it differs.
+
+Every results file and the first event of every trace name the harness version and, for each role, the provider, model
+and endpoint. Of a `base_url` they name only the scheme, host and port, because the rest can hold a password or a key.
+The version is the git commit of harness-lab, with `+ uncommitted changes` if there are any outside `results/`, or
+`+ unknown changes` if git cannot tell. It is `no commit` in a repository without one, and the version of the package
+without a repository. If the settings and the `AGENTS.md` of the run are exactly those of a version, its name stands in
+front: `v001 at 1a2b3c4`. Settings from environment variables count, and in an eval it is the settings before a
+configuration in `evals.toml` drops anything. An eval on `practice/easy`, the default suite, shows only the commit: its
+`AGENTS.md` is another one than the hard project's, which the versions hold.
 
 ## Untrusted text
 

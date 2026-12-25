@@ -45,13 +45,13 @@ def chat_model(config: ModelConfig, env: Mapping[str, str] = os.environ) -> Base
     if config.provider == "anthropic":
         return PatientAnthropic(
             name=config.model,
-            endpoint=config.url(),
+            endpoint=config.endpoint(),
             key=SecretStr((key or "").strip()),
             max_wait_s=config.max_wait_s,
             max_retries=0,  # `Patient` retries
             model_name=config.model,
             api_key=SecretStr(key or ""),
-            base_url=config.base_url,
+            base_url=config.url().removesuffix("/v1"),  # the client adds it; without a URL it asks the environment
             effort=config.effort,
             max_tokens_to_sample=config.max_tokens,
             timeout=config.timeout_s,
@@ -61,7 +61,7 @@ def chat_model(config: ModelConfig, env: Mapping[str, str] = os.environ) -> Base
         )
     return PatientOpenAI(
         name=config.model,
-        endpoint=config.url(),
+        endpoint=config.endpoint(),
         key=SecretStr((key or "").strip()),
         max_wait_s=config.max_wait_s,
         free=config.provider == "ollama",

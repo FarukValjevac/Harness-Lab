@@ -6,7 +6,7 @@ change anything. Agents grade their own work too kindly; a separate judge with c
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, NotRequired
 
@@ -49,11 +49,11 @@ class Review:
         return self.verdict == "approve"
 
 
-def reviewer_prompt(kind: Kind) -> str:
-    rubric = "\n".join(f"{i}. {item}" for i, item in enumerate(RUBRICS[kind], 1))
+def reviewer_prompt(rubric: Sequence[str]) -> str:
+    numbered = "\n".join(f"{i}. {item}" for i, item in enumerate(rubric, 1))
     return (
         "You are a strict reviewer. Judge the submitted work against this rubric:\n"
-        f"{rubric}\n\n"
+        f"{numbered}\n\n"
         "Reply with JSON only, no other text:\n"
         '{"verdict": "approve" or "reject", "reasons": ["what is wrong and how to fix it", ...]}\n'
         "Approve only if every rubric item holds. Reasons must be specific and actionable."
@@ -75,11 +75,11 @@ def parse_review(text: str) -> Review:
     return Review(data["verdict"], reasons)
 
 
-def review(model: BaseChatModel, kind: Kind, task: str, work: str) -> Review:
+def review(model: BaseChatModel, rubric: Sequence[str], task: str, work: str) -> Review:
     if len(work) > MAX_DIFF_CHARS:
         work = work[:MAX_DIFF_CHARS] + "\n… [cut]"
     messages = [
-        SystemMessage(reviewer_prompt(kind)),
+        SystemMessage(reviewer_prompt(rubric)),
         HumanMessage(f"# Task\n{task}\n\n# Submitted work\n{work}"),
     ]
     try:
@@ -106,9 +106,9 @@ class ReviewState(GateState):
 class Reviewer(AnswerGate[ReviewState]):
     """The agent may only finish when a second model approves its work.
 
-    `work(answer)` returns what to review: a diff for code; by default the answer itself. After `rounds`
-    rejections the work passes without another review. `call_record(reply)` describes the reviewer's model call
-    in the "review" event, for example its cost.
+    `work(answer)` returns what to review: a diff for code; by default the answer itself. `rubric` lists what must
+    hold, by default the points in `RUBRICS` for the `kind`. After `rounds` rejections the work passes without another
+    review. `call_record(reply)` describes the reviewer's model call in the "review" event, for example its cost.
     """
 
     state_schema = ReviewState
@@ -119,6 +119,7 @@ class Reviewer(AnswerGate[ReviewState]):
         task: str,
         *,
         kind: Kind = "code",
+        rubric: Sequence[str] = (),
         work: Callable[[str], str] = lambda answer: answer,
         rounds: int = 2,
         call_record: Callable[[AIMessage], dict[str, Any] | None] = lambda reply: None,
@@ -127,6 +128,7 @@ class Reviewer(AnswerGate[ReviewState]):
         self.model = model
         self.task = task
         self.kind: Kind = kind
+        self.rubric = rubric or RUBRICS[kind]
         self.work = work
         self.rounds = rounds
         self.call_record = call_record
@@ -142,7 +144,7 @@ class Reviewer(AnswerGate[ReviewState]):
         if rejections >= self.rounds:
             dispatch_custom_event("review_passthrough", {"rounds": self.rounds})
             return None
-        result = review(self.model, self.kind, self.task, submitted)
+        result = review(self.model, self.rubric, self.task, submitted)
         call = self.call_record(result.reply) if result.reply else None
         dispatch_custom_event("review", {"verdict": result.verdict, "reasons": result.reasons, "call": call})
         if result.approved:
