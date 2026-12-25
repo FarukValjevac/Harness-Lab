@@ -50,6 +50,14 @@ def test_secrets_never_reach_the_trace(tmp_path: Path) -> None:
     assert redact({"a": [1, "x"]}, []) == {"a": [1, "x"]}
 
 
+def test_a_trace_keeps_unusual_line_separators_in_text(tmp_path: Path) -> None:
+    tracer = Tracer(tmp_path, secrets=[])
+    text = "one\u2028two\x85three\r\nfour"
+    tracer.emit("model", {"content": text})
+    tracer.emit("stop", {})
+    assert [r.get("content") for r in read_trace(tracer.path)] == [text, None]
+
+
 def test_html_escapes_model_output() -> None:
     page = render_html([{"event": "model", "step": 1, "content": "<script>x</script>", "elapsed_s": 0}], "t")
     assert "<script>x" not in page and "&lt;script&gt;" in page
