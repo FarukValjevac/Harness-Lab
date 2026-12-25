@@ -64,7 +64,9 @@ New tasks belong to the hard tier, on the larger project in `practice/hard/works
 [US-14](https://github.com/FarukValjevac/Harness-Lab/issues/100) plan them. The project has its own environment: run its
 checks from its folder (`uv run ruff check`, `uv run ruff format --check`, `uv run mypy .`, `uv run pytest`).
 [DATA.md](DATA.md) says how the data was made. `uv run harness gen-tasks --kind K --seed N` lets a model write a candidate;
-it needs a strong one, with `max_tokens` high enough for a whole task (16,000 or more).
+it needs a strong one, with `max_tokens` high enough for a whole task (16,000 or more). `uv run harness calibrate` then runs
+the candidates bare and admits those that the model fails in most runs. Give the worker enough `max_tokens` for that: a
+reply cut off counts as the model's last word. With too few `max_steps` or `max_minutes`, runs only stop early.
 
 A task needs no harness code. The easy tasks show the format:
 
@@ -82,7 +84,8 @@ A task needs no harness code. The easy tasks show the format:
 
 Rules for every task: the acceptance criteria say what the graders check, without giving the tests away; a research
 task has facts that are stable and on a public page. A hard task is one that a strong model without the harness fails
-in most runs; the maintainer measures that, so you need no such model. A place and a check for the files of hard tasks
+in most runs; the maintainer measures that with `harness calibrate`, so you need no such model. A run that a limit
+or a crash ended does not count as a failure of the model. A place and a check for the files of hard tasks
 come with the issues above: until then, propose a task with the
 [task form](https://github.com/FarukValjevac/Harness-Lab/issues/new?template=task.yml).
 
