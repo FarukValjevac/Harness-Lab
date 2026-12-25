@@ -160,6 +160,12 @@ def test_docker_mounts_the_absolute_workspace_path(
     assert f"{(tmp_path / 'ws').resolve()}:/workspace" in docker_calls[-1]
 
 
+def test_a_missing_docker_program_is_an_error_to_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(ToolError, match="needs the program 'docker'"):
+        DockerRunner(SandboxConfig()).run(["ls"], tmp_path, 5)
+
+
 def test_every_spelling_of_a_protected_folder_is_mounted_read_only(
     tmp_path: Path, docker_calls: list[list[str]]
 ) -> None:

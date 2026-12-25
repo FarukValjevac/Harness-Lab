@@ -14,12 +14,12 @@ from harness import __version__
 from harness.config import CONFIG_FILE, Config, load_config
 from harness.evals import Outcome, eval_dir, load_configs, run_eval, write_results
 from harness.grading import load_suite
-from harness.job import STATE_DIR, Job, JobError
+from harness.job import Job, run_job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.models import MissingKeyError, RateLimited, role_model, worker_and_reviewer
+from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import ToolError
-from harness.repair import argument_error, repaired
-from harness.session import run_job
+from harness.repo import STATE_DIR, JobError
 from harness.task import SpecError, load_task
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
 
@@ -172,7 +172,18 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
             print(f"error: {exc}", file=sys.stderr)
             return 2
     tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model()))
-    summary = run_job(job, config, model, reviewer=reviewer, emit=fan_out(console, tracer.emit))
+    try:
+        summary = run_job(job, config, model, reviewer=reviewer, emit=fan_out(console, tracer.emit))
+    except ToolError as exc:  # not the agent's fault: no sandbox for the checks, or no place to save an answer
+        print(f"trace: {write_html(tracer.path)}")
+        print(
+            f"error: {exc}\n"
+            "The feature is still open and this attempt does not count. What the agent answered is in the trace; "
+            "resuming asks the model again.\n"
+            f"resume later: harness run {workspace} --resume",
+            file=sys.stderr,
+        )
+        return 1
     print(f"trace: {write_html(tracer.path)}")
     print(f"\npassed: {summary.passed or '-'}  failed: {summary.failed or '-'}  remaining: {summary.remaining or '-'}")
     if summary.paused:

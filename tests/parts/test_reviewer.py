@@ -3,25 +3,16 @@ from typing import Any
 
 import pytest
 from langchain.agents import create_agent
-from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
-from scripted import ScriptedModel, say
+from scripted import Events, ScriptedModel, say
 
 from harness.parts import Reviewer
 from harness.parts.reviewer import Review, parse_review
 
 APPROVE = say('{"verdict": "approve"}')
 REJECT = say('{"verdict": "reject", "reasons": ["missing test"]}')
-
-
-class Events(BaseCallbackHandler):
-    def __init__(self) -> None:
-        self.seen: list[tuple[str, Any]] = []
-
-    def on_custom_event(self, name: str, data: Any, **kwargs: Any) -> None:
-        self.seen.append((name, data))
 
 
 def reviewed(worker: ScriptedModel, reviewer: Reviewer, runs: int = 1) -> list[tuple[str, Any]]:

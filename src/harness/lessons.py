@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from harness.job import git
+from harness.parts.budget import UNKNOWN_COST
+from harness.repo import git
 from harness.tools.files import Workspace
 from harness.trace import read_trace
 
@@ -68,7 +69,9 @@ def classify(record: dict[str, Any]) -> tuple[str, str] | None:
         return "review-reject", "; ".join(record["reasons"])[:200]
     if event == "stuck":
         return "stuck", f"repeated a failing call {record['repeats']} times"
-    if event == "stop" and record["status"] in ("max_steps", "timeout"):
+    if event == "stop" and record["status"] == "max_dollars" and record["reason"].endswith(UNKNOWN_COST):
+        return "unknown-cost", record["reason"]  # a price is missing, which no rule for the agent can fix
+    if event == "stop" and record["status"] in ("max_steps", "timeout", "max_dollars"):
         return "step-limit", record["reason"]
     return None
 

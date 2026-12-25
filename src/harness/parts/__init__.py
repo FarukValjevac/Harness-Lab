@@ -12,10 +12,13 @@ from harness.parts.answer_gate import AnswerGate
 from harness.parts.budget import Budget
 from harness.parts.check_gate import Check, CheckGate, CheckResult
 from harness.parts.citations import CitationGuard
+from harness.parts.context_reset import ContextReset
 from harness.parts.guides import Guides
 from harness.parts.loop_breaker import LoopBreaker
 from harness.parts.reviewer import Reviewer
 from harness.parts.tool_errors import ToolErrors
+from harness.parts.tool_repair import ToolRepair
+from harness.parts.trim_history import TrimHistory
 
 __all__ = [
     "AnswerGate",
@@ -24,8 +27,11 @@ __all__ = [
     "CheckGate",
     "CheckResult",
     "CitationGuard",
+    "ContextReset",
     "Guides",
     "LoopBreaker",
     "Reviewer",
     "ToolErrors",
+    "ToolRepair",
+    "TrimHistory",
 ]

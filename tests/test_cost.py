@@ -8,15 +8,15 @@ import httpx2
 import pytest
 from langchain_core.messages import AIMessage
 from pydantic import ValidationError
-from scripted import ScriptedModel, call, say
+from scripted import ScriptedModel, call, say, used
 
-from harness.agent import Limits, run_agent
+from harness.agent import run_session
 from harness.config import Config, HarnessConfig, ModelConfig, Price, load_config
 from harness.cost import call_record
+from harness.job import Job, run_job
 from harness.models import chat_model
-from harness.session import run_session
 from harness.task import TaskSpec
-from harness.tools.files import Workspace, file_tools
+from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
 from harness.trace import Tracer, read_trace, render_html, summarize_trace
 
@@ -116,11 +116,6 @@ def test_wrong_prices_are_rejected(tmp_path: Path, table: str) -> None:
         load_config(path, {})
 
 
-def used(reply: AIMessage, prompt: int, completion: int) -> AIMessage:
-    usage = {"input_tokens": prompt, "output_tokens": completion, "total_tokens": prompt + completion}
-    return reply.model_copy(update={"usage_metadata": usage})
-
-
 def review_session(tmp_path: Path, reviewer: ScriptedModel | None, script: list[AIMessage]) -> Any:
     tracer = Tracer(tmp_path / "run", secrets=[])
     config = Config(prices=PRICES, harness=HarnessConfig(checks=[], guides=False))
@@ -163,15 +158,10 @@ def test_an_unreachable_reviewer_has_no_call_to_record(tmp_path: Path) -> None:
 def test_the_call_for_a_handoff_note_is_recorded(tmp_path: Path) -> None:
     tracer = Tracer(tmp_path / "run", secrets=[])
     script = [used(call("list_files"), 1_000_000, 0), used(say("note"), 1_000_000, 100_000)]
-    run_agent(
-        "look around",
-        model=ScriptedModel(script, name="m"),
-        tools=file_tools(Workspace(tmp_path)),
-        system="sys",
-        limits=Limits(reset_at_tokens=80),
-        emit=tracer.emit,
-        prices=PRICES,
-    )
+    config = Config(prices=PRICES, harness=HarnessConfig(checks=[], reviewer=False))
+    task = TaskSpec(id="t", goal="look around in the workspace", acceptance=["an answer"])
+    model = ScriptedModel(script, name="m")
+    run_session(task, Workspace(tmp_path), config, model, runner=LocalRunner(), emit=tracer.emit)
     assert calls(read_trace(tracer.path)) == [("model", "m", 2.0), ("reset", "m", 3.0)]
 
 
@@ -211,3 +201,84 @@ def test_a_trace_from_before_costs_still_renders() -> None:
     ]
     assert summarize_trace(old).line() == "1 model calls · 0 tool calls (0 failed) · 10 tokens · unknown cost · 3s"
     assert "step 1 · model · 7+3 tokens<" in render_html(old, "t")
+
+
+def limited_job(tmp_path: Path, worker: ScriptedModel, reviewer: ScriptedModel, features: int = 1) -> tuple[Any, Any]:
+    """A job with a limit of $1 per feature, and the reason each session stopped for."""
+    job = Job(tmp_path)
+    ids = ["one", "two"][:features]
+    job.start([TaskSpec(id=i, goal=f"Create the file {i}.py", acceptance=["the file exists"]) for i in ids])
+    config = Config(prices=PRICES, harness=HarnessConfig(checks=[], max_dollars=1))
+    stops: list[tuple[str, str]] = []
+
+    def emit(event: str, data: dict[str, Any]) -> None:
+        if event == "stop":
+            stops.append((data["status"], data["reason"]))
+
+    return run_job(job, config, worker, reviewer=reviewer, runner=LocalRunner(), emit=emit), stops
+
+
+def write(name: str) -> AIMessage:
+    return call("write_file", path=f"{name}.py", content="x = 1\n")
+
+
+REJECT = say('{"verdict": "reject", "reasons": ["add a test"]}')
+
+
+def test_the_reviewer_counts_toward_the_dollar_limit(tmp_path: Path) -> None:
+    worker = ScriptedModel([used(write("one"), 1, 40_000), used(say("done"), 1, 40_000), say("never asked")], name="m")
+    reviewer = ScriptedModel([used(REJECT, 200_000)], name="judge")  # $0.2 after the worker's $0.8
+    summary, stops = limited_job(tmp_path, worker, reviewer)
+    assert summary.failed == ["one"] and len(worker.calls) == 2
+    assert stops == [("max_dollars", "dollar limit of $1 reached ($1.0000 spent)")]
+    assert not (tmp_path / "one.py").exists()
+
+
+def test_the_dollar_limit_covers_handoff_notes_and_every_session_of_a_feature(tmp_path: Path) -> None:
+    worker = ScriptedModel(
+        [used(write("one"), 200_000), used(say("note"), 300_000), say("never asked")], name="m"
+    )  # $0.4 and a note of $0.6
+    summary, stops = limited_job(tmp_path, worker, ScriptedModel([]))
+    assert summary.failed == ["one"] and len(worker.calls) == 2
+    assert [status for status, _ in stops] == ["reset", "max_dollars"]
+
+
+def test_no_handoff_note_is_bought_once_the_dollar_limit_is_reached(tmp_path: Path) -> None:
+    worker = ScriptedModel([used(write("one"), 500_000), say("never asked")], name="m")  # $1 and a full context
+    summary, stops = limited_job(tmp_path, worker, ScriptedModel([]))
+    assert summary.failed == ["one"] and len(worker.calls) == 1
+    assert stops == [("max_dollars", "dollar limit of $1 reached ($1.0000 spent)")]
+
+
+def test_no_handoff_note_is_bought_after_a_call_of_unknown_cost(tmp_path: Path) -> None:
+    worker = ScriptedModel([used(write("one"), 500_000), say("never asked")], name="no price")
+    summary, stops = limited_job(tmp_path, worker, ScriptedModel([]))
+    assert summary.failed == ["one"] and len(worker.calls) == 1
+    assert stops == [("max_dollars", "dollar limit of $1: a call has an unknown cost")]
+
+
+def test_every_feature_gets_the_whole_dollar_limit(tmp_path: Path) -> None:
+    script = [used(m, 200, 45_000) for i in ("one", "two") for m in (write(i), say("done"))]  # $0.9 per feature
+    reviewer = ScriptedModel([used(APPROVE, 1)] * 2, name="judge")
+    summary, _ = limited_job(tmp_path, ScriptedModel(script, name="m"), reviewer, features=2)
+    assert summary.passed == ["one", "two"]
+
+
+def test_a_reviewer_of_unknown_cost_stops_a_feature_with_a_dollar_limit(tmp_path: Path) -> None:
+    worker = ScriptedModel([used(write("one"), 200), used(say("done"), 200), say("never asked")], name="m")
+    summary, stops = limited_job(tmp_path, worker, ScriptedModel([used(REJECT, 200)], name="no price"))
+    assert summary.failed == ["one"] and len(worker.calls) == 2
+    assert stops == [("max_dollars", "dollar limit of $1: a call has an unknown cost")]
+
+
+def test_no_dollar_limit_by_default(tmp_path: Path) -> None:
+    result, records = review_session(tmp_path, ScriptedModel([APPROVE]), [say(""), say("done")])
+    assert result.ok and all(r["call"]["cost"] is None for r in records if r.get("call"))
+
+
+@pytest.mark.parametrize("limit", ["0", "-1", "inf", "nan"])
+def test_a_wrong_dollar_limit_is_rejected(tmp_path: Path, limit: str) -> None:
+    path = tmp_path / "harness.toml"
+    path.write_text(f"[harness]\nmax_dollars = {limit}\n")
+    with pytest.raises(ValidationError, match="max_dollars"):
+        load_config(path, {})

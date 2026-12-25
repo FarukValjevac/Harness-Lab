@@ -87,7 +87,12 @@ class DockerRunner:
     def ensure_image(self) -> None:
         if self._image_ready:
             return
-        present = subprocess.run(["docker", "image", "inspect", self.config.image], capture_output=True)
+        try:
+            present = subprocess.run(["docker", "image", "inspect", self.config.image], capture_output=True)
+        except FileNotFoundError:
+            raise ToolError(
+                "the sandbox needs the program 'docker', which is not installed or not on the PATH"
+            ) from None
         if present.returncode != 0:
             build = subprocess.run(
                 ["docker", "build", "-t", self.config.image, "-"],

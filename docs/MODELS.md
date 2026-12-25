@@ -67,6 +67,21 @@ with zeros to count as $0.
 Costs from the table count cached input tokens at the full input price. Anthropic charges less for reading its prompt
 cache and more for writing it, so there the table gives an estimate and the provider's bill is the real number.
 
+### Spending limit
+
+`max_dollars` in the `[harness]` table of `harness.toml` limits what one feature may cost. It is off by default.
+
+- **Every model call counts:** the worker's, the reviewer's and those for handoff notes, over all sessions of the
+  feature. The next feature starts at $0, and so does one that continues with `--resume`.
+- **The harness looks before each call of the worker.** Once the limit is reached the feature stops as `max_dollars`
+  and its changes are discarded, as with `max_steps`. A call's cost is only known afterwards, so the last one can go
+  over the limit, and so can a review that directly follows it. Finished work that passes that review still counts as
+  done. No handoff note is asked for once the limit is reached.
+- **A call of unknown cost stops the feature too,** before the worker's next call: a limit cannot be kept without
+  knowing the costs. Add the model to `[prices]` first. A call that fails brings no reply and so no cost to count.
+- **With your own provider key on OpenRouter** the cost it reports may be only its fee (see above). The limit then
+  counts too little: set a limit at that provider as well.
+
 ## Context window
 
 Ollama loads models with 4,096 tokens by default and silently drops the start of longer prompts, including the instructions. The harness hands off to a fresh session at 75% of `context_tokens`. To give the model more room, raise both:

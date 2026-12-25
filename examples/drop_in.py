@@ -42,7 +42,7 @@ def main() -> None:
     ollama = ChatOpenAI(model="qwen2.5-coder:3b", base_url="http://localhost:11434/v1", api_key=SecretStr("unused"))
     agent = build_agent(ollama)
     result = agent.invoke({"messages": [{"role": "user", "content": "How many words are in the quick brown fox?"}]})
-    print(result["messages"][-1].content)
+    print(result.get("reason") or result["messages"][-1].content)  # the reason if the budget ended the run
 
 
 if __name__ == "__main__":

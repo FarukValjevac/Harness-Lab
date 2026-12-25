@@ -15,14 +15,16 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.messages.tool import invalid_tool_call
 from langchain_core.outputs import ChatResult
 from langchain_openai import ChatOpenAI
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 from harness.models import RateLimited
+from harness.trace import redact
 
 RETRIES = 2
 RATE_LIMIT_RETRIES = 5
 RATE_LIMIT_BACKOFF_S = 5.0
 """Without a Retry-After header, a 429 waits 5, 10, 20, 40, 80 seconds before giving up."""
+MAX_ERROR_CHARS = 300
 
 
 def retry_after(headers: Mapping[str, str], now: Callable[[], float] = time.time) -> float | None:
@@ -45,12 +47,20 @@ class Patient(BaseChatModel):
     """Waits out rate limits and short failures; every other failure is raised as a `ModelError`.
 
     It sits in the model and not in the agent, because the reviewer, handoff notes and `harness ping` need it too.
+    LangChain's `ModelRetryMiddleware` also ignores how long a provider asks to wait.
     """
 
     endpoint: str
+    key: SecretStr
+    """The configured API key, which a provider may quote in an error."""
     max_wait_s: float
     free: bool = False
     """Runs on this machine: no call costs anything."""
+
+    def _error_text(self, exc: Exception) -> str:
+        key = self.key.get_secret_value()
+        text: str = redact(str(exc), [key] if key else [])  # before the cut, which could leave half a key
+        return text[:MAX_ERROR_CHARS]
 
     def _generate(
         self,
@@ -74,18 +84,21 @@ class Patient(BaseChatModel):
                         ) from exc
                     if rate_limited >= RATE_LIMIT_RETRIES:
                         raise RateLimited(
-                            f"rate limit: still limited after {rate_limited} retries ({str(exc)[:300]})"
+                            f"rate limit: still limited after {rate_limited} retries ({self._error_text(exc)})"
                         ) from exc
                     rate_limited += 1
                 else:
                     if status >= 500:
-                        error, wait = f"HTTP {status}: {str(exc)[:300]}", min(asked or 2.0**attempt, self.max_wait_s)
+                        error, wait = (
+                            f"HTTP {status}: {self._error_text(exc)}",
+                            min(asked or 2.0**attempt, self.max_wait_s),
+                        )
                     elif isinstance(exc, UNREACHABLE):
-                        error, wait = f"cannot reach {self.endpoint}: {exc}", 2.0**attempt
+                        error, wait = f"cannot reach {self.endpoint}: {self._error_text(exc)}", 2.0**attempt
                     elif status >= 400:
-                        raise ModelError(f"HTTP {status}: {str(exc)[:300]}") from exc
+                        raise ModelError(f"HTTP {status}: {self._error_text(exc)}") from exc
                     else:
-                        raise ModelError(f"unexpected response: {type(exc).__name__}: {str(exc)[:300]}") from exc
+                        raise ModelError(f"unexpected response: {type(exc).__name__}: {self._error_text(exc)}") from exc
                     if attempt >= RETRIES:
                         raise ModelError(error) from exc
                     attempt += 1

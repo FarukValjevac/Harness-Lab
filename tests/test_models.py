@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
+from harness.agent import run_agent
 from harness.clients import retry_after
 from harness.config import Config, ModelConfig
 from harness.models import (
@@ -23,7 +24,7 @@ from harness.models import (
     role_model,
     worker_and_reviewer,
 )
-from harness.repair import argument_error, repaired
+from harness.parts.tool_repair import argument_error, repaired
 from harness.tools.files import Workspace, WriteArgs, file_tools
 
 KEYS = {"ANTHROPIC_API_KEY": "a-key", "OPENROUTER_API_KEY": "o-key", "LOCAL_KEY": "l-key"}
@@ -149,9 +150,9 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
 
 @pytest.fixture
 def ask(monkeypatch: pytest.MonkeyPatch, clock: Clock) -> Callable[..., AIMessage]:
-    def ask(handler: Handler, **config: Any) -> AIMessage:
+    def ask(handler: Handler, env: dict[str, str] = KEYS, **config: Any) -> AIMessage:
         monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", lambda _, request: handler(request))
-        return chat_model(ModelConfig(**{**OPENAI, **config}), KEYS).invoke("x")
+        return chat_model(ModelConfig(**{**OPENAI, **config}), env).invoke("x")
 
     return ask
 
@@ -234,6 +235,23 @@ def test_retries_server_errors_then_succeeds(ask: Ask, clock: Clock) -> None:
     assert clock.sleeps == [1.0]
 
 
+def test_an_agent_whose_model_times_out_once_still_finishes(monkeypatch: pytest.MonkeyPatch, clock: Clock) -> None:
+    replies: Iterator[httpx2.Response | Exception] = iter(
+        [httpx2.ReadTimeout("too slow"), completion({"content": "done"})]
+    )
+
+    def handler(_: Any, request: httpx2.Request) -> httpx2.Response:
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", handler)
+    result = run_agent("t", model=chat_model(ModelConfig(**OPENAI), {}), tools=[], system="s")
+    assert result.ok and result.answer == "done" and result.steps == 1
+    assert clock.sleeps == [1.0]
+
+
 def test_client_errors_are_not_retried(ask: Ask) -> None:
     attempts = []
 
@@ -253,6 +271,45 @@ def test_unreachable_server_raises_model_error(ask: Ask, clock: Clock) -> None:
     with pytest.raises(ModelError, match="cannot reach http://box/v1"):
         ask(handler)
     assert clock.sleeps == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("status", [401, 429, 503])
+def test_a_key_quoted_in_an_error_is_redacted_before_the_cut(ask: Ask, status: int) -> None:
+    key = "gsk-0123456789"
+    error = {"error": {"message": "x" * 275 + key}}  # the cut at 300 characters falls inside the key
+
+    with pytest.raises(ModelError) as raised:
+        openrouter = {"provider": "openrouter", "base_url": None, "max_wait_s": 1000}
+        ask(lambda _: httpx2.Response(status, json=error), env={"OPENROUTER_API_KEY": key}, **openrouter)
+    text = str(raised.value)
+    assert "gsk" not in text and "xxx[redact" in text and "[redacted]" not in text
+
+
+ANTHROPIC = {"provider": "anthropic", "model": "claude-x", "base_url": None}
+OPENROUTER = {"provider": "openrouter", "base_url": None}
+
+
+@pytest.mark.parametrize(
+    ("config", "answer", "shown"),
+    [
+        (ANTHROPIC, httpx2.ConnectError("refused gsk-0123456789"), "cannot reach .*refused"),
+        (ANTHROPIC, httpx2.Response(401, json={"error": {"message": "bad key gsk-0123456789"}}), "HTTP 401: .*bad key"),
+        (OPENROUTER, httpx2.Response(200, json={"error": "bad key gsk-0123456789"}), "unexpected response: .*bad key"),
+    ],
+    ids=["unreachable", "refused", "unexpected"],
+)
+def test_no_error_shows_the_key(
+    ask: Ask, config: dict[str, Any], answer: httpx2.Response | Exception, shown: str
+) -> None:
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    key = "gsk-0123456789"
+    with pytest.raises(ModelError, match=rf"{shown} \[redacted\]") as raised:
+        ask(handler, env={"ANTHROPIC_API_KEY": key, "OPENROUTER_API_KEY": key}, **config)
+    assert "gsk" not in str(raised.value)
 
 
 def test_requests_are_spaced_to_the_per_minute_limit(monkeypatch: pytest.MonkeyPatch, clock: Clock) -> None:

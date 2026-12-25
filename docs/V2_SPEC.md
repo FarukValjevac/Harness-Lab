@@ -71,8 +71,8 @@ Each v1 part becomes a LangChain `AgentMiddleware`. An ablation is the full list
 | `ContextReset` | Writes a handoff note before the context overflows; a fresh session continues | v1 `session.py` |
 | `ToolRepair` | Accepts tool calls written as JSON text, and lenient JSON, for small models | v1 `model.py` |
 | `Screener` | A second model reads untrusted input (task files, fetched pages) and flags hidden instructions | new |
-| `Budget` | Caps model calls and dollars per feature; stops cleanly when either runs out | new |
-| `Retry` | Retries rate limits and timeouts with backoff on the same attempt | LangChain built-in |
+| `Budget` | Caps model calls and time per session, and dollars per feature; stops cleanly when one runs out | new |
+| `Retry` | Retries rate limits and timeouts with backoff on the same attempt. Not a middleware but in the model's client (`clients.py`), so the reviewer and handoff notes have it too; LangChain's own ignores how long a provider asks to wait | v1 `model.py` |
 | `ToolErrors` | Returns a tool's error to the model as the tool's result | new, small |
 
 The middleware live in `harness.parts` and import nothing else from harness-lab, so another project can use them.

@@ -8,6 +8,7 @@ import pytest
 
 from harness.cli import main
 from harness.lessons import accept_lessons, add_lessons, analyse, failures_markdown, proposals
+from harness.parts import Budget
 from harness.parts.tools import ToolError
 from harness.trace import Tracer
 
@@ -42,6 +43,19 @@ def runs(tmp_path: Path) -> list[Path]:
             ],
         ),
     ]
+
+
+@pytest.mark.parametrize("status", ["max_steps", "timeout", "max_dollars"])
+def test_every_limit_counts_as_the_same_failure(tmp_path: Path, status: str) -> None:
+    report = analyse([trace(tmp_path, "one", [("stop", {"status": status, "reason": "limit"})])])
+    assert report.counts() == {"step-limit": 1}
+
+
+def test_a_missing_price_is_no_lesson_for_the_agent(tmp_path: Path) -> None:
+    budget = Budget(max_dollars=1, spent=lambda: None)
+    stop = ("stop", {"status": "max_dollars", "reason": budget.out_of_dollars()})
+    report = analyse([trace(tmp_path, name, [stop]) for name in ("one", "two")])
+    assert report.counts() == {"unknown-cost": 2} and proposals(report) == []
 
 
 def test_failures_are_classified_once_per_run(tmp_path: Path) -> None:

@@ -74,7 +74,7 @@ def test_fast_checks_run_after_each_edit() -> None:
 
 def test_a_failed_edit_is_not_checked() -> None:
     _, model = run([Scripted("imports", "", fast=True)], call("write_file", path="closed"), say("done"))
-    assert model.calls[1][-1]["content"] == "write_file failed with OSError: cannot write"
+    assert model.calls[1][-1]["content"] == "error: write_file failed unexpectedly: OSError: cannot write"
 
 
 def test_an_edit_that_the_tool_refuses_is_not_checked(tmp_path: Path) -> None:
