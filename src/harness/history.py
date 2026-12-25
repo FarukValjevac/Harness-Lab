@@ -5,8 +5,7 @@ from html import escape
 from itertools import pairwise
 from typing import Any
 
-from harness.improve import RULED
-from harness.results import MEASURES
+from harness.results import MEASURES, RULED
 
 SURFACE, INK, MUTED, GRID, LINE = "#ffffff", "#191919", "#666666", "#e7e7e7", "#257de0"
 WIDTH, PLOT_HEIGHT, LEFT, RIGHT = 720, 150, 70, 24
@@ -44,6 +43,8 @@ def entries(records: list[dict[str, Any]]) -> list[Entry]:
         if verdict.get("kept") and not record["written"]:
             outcome = "kept, but not put to use"
         in_use = outcome == "kept"
+        if in_use and record.get("level") == "code":  # it waits in a branch until somebody merges it
+            outcome, in_use = "kept, as a pull request", False
         found.append(Entry(tried["name"], record["round"], outcome, held_out["after"], in_use, tried["changed"]))
         used = held_out["after"] if in_use else used
     return found
@@ -84,7 +85,7 @@ def chart(found: list[Entry]) -> str:
         f'<rect width="{WIDTH}" height="{height}" fill="{SURFACE}"/>',
         _text(LEFT, 26, "Every version tried, on the held-out tasks", INK, 'font-size="16" font-weight="600"'),
         _dot(LEFT + 5, 45, kept=True) + _text(LEFT + 16, 49, "in use"),
-        _dot(LEFT + 75, 45, kept=False) + _text(LEFT + 86, 49, "not kept"),
+        _dot(LEFT + 75, 45, kept=False) + _text(LEFT + 86, 49, "not in use"),
         *_plot(known, FIRST_PLOT, "Pass rate", "pass_rate", 1.0),
         *_plot(known, FIRST_PLOT + PLOT_STEP, "Cost per task", "dollars_per_task", round_up(dollars)),
         "</svg>",

@@ -1,7 +1,8 @@
 """Changes to the harness's own code: a coder makes one in a copy of the repository, whose own checks then run on it.
 
 Nothing here changes the user's working tree. Of what the coder leaves behind only the allowed files count, and these
-are checked in a second copy that it never touched.
+are checked in a second copy that it never touched. The evaluation runs them in a third one. A change that is kept
+becomes a local branch with the description of a pull request; nothing is pushed.
 """
 
 import hashlib
@@ -10,10 +11,13 @@ import os
 import shutil
 import sys
 import tarfile
+import tempfile
+import textwrap
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from harness.agent import Emit
+from harness.agent import Emit, RunResult
 from harness.checks import CommandCheck
 from harness.config import Config
 from harness.fence import ImproveSettings, refused_paths
@@ -21,11 +25,14 @@ from harness.grading import HELD_OUT, Suite
 from harness.job import Job, run_job
 from harness.parts.check_gate import CheckResult
 from harness.parts.tools import ToolError
-from harness.repo import changed_paths, ensure_repo, git, last_commit, owns_repo
-from harness.rounds import Lab, RoundError
+from harness.repo import changed_paths, ensure_repo, git, last_commit, or_refuse, owns_repo, user_identity
+from harness.results import MEASURES, RULED
+from harness.rounds import SESSION_ROLES, Lab, RoundError
+from harness.session_process import run_apart
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import DockerRunner, LocalRunner, Runner
+from harness.trace import redact, secret_values
 
 PARTS = "src/harness/parts"
 CODE = ("src", "tests", "pyproject.toml", "uv.lock")
@@ -46,6 +53,8 @@ CHECKS = {
 CHECK_TIMEOUT_S = 1800.0
 CHECK_MEMORY = "4g"
 """For mypy, which reads LangChain too."""
+NETWORK = {"http_proxy", "https_proxy", "all_proxy", "no_proxy", "ssl_cert_file", "ssl_cert_dir"}
+"""Variables that a model's client may need, in either case."""
 IMAGE = "harness-lab-checks"
 DOCKERFILE = """\
 FROM python:3.12-slim
@@ -102,6 +111,12 @@ def clean_copy(lab: Lab, commit: str, target: Path) -> None:
             file.unlink()
     texts = [f"{name} = {json.dumps([] if name == HELD_OUT else tasks)}\n" for name, tasks in splits.items()]
     (suite.root / "splits.toml").write_text("".join(texts))
+
+
+def changed_copy(lab: Lab, commit: str, files: dict[str, str], target: Path) -> None:
+    clean_copy(lab, commit, target)
+    for path, text in files.items():
+        (target / path).write_bytes(text.encode())
 
 
 def part_files(lab: Lab) -> dict[str, str]:
@@ -193,9 +208,7 @@ def run_checks(
     lab: Lab, commit: str, files: dict[str, str], copy: Path, runner: Runner, emit: Emit
 ) -> tuple[list[str], CheckResult | None]:
     """The checks that the changed files pass in a clean copy, and the first one that they fail."""
-    clean_copy(lab, commit, copy)
-    for path, text in files.items():
-        (copy / path).write_bytes(text.encode())
+    changed_copy(lab, commit, files, copy)
     ensure_repo(copy)  # some tests ask git which files there are
     passed: list[str] = []
     for name, argv in CHECKS.items():
@@ -226,3 +239,87 @@ def local_environment(copy: Path) -> dict[str, str]:
     kept = {name: value for name, value in os.environ.items() if name in {"HOME", "LANG", "TMPDIR", "TZ"}}
     path = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get("PATH", os.defpath)])
     return {**kept, "PATH": path, "PYTHONPATH": str((copy / "src").resolve())}
+
+
+def changed_session(
+    lab: Lab, commit: str, files: dict[str, str], copy: Path, config: Config, workers: int
+) -> Callable[..., RunResult]:
+    """An agent session that runs the changed files, for an eval with so many workers. Writes the copy they run in."""
+    changed_copy(lab, commit, files, copy)
+    keys = {config.model(role).key_env() for role in SESSION_ROLES}
+    env = {name: value for name, value in os.environ.items() if name in keys or name.lower() in NETWORK}
+    env |= local_environment(copy) | {"PYTHONDONTWRITEBYTECODE": "1"}
+
+    def session(spec: TaskSpec, *, config: Config, **others: Any) -> RunResult:
+        return run_apart(copy, env, spec, config=shared_rate(config, workers), **others)
+
+    return session
+
+
+def shared_rate(config: Config, workers: int) -> Config:
+    """Each session has a rate limiter of its own in its process, where otherwise all of them share one."""
+    models = {
+        role: model.model_copy(update={"requests_per_minute": model.requests_per_minute / workers})
+        if model.requests_per_minute
+        else model
+        for role, model in config.models.items()
+    }
+    return config.model_copy(update={"models": models})
+
+
+def branch_name(version: str) -> str:
+    return f"improve-{version}"
+
+
+def write_pull_request(lab: Lab, round: str, commit: str, tried: dict[str, Any], verdict: dict[str, Any]) -> None:
+    """A local branch with the change that was kept, and its description. After a stop, doing it again finishes it."""
+    said = redact({key: value for key, value in tried.items() if key != "files"}, secret_values())
+    subject = textwrap.shorten(said["changed"], 65, placeholder=" ...").rstrip(".")
+    write_branch(lab.root, branch_name(said["name"]), commit, tried["files"], f"feat: {subject}\n\n{said['why']}\n")
+    lab.records.mkdir(parents=True, exist_ok=True)
+    lab.replace(lab.records / f"{round}.md", description(lab, round, commit, said, verdict))
+
+
+def write_branch(root: Path, branch: str, commit: str, files: dict[str, str], message: str) -> None:
+    """One commit on top of `commit`. The working tree, the staging area and every other branch stay as they are."""
+    problem = f"the branch {branch} was not written"
+    with tempfile.TemporaryDirectory() as folder:
+        index, draft = Path(folder, "index"), Path(folder, "draft")
+        or_refuse(git(root, "read-tree", commit, index=index), problem)
+        for path, text in files.items():
+            draft.write_bytes(text.encode())
+            blob = or_refuse(git(root, "hash-object", "-w", "--no-filters", str(draft)), problem).stdout.strip()
+            or_refuse(git(root, "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", index=index), problem)
+        tree = or_refuse(git(root, "write-tree", index=index), problem).stdout.strip()
+    ref = f"refs/heads/{branch}"
+    if git(root, "rev-parse", "--verify", "--quiet", ref).returncode == 0:
+        if git(root, "rev-parse", f"{ref}^{{tree}}", f"{ref}^").stdout.split() != [tree, commit]:
+            raise RoundError(f"the branch {branch} is there already with other content; rename it")
+        return
+    made = or_refuse(git(root, *user_identity(root), "commit-tree", tree, "-p", commit, "-m", message), problem)
+    or_refuse(git(root, "branch", branch, made.stdout.strip()), problem)
+
+
+def description(lab: Lab, round: str, commit: str, tried: dict[str, Any], verdict: dict[str, Any]) -> str:
+    """The text of the pull request. How to open it is in a comment, which GitHub does not show."""
+    branch, scores = branch_name(tried["name"]), []
+    for name, measure in RULED.items():
+        values = [verdict["held_out"][when][name] for when in ("before", "after")]
+        shown = ["unknown" if value is None else MEASURES[measure].show(value) for value in values]
+        scores.append(f"| {MEASURES[measure].title} | {' | '.join(shown)} |")
+    diff = or_refuse(git(lab.root, "diff", "--stat", "--no-ext-diff", commit, f"refs/heads/{branch}", "--"))
+    return "\n".join(
+        [
+            "<!-- Nothing was pushed. To open the pull request:",
+            f"git push -u origin {branch}",
+            f"gh pr create --head {branch} --body-file results/rounds/{round}.md -->",
+            f"\n{tried['changed']}",
+            f"\n## Why\n\n{tried['why']}",
+            f"\n## What changed\n\n```\n{diff.stdout.rstrip()}\n```",
+            "\n## Scores on the held-out tasks\n\n| | Before | After |\n| --- | --- | --- |",
+            *scores,
+            "\n## Verdict\n\nKept, by the rule and the limits of the repository:\n",
+            *(f"- {reason}" for reason in verdict["reasons"]),
+            f"\nProposed by {tried['model']}, approved by {tried['approved_by']}, measured in round {round}.\n",
+        ]
+    )

@@ -26,7 +26,8 @@ from harness.fence import load_settings
 from harness.gen import KINDS, GeneratedKind, NoCandidateError, NoProjectError, generate
 from harness.grading import Split, Suite, load_suite
 from harness.history import as_table, chart, entries
-from harness.improve import Decision, Status, Steps, go_on, status, stop
+from harness.improve import Decision, Status, Steps, go_on, is_code, status, stop
+from harness.improve_code import branch_name
 from harness.job import Job, run_job
 from harness.langfuse import Langfuse, connect
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
@@ -712,6 +713,9 @@ def show_round(found: Status | None) -> None:
     print("spent: " + ", ".join(f"{part} {show_cost(cost)}" for part, cost in found.spent.items()))
     if (tried := state["tried"]) and (result := state["verdict"]):
         print(f"{tried['name']} was {'kept' if result['kept'] else 'rolled back'}: {'; '.join(result['reasons'])}")
+        if state["written"] and is_code(state):
+            print(f"it is in the local branch {branch_name(tried['name'])}; nothing was pushed")
+            print(f"results/rounds/{found.round}.md describes it and says how to open the pull request")
     elif tried:
         print(f"{tried['name']} is approved and not measured yet")
     if found.waiting:

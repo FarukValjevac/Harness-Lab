@@ -53,6 +53,10 @@ Read these before you plan or change anything; open the others when the work tou
   decides, and the rule that keeps a new version or rolls it back, from the runs on the held-out tasks.
 - `src/harness/rounds.py`: what rounds keep on disk: new versions and recipes, measurements in `runs/improve/` and a
   record of every round in `results/rounds/`.
+- `src/harness/improve_code.py`: a round's changes to the harness's own code: the copies it works in, the coder, which
+  files may change, the repository's checks, and the branch with its description for a change that is kept.
+- `src/harness/session_process.py`: runs one agent session in a process of its own with the code of such a copy, and
+  checks all that it reports.
 - `src/harness/purse.py`: what a round has spent, what a new evaluation would cost, and the limit that it keeps.
 - `src/harness/history.py`: the table and the SVG chart of all versions that rounds have tried.
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,

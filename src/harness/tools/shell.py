@@ -116,12 +116,18 @@ class StoppableRunner(ABC):
         self._changed = threading.Condition()
 
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+        with self.at_work() as stopped:
+            if stopped.is_set():  # or a container that never starts would be removed, which takes seconds
+                raise KeyboardInterrupt
+            return self._run(argv, cwd, timeout)
+
+    @contextmanager
+    def at_work(self) -> Iterator[threading.Event]:
+        """Around whatever `interrupt` has to wait for, which has to end soon after the event is set."""
         with self._changed:
             self._at_work += 1
         try:
-            if self._stopped.is_set():  # or a container that never starts would be removed, which takes seconds
-                raise KeyboardInterrupt
-            return self._run(argv, cwd, timeout)
+            yield self._stopped
         finally:
             with self._changed:
                 self._at_work -= 1

@@ -4,8 +4,8 @@ from typing import Any
 import pytest
 
 from harness.fence import MINIMUM, ImproveSettings
-from harness.improve import RULED, verdict
-from harness.results import UNGRADED, Outcome
+from harness.improve import verdict
+from harness.results import RULED, UNGRADED, Outcome
 
 SETTINGS = ImproveSettings.model_validate(
     {

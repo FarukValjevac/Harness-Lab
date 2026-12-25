@@ -230,6 +230,34 @@ No round starts, and no proposal reaches you, with a `base_url` that has more th
 such as `/v1` or `/api/v1`, because the rest can hold a key. The path may be made of `api`, `openai`, `inference` and a
 version. No proposal may drop `Budget`, which limits every run.
 
+### Rounds that change the code
+
+`harness improve --level code` starts a round in which the improver changes the code of the parts in
+`src/harness/parts/` and leaves the settings and rules alone. The commands, the approval by id, the limits and the rule
+that decides are the same. The round starts from your last commit, so commit your changes to the code first. It never
+touches your working tree.
+
+1. The improver says what to change, and a coder does it: an ordinary session with the version in use, in a copy of the
+   commit without graders, solutions and results. In that copy only Python files directly in `src/harness/parts/` may
+   change, except those in the fence. Any other change, to a test for example, goes back to the improver.
+2. The repository's own checks (`ruff`, `mypy` and the tests without Docker) run on a second copy, in the sandbox and
+   with the packages of `uv.lock`. A change that fails one goes back as well, with the end of the report.
+3. You see the reason, the checks that passed and the whole diff. **Read it before you approve: from then on the code
+   runs on your machine, outside the sandbox and with your rights,** as the harness itself does.
+4. The change is measured with a third copy. Each agent session runs in a process of its own that loads the harness from
+   that copy, which adds a few seconds to every run. It gets the keys of the models that work on a task and no other key.
+   Tasks, graders, judge, sandbox and traces stay with the harness you have installed. That one also ends a session that
+   goes on for more than a minute, or a few calls, after its limit, and treats a cost that cannot be right as unknown.
+   These limits hold even if `Budget` is not in `parts`.
+5. A change that is kept becomes the local branch `improve-<version>`, one commit on top of the one that the round
+   started from, and `results/rounds/<round>.md`, the description for a pull request: the reason, the changed files, the
+   scores on the held-out tasks before and after, and the verdict. **Nothing is pushed.** The file begins with the two
+   commands that open the pull request. A branch of that name with other content is never moved: the round asks you to
+   rename it.
+
+What you have installed stays as it is until you merge the branch. `--history` lists such a version as "kept, as a pull
+request", and the next round starts from the code that you have committed by then.
+
 Every results file and the first event of every trace name the harness version and, for each role, the provider, model
 and endpoint. Of a `base_url` they name only the scheme, host and port, because the rest can hold a password or a key.
 The version is the git commit of harness-lab, with `+ uncommitted changes` if there are any outside `results/`, or

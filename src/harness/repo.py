@@ -41,15 +41,27 @@ class NotDiscardedError(JobError):
     """A failed attempt left something behind that the next commit would take in."""
 
 
-def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """The only way the harness runs git on the host."""
+def git(root: Path, *args: str, index: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """The only way the harness runs git on the host. `index` replaces the repository's own staging area."""
     command = ["git", "-C", str(root), *GIT_IDENTITY, *GIT_SAFETY, *args]
     # a terminal sends Ctrl-C to its whole process group: in a worker thread, which does not hear of it, a git command
     # that it ends would look like a failure of the run
     group = None if threading.current_thread() is threading.main_thread() else 0
-    done = subprocess.run(command, capture_output=True, process_group=group)
+    env = {**os.environ, "GIT_INDEX_FILE": str(index)} if index else None
+    done = subprocess.run(command, capture_output=True, process_group=group, env=env)
     # not text=True: file names may hold any byte, and a carriage return must stay one
     return subprocess.CompletedProcess(command, done.returncode, os.fsdecode(done.stdout), os.fsdecode(done.stderr))
+
+
+def user_identity(root: Path) -> list[str]:
+    """Git options for a commit in the user's name. None if git does not know it: then the harness's own name stays."""
+    options = []
+    for key in ("user.name", "user.email"):
+        values = git(root, "config", "--get-all", key).stdout.splitlines()[:-1]  # the last one is in `GIT_IDENTITY`
+        if not values:
+            return []
+        options += ["-c", f"{key}={values[-1]}"]
+    return options
 
 
 def stage(root: Path, *options: str) -> subprocess.CompletedProcess[str]:

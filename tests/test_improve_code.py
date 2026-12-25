@@ -2,27 +2,30 @@
 
 import json
 import shutil
+import tomllib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from langchain_core.exceptions import ModelError
 from scripted import Step, call, free, say
-from test_rounds import FakeBench, answers, approve, lab, record, reject, sent
+from test_dispatch import provider
+from test_rounds import MEASURE, RECIPE, RULE, FakeBench, answers, approve, lab, record, reject, sent
 from test_shell import docker_available, docker_calls
 
 from harness import cli
 from harness.config import Config, parse_config
 from harness.fence import load_settings
+from harness.history import entries
 from harness.improve import State, Status, Steps, go_on, is_code, status, stop
-from harness.improve_code import CHECKS, PARTS, allowed_files, clean_copy, code_runner, coder_config
-from harness.models import RateLimited
+from harness.improve_code import CHECKS, PARTS, allowed_files, clean_copy, code_runner, coder_config, shared_rate
+from harness.models import RateLimited, session_models
 from harness.parts.tools import ToolError
 from harness.purse import spent
 from harness.repo import commit, git, last_commit
-from harness.rounds import Bench, Lab, RoundError
+from harness.rounds import Bench, Lab, Measured, RoundError
 from harness.tools.shell import DockerRunner, Outcome, Runner
 from harness.versions import CHECKOUT
 
@@ -64,6 +67,15 @@ class FakeRunner:
 @dataclass
 class CodeBench(FakeBench):
     coder: Any = None
+    workers: int = 1
+    files: dict[str, str] = field(default_factory=dict)
+    better: bool = True
+
+    def with_code(self, files: dict[str, str], session: Any) -> "CodeBench":
+        return replace(self, files=files)
+
+    def found(self, config: Config, rules: str, split: str, repeat: int) -> list[Measured]:
+        return super().found(config, RULE if self.files and self.better else rules, split, repeat)
 
     def models(self, config: Config) -> dict[str, Any]:
         return {"model": self.coder, "judge_model": None}
@@ -100,6 +112,14 @@ def steps(lab: Lab, *script: Step, coder: tuple[Step, ...] = CODED, runner: Runn
     return Steps(lab, bench, lambda _: model, level="code", runner=lambda *_: used)
 
 
+def run_to_verdict(lab: Lab, *, better: bool = True) -> Steps:
+    round = steps(lab, CHANGE, MEASURE, RECIPE)
+    cast(CodeBench, round.bench).better = better
+    go_on(round)
+    approve(round)
+    return round
+
+
 def until_out_of_script(round: Steps) -> Status:
     """For a round in which nothing waits for a person: the improver's script ends it."""
     with pytest.raises(ModelError):
@@ -121,7 +141,7 @@ def test_a_change_waits_for_a_person_with_its_reason_checks_and_diff(code_lab: L
     assert runner.seen[f"{PARTS}/budget.py"] == "LIMIT = 2\n"
     assert not git(code_lab.root, "status", "--porcelain").stdout
 
-    with pytest.raises(RoundError, match="cannot be measured yet"):
+    with pytest.raises(ModelError):  # the script is over after the evaluation
         approve(round)
     stop(round)
     tried = record(code_lab)["tried"]
@@ -363,3 +383,157 @@ def test_the_command_starts_a_round_on_the_code(
 
 def test_a_saved_round_without_a_level_is_about_settings() -> None:
     assert not is_code(State())
+
+
+BRANCH = "improve-v002"
+
+
+def refs(lab: Lab) -> list[str]:
+    return git(lab.root, "for-each-ref", "--format=%(refname)").stdout.split()
+
+
+def test_a_kept_change_becomes_a_branch_and_a_description_and_nothing_is_pushed(
+    code_lab: Lab, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL"):
+        monkeypatch.delenv(name, raising=False)  # they would win over the settings
+    root, remote = code_lab.root, tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(remote))
+    git(root, "remote", "add", "origin", str(remote))
+    git(root, "config", "user.name", "Ada")
+    git(root, "config", "user.email", "ada@example.com")
+    (root / "notes.txt").write_text("mine")
+    git(root, "add", "notes.txt")
+    before = [git(root, *args).stdout for args in (("status", "--porcelain"), ("symbolic-ref", "HEAD"))]
+    head, own = last_commit(root), refs(code_lab)
+
+    round = run_to_verdict(code_lab)
+    assert "v002 was kept" in answers(round)[-1]
+    assert refs(code_lab) == sorted([*own, f"refs/heads/{BRANCH}"])
+    assert git(root, "log", "--format=%an <%ae> %s", f"{head}..{BRANCH}").stdout.splitlines() == [
+        "Ada <ada@example.com> feat: The budget warns earlier"
+    ]
+    assert git(root, "diff", "--name-only", head, BRANCH).stdout.split() == [f"{PARTS}/budget.py"]
+    assert git(root, "show", f"{BRANCH}:{PARTS}/budget.py").stdout == "LIMIT = 2\n"
+    assert not git(remote, "for-each-ref").stdout
+
+    text = (code_lab.records / "r001.md").read_text()
+    assert "Two runs ended without an answer." in text and "budget.py | 2 +-" in text
+    assert "| Passed | 60% | 80% |" in text and "| Judge (0 to 3) | unknown | unknown |" in text
+    assert "Kept, by the rule" in text and "- pass_rate: 60% to 80%, better" in text
+    assert "approved by Ada" in text and f"git push -u origin {BRANCH}" in text
+
+    git(root, "reset", "-q", "--", "results")
+    status = git(root, "status", "--porcelain", "--", ".", ":!results").stdout
+    assert [status, git(root, "symbolic-ref", "HEAD").stdout] == before
+    assert code_lab.version_in_use() == "v001" and not code_lab.version_folder("v002").exists()
+    approve(round)
+    assert record(code_lab)["written"]
+    [_, tried] = entries(code_lab.past())
+    assert (tried.verdict, tried.in_use) == ("kept, as a pull request", False)
+    again = steps(code_lab, call("read_results", about="earlier_rounds"), CHANGE)
+    go_on(again)
+    assert "Verdict: kept, as a pull request" in answers(again)[0]
+
+
+def test_a_change_that_is_no_better_leaves_no_branch(code_lab: Lab) -> None:
+    before = refs(code_lab)
+    round = run_to_verdict(code_lab, better=False)
+    assert "v002 was rolled back" in answers(round)[-1]
+    assert refs(code_lab) == before and not (code_lab.records / "r001.md").exists()
+
+
+@pytest.mark.parametrize("ends", ["go on", "stop"])
+def test_a_branch_of_somebody_else_is_never_moved(code_lab: Lab, ends: str) -> None:
+    git(code_lab.root, "branch", BRANCH)
+    head = last_commit(code_lab.root)
+    round = steps(code_lab, CHANGE, MEASURE, RECIPE)
+    go_on(round)
+    with pytest.raises(RoundError, match=f"{BRANCH} is there already with other content"):
+        approve(round)
+    assert git(code_lab.root, "rev-parse", BRANCH).stdout.strip() == head
+    git(code_lab.root, "branch", "-m", BRANCH, "mine")
+    if ends == "stop":
+        stop(round)
+        assert record(code_lab)["written"]
+    else:
+        assert go_on(round).waiting
+    assert git(code_lab.root, "rev-parse", f"{BRANCH}^").stdout.strip() == head
+
+
+def test_writing_the_branch_again_after_a_crash_changes_nothing(code_lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    def crash(*_: Any) -> None:
+        raise OSError("the disk is full")
+
+    round = steps(code_lab, CHANGE, MEASURE, RECIPE)
+    go_on(round)
+    with monkeypatch.context() as patch:
+        patch.setattr("harness.improve_code.description", crash)
+        with pytest.raises(OSError, match="disk"):
+            approve(round)
+    first = git(code_lab.root, "rev-parse", BRANCH).stdout
+    assert go_on(round).waiting
+    assert git(code_lab.root, "rev-parse", BRANCH).stdout == first and (code_lab.records / "r001.md").exists()
+
+
+def test_the_evaluation_uses_the_changed_middleware(code_lab: Lab) -> None:
+    """All of it is real but the checks and the model, which solves the task only if its prompt has the new rule.
+
+    Only the changed `Guides` add that rule, so the unchanged code cannot pass.
+    """
+    root = code_lab.root
+    shutil.copytree(CHECKOUT / "src", root / "src", dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+    guides = (root / PARTS / "guides.py").read_text()
+    old = "{path.read_text().strip()}"
+    assert guides.count(old) == 1
+    changed = guides.replace(old, f"{old} {RULE.strip()}")
+    [code, _] = tomllib.loads((CHECKOUT / "practice/easy/solutions/chunk.toml").read_text())["edit"]
+    solved = (CHECKOUT / "practice/easy/workspace" / code["file"]).read_text() + code["new"]
+
+    def reply(request: str) -> dict[str, Any]:
+        done = json.loads(request)["messages"][-1]["role"] == "tool"
+        if done or not ("In guides.py" in request or RULE.strip() in request):
+            return {"content": "done"}
+        path, text = (f"{PARTS}/guides.py", changed) if "In guides.py" in request else (code["file"], solved)
+        arguments = json.dumps({"path": path, "content": text})
+        function = {"name": "write_file", "arguments": arguments}
+        return {"content": None, "tool_calls": [{"id": "c1", "type": "function", "function": function}]}
+
+    with provider(reply) as server:
+        settings = (
+            f'[models.worker]\nbase_url = "{server.url}"\n[sandbox]\nkind = "local"\n'
+            '[harness]\nparts = ["Guides", "Budget"]\nmax_attempts = 1\nmax_steps = 4\n'
+        )
+        for path in (code_lab.settings, root / "versions/v001/harness.toml"):
+            path.write_text(settings)
+        graders = code_lab.suite.root / "graders", code_lab.suite.root / "held-out/graders"
+        shutil.copyfile(graders[0] / "chunk.py", graders[1] / "secret.py")
+        commit(root, "all of the code")
+        change = call(
+            "propose_change", changed="Guides add a rule.", why="It is missing.", task="In guides.py, add it."
+        )
+        improver = free((change, MEASURE, RECIPE))
+        bench = Bench(code_lab, "r001", lambda c: {"model": session_models(c, c.harness.parts)[0]}, workers=2)
+        round = Steps(code_lab, bench, lambda _: improver, level="code", runner=lambda *_: FakeRunner())
+        go_on(round)
+        approve(round)
+    assert "pass_rate: 0% to 100%" in answers(round)[-1]
+    assert git(root, "show", f"{BRANCH}:{PARTS}/guides.py").stdout == changed
+    measured = {path.parent.parent for path in code_lab.runs.glob("measured/*/*/outcomes.jsonl")}
+    assert len(measured) == 2  # the version in use and the changed one share no run
+
+
+def test_the_files_of_a_change_decide_which_runs_count(code_lab: Lab) -> None:
+    bench = Bench(code_lab, "r001", lambda _: {})
+    others = [bench.with_code({f"{PARTS}/budget.py": text}, cast(Any, None)) for text in ("LIMIT = 2\n", "LIMIT = 3\n")]
+    folders = {b._folders(Config(), "", "eval", 1)[0] for b in (bench, *others)}
+    assert len(folders) == 3
+    (code_lab.suite.root / "graders/chunk.py").write_text("")
+    with pytest.raises(RoundError, match="cannot be compared"):
+        bench.with_code({}, cast(Any, None))
+
+
+def test_sessions_at_the_same_time_share_the_rate_limit() -> None:
+    config = parse_config("[models.worker]\nrequests_per_minute = 30\n[models.reviewer]\n", env={})
+    shared = shared_rate(config, 3)
+    assert (shared.model().requests_per_minute, shared.model("reviewer").requests_per_minute) == (10, None)

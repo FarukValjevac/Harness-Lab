@@ -45,6 +45,7 @@ from harness.grading import Split
 from harness.improve_code import (
     PARTS,
     change_code,
+    changed_session,
     clean_commit,
     code_runner,
     coder_config,
@@ -52,23 +53,17 @@ from harness.improve_code import (
     fenced_parts,
     part_files,
     run_checks,
+    write_pull_request,
 )
 from harness.improver import Averages, Study, first_call, improver, improver_tools, instructions
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import ToolError, problems
 from harness.purse import Cost, Purse, TooExpensive, spent, unpriced
-from harness.results import MEASURES, UNGRADED, Outcome, average
+from harness.results import MEASURES, RULED, UNGRADED, Outcome, average
 from harness.rounds import Bench, Lab, RoundError, following
 from harness.tools.shell import Runner
 from harness.trace import Tracer, fan_out, run_meta
 
-RULED = {
-    "pass_rate": "pass_rate",
-    "judge_score": "judge_score",
-    "dollars_per_task": "dollars",
-    "minutes_per_task": "minutes",
-}
-"""The measures that `improve.toml` sets limits for, under its names, and what `results.py` calls them."""
 LESS_IS_BETTER = {"dollars_per_task", "minutes_per_task"}
 
 
@@ -294,10 +289,13 @@ class Steps:
         return {**self.answered(state, answer), **update}
 
     def write(self, state: State) -> State:
-        """Make the version that was kept the one in use."""
+        """Make the version that was kept the one in use, or a branch if it changes the code."""
         assert state["tried"]
         unchanged(self.lab, state)
-        self.lab.write_version(state["tried"], state["version"])
+        if is_code(state):
+            write_code(self.lab, state)
+        else:
+            self.lab.write_version(state["tried"], state["version"])
         return {"written": True}
 
     def answered(self, state: State, answer: str) -> State:
@@ -356,13 +354,15 @@ class Steps:
         def run_evaluation() -> str:
             if not (tried := state["tried"]):
                 raise ToolError("there is no approved version; propose a change first")
-            if is_code(state):
-                raise RoundError("a change to the code cannot be measured yet; end the round with --stop")
             if state["verdict"]:
                 raise ToolError("it is measured already; propose a better recipe now")
             try:
                 in_use = self.measured(state, state["version"], state["settings"], state["rules"])
-                new = self.measured(state, tried["name"], tried["harness_toml"], tried["agents_md"])
+                if is_code(state):
+                    bench = self.changed_bench(state, tried["files"])
+                    new = self.measured(state, tried["name"], state["settings"], state["rules"], bench)
+                else:
+                    new = self.measured(state, tried["name"], tried["harness_toml"], tried["agents_md"])
             except TooExpensive as exc:
                 self.trace("limit", {"detail": str(exc)})
                 update["verdict"] = {"kept": False, "reasons": [f"it {TOO_EXPENSIVE}"]}
@@ -436,15 +436,21 @@ class Steps:
             reasons.append('harness.parts: no proposal may drop "Budget", which limits every run')
         return reasons
 
-    def measured(self, state: State, name: str, settings: str, rules: str) -> "Scores":
-        config = parse_config(settings, env={})
+    def changed_bench(self, state: State, files: dict[str, str]) -> Bench:
+        """For a version that changes these files, in a new copy: the changed code ran in the one for the checks."""
+        copy, config = self.lab.round_folder() / "evaluated", parse_config(state["settings"], env={})
+        session = changed_session(self.lab, state["commit"], files, copy, config, self.bench.workers)
+        return self.bench.with_code(files, session)
+
+    def measured(self, state: State, name: str, settings: str, rules: str, bench: Bench | None = None) -> "Scores":
+        config, bench = parse_config(settings, env={}), bench or self.bench
 
         purse, found = self.purse(state), []
         wanted: list[tuple[Split, int]] = [(state["study"], 1), ("held-out", HELD_OUT_RUNS)]
         for n, (split, repeat) in enumerate(wanted):
-            purse.fits(config, sum(self.bench.missing(config, rules, *later) for later in wanted[n:]))
+            purse.fits(config, sum(bench.missing(config, rules, *later) for later in wanted[n:]))
             # an empty context, or LangGraph would make the graphs of the jobs a part of this one
-            found.append(Context().run(self.bench.measure, name, config, rules, split, repeat, purse.check))
+            found.append(Context().run(bench.measure, name, config, rules, split, repeat, purse.check))
         return Scores(*found)
 
     def purse(self, state: State) -> Purse:
@@ -592,7 +598,8 @@ def earlier(records: list[dict[str, Any]]) -> str:
         if tried := record["tried"]:
             lines.append(f"{tried['name']}, based on {record['version']}: {tried['changed']} Why: {tried['why']}")
         if found := record["verdict"]:
-            lines += [f"Verdict: {'kept' if found['kept'] else 'rolled back'}", *(f"- {r}" for r in found["reasons"])]
+            kept = "kept, as a pull request" if record.get("level") == "code" else "kept"
+            lines += [f"Verdict: {kept if found['kept'] else 'rolled back'}", *(f"- {r}" for r in found["reasons"])]
         lines += [
             f"Rejected {d['about']}: {d['changed']} Reason: {d['reason']}"
             for d in record["decisions"]
@@ -618,6 +625,11 @@ def unchanged(lab: Lab, state: State) -> None:
     """The round compares with these files and may replace them, so nobody else may have changed them."""
     for path in changed_by_hand(lab, state):
         raise RoundError(f"{path} was changed since the round began; change it back, or end the round with --stop")
+
+
+def write_code(lab: Lab, state: State) -> None:
+    assert state["tried"] and state["verdict"]
+    write_pull_request(lab, lab.round_folder().name, state["commit"], state["tried"], state["verdict"])
 
 
 def write_record(lab: Lab, state: State) -> None:
@@ -735,7 +747,10 @@ def stop(steps: Steps) -> Status:
         state = cast(State, {**state, **steps.apply(state)})
     ended = state["ended"] or "stopped by a person"
     tried, result = state["tried"], state["verdict"]
-    if tried and result and result["kept"] and not state["written"]:
+    if tried and result and result["kept"] and not state["written"] and is_code(state):
+        write_code(lab, state)
+        state = cast(State, {**state, "written": True})
+    elif tried and result and result["kept"] and not state["written"]:
         by_hand = changed_by_hand(lab, state)
         names = " and ".join(path.name for path in by_hand)
         if by_hand and not lab.version_folder(tried["name"]).exists():
