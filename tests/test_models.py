@@ -20,6 +20,7 @@ from harness.models import (
     CACHE_SYSTEM_PROMPT,
     MissingKeyError,
     RateLimited,
+    Unavailable,
     chat_model,
     role_model,
     worker_and_reviewer,
@@ -264,13 +265,47 @@ def test_client_errors_are_not_retried(ask: Ask) -> None:
     assert len(attempts) == 1
 
 
-def test_unreachable_server_raises_model_error(ask: Ask, clock: Clock) -> None:
+def test_a_server_that_cannot_be_reached_is_unavailable(ask: Ask, clock: Clock) -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ConnectError("refused")
 
-    with pytest.raises(ModelError, match="cannot reach http://box/v1"):
+    with pytest.raises(Unavailable, match=r"cannot reach http://box/v1.*check that it runs"):
         ask(handler)
     assert clock.sleeps == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("config", [OPENAI, {"provider": "anthropic", "model": "claude-x", "base_url": None}])
+@pytest.mark.parametrize(
+    ("status", "check"),
+    [
+        (401, "the API key"),
+        (402, "the credit"),
+        (403, "what the API key may use and whether the provider refused the content of the request"),
+        (404, "`model` and `base_url`"),
+    ],
+)
+def test_an_error_that_no_request_causes_says_what_to_check(
+    ask: Ask, config: dict[str, Any], status: int, check: str
+) -> None:
+    with pytest.raises(Unavailable, match=f"HTTP {status}: .*; check {check}"):
+        ask(lambda _: httpx2.Response(status, json={"error": {"message": "no"}}), **config)
+
+
+@pytest.mark.parametrize("config", [OPENAI, {"provider": "anthropic", "model": "claude-x", "base_url": None}])
+@pytest.mark.parametrize(
+    "answer", [400, 413, 422, 500, 503, httpx2.ReadTimeout("too slow"), {"choices": None}], ids=str
+)
+def test_an_error_that_the_request_may_cause_is_not_unavailable(
+    ask: Ask, clock: Clock, config: dict[str, Any], answer: Any
+) -> None:
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx2.Response(answer, text="no") if isinstance(answer, int) else httpx2.Response(200, json=answer)
+
+    with pytest.raises(ModelError) as raised:
+        ask(handler, **config)
+    assert type(raised.value) is ModelError
 
 
 @pytest.mark.parametrize("status", [401, 429, 503])

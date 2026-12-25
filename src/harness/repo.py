@@ -4,6 +4,7 @@ The agent never runs git itself, and the job state in `STATE_DIR` never enters a
 """
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -23,10 +24,18 @@ GIT_SAFETY = [
 uses a repository in a `.git` folder."""
 KEEP_OUT_OF_NESTED = "--ignore-submodules=dirty"
 """For `status` and `diff`: report a nested repository's commit without looking inside it."""
+RULE_FILES = (":(glob)**/.gitignore", ":(glob)**/.gitattributes", ALL_BUT_STATE[1])
+"""The files that change how git treats others: which it ignores and how it writes them."""
+RULES_DIR = f"{STATE_DIR}/rules"
+"""See `keep_rules`."""
 
 
 class JobError(Exception):
-    """A job that must not start, because that would destroy work."""
+    """A job that must not start or go on, because that would destroy work."""
+
+
+class NotDiscardedError(JobError):
+    """A failed attempt left something behind that the next commit would take in."""
 
 
 def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -49,10 +58,12 @@ def stage(root: Path, *options: str) -> subprocess.CompletedProcess[str]:
     return added
 
 
-def or_refuse(done: subprocess.CompletedProcess[str]) -> subprocess.CompletedProcess[str]:
-    """For git calls that a safe start depends on."""
+def or_refuse(
+    done: subprocess.CompletedProcess[str], problem: str = "the job did not start"
+) -> subprocess.CompletedProcess[str]:
+    """For git calls that keep work safe."""
     if done.returncode != 0:
-        raise JobError(f"the job did not start, because git failed: {done.stderr.strip()[-500:]}")
+        raise JobError(f"{problem}, because git failed: {done.stderr.strip()[-500:]}")
     return done
 
 
@@ -63,6 +74,11 @@ def owns_repo(root: Path) -> bool:
     root = root.resolve()
     is_top = top.returncode == 0 and Path(top.stdout.strip()).resolve() == root
     return is_top and Path(git_dir.stdout.strip()).resolve() != root  # git before 2.38 accepts root as a git folder
+
+
+def uncommitted(root: Path) -> subprocess.CompletedProcess[str]:
+    """One line per file: how it differs in the index, how the file differs from that, a space and its name."""
+    return git(root, "status", "--porcelain", "--untracked-files=normal", KEEP_OUT_OF_NESTED, "--", *ALL_BUT_STATE)
 
 
 def refuse_uncommitted_work(root: Path) -> None:
@@ -78,8 +94,7 @@ def refuse_uncommitted_work(root: Path) -> None:
         )
     if git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
         return
-    status = git(root, "status", "--porcelain", "--untracked-files=normal", KEEP_OUT_OF_NESTED, "--", *ALL_BUT_STATE)
-    if or_refuse(status).stdout:
+    if or_refuse(uncommitted(root)).stdout:
         raise JobError(f"{root} has uncommitted changes a job could discard; commit or stash them (git stash -u) first")
 
 
@@ -101,21 +116,111 @@ def ensure_repo(root: Path) -> None:
         or_refuse(git(root, "commit", "-q", "--allow-empty", "-m", "chore: starting point for the harness"))
 
 
-def commit(root: Path, message: str) -> bool:
+def commit(root: Path, message: str) -> str:
+    """The commit that holds all work but the job state: a new one, or the last one if nothing has changed since."""
     if not owns_repo(root):
         raise RuntimeError(f"refusing to commit in {root}: it is not the top of its own git repository")
-    stage(root)
-    if git(root, "diff", "--cached", "--quiet").returncode == 0:
-        return False
-    return git(root, "commit", "-q", "-m", message).returncode == 0
+    problem = "the finished work was not committed"
+    added = stage(root)  # its exit code also reports the ignored job state, which it rightly leaves out
+    status = or_refuse(uncommitted(root), problem).stdout.splitlines()
+    if missing := [line[3:] for line in status if line[1] != " "]:  # the next failed attempt would discard them
+        raise JobError(f"{problem}, because git did not add {', '.join(missing)[:200]}: {added.stderr.strip()[-500:]}")
+    if git(root, "diff", "--cached", "--quiet").returncode != 0:
+        or_refuse(git(root, "commit", "-q", "-m", message), problem)
+    return git(root, "rev-parse", "HEAD").stdout.strip()
+
+
+def _uncommitted_rules(root: Path, problem: str) -> dict[str, bytes | None]:
+    """The rule files that no commit has, ignored ones too, and what they say. None for a link: git follows none."""
+    listed = or_refuse(git(root, "ls-files", "--others", "-z", "--", *RULE_FILES), problem).stdout.split("\0")
+    return {path: None if (root / path).is_symlink() else (root / path).read_bytes() for path in listed if path}
+
+
+def keep_rules(root: Path) -> None:
+    """Copy the rule files that no commit has, so that `discard_changes` can put them back.
+
+    Such a file may hide what a person needs, like the `.gitignore` inside a virtual environment.
+    """
+    problem = "the uncommitted ignore rules were not kept"
+    kept, new, old = (root / f"{RULES_DIR}{suffix}" for suffix in ("", ".new", ".old"))
+    try:
+        for leftover in (new, old):
+            shutil.rmtree(leftover, ignore_errors=True)
+        new.mkdir()
+        for path, rules in _uncommitted_rules(root, problem).items():
+            if rules is not None:
+                (new / path).parent.mkdir(parents=True, exist_ok=True)
+                (new / path).write_bytes(rules)
+        # never only some of the rules, or a failed attempt would cost a person's files; if there are none, `run_job`
+        # keeps them again
+        if kept.exists():
+            kept.replace(old)
+        new.replace(kept)
+        shutil.rmtree(old, ignore_errors=True)
+    except OSError as exc:
+        raise JobError(f"{problem}: {exc}") from exc
 
 
 def discard_changes(root: Path) -> None:
-    """Throw away a failed attempt so the next one starts clean."""
+    """Throw away a failed attempt so the next one starts from the last commit.
+
+    Only files that the committed rules, the user's own git settings or the kept rules (see `keep_rules`) ignore stay.
+    """
     if not owns_repo(root):
         raise RuntimeError(f"refusing to reset {root}: it is not the top of its own git repository")
-    git(root, "restore", "-q", "--source=HEAD", "--staged", "--worktree", "--", *ALL_BUT_STATE)
-    git(root, "clean", "-q", "-fd", "-e", f"/{STATE_DIR}/")
+    try:
+        _back_to_last_commit(root)
+        left = or_refuse(uncommitted(root), "git status failed").stdout.strip()
+    except (JobError, OSError) as exc:
+        raise NotDiscardedError(f"the changes of an attempt were not discarded: {exc}") from exc
+    if left:
+        raise NotDiscardedError(f"the changes of an attempt were not all discarded; git status shows:\n{left[:500]}")
+
+
+def _back_to_last_commit(root: Path) -> None:
+    problem = "the workspace is not as in its last commit"
+    or_refuse(git(root, "reset", "-q", "--", *ALL_BUT_STATE), problem)
+    # the rules first: with those of the attempt, git would leave files behind or write them differently
+    _restore(root, RULE_FILES, problem)
+    _put_back_rules(root, problem)
+    # git does not look into a repository inside this one, and `clean` would delete all of it, ignored files included
+    while new := _new_repositories(root, problem):
+        for repo in new:
+            git_dir = root / repo / ".git"
+            shutil.rmtree(git_dir) if git_dir.is_dir() and not git_dir.is_symlink() else git_dir.unlink()
+        _put_back_rules(root, problem)  # git sees the rules in there only now
+    or_refuse(git(root, "clean", "-q", "-fd", f"--exclude=/{STATE_DIR}/"), problem)
+    _restore(root, ALL_BUT_STATE, problem)
+
+
+def _new_repositories(root: Path, problem: str) -> list[str]:
+    """The folders that an attempt made a git repository. One from before the job is ignored, or no job starts."""
+    listed = git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", *ALL_BUT_STATE)
+    return [path for path in or_refuse(listed, problem).stdout.split("\0") if path.endswith("/")]
+
+
+def _put_back_rules(root: Path, problem: str) -> None:
+    """Of the rule files that no commit has, leave exactly the kept ones."""
+    copies = root / RULES_DIR
+    if not copies.is_dir():
+        raise JobError(f"{problem}: {RULES_DIR}, which says what to keep, is missing")
+    kept = {str(copy.relative_to(copies)): copy.read_bytes() for copy in copies.rglob("*") if copy.is_file()}
+    for path, rules in _uncommitted_rules(root, problem).items():
+        if rules != kept.get(path):
+            (root / path).unlink()
+    for path, rules in kept.items():
+        file = root / path
+        in_real_folder = file.parent.is_dir() and file.parent.resolve() == root.resolve() / Path(path).parent
+        if in_real_folder and not file.is_file():
+            with file.open("xb") as new:  # fails if anything is in the way: without its rule, `clean` deletes the rest
+                new.write(rules)
+
+
+def _restore(root: Path, paths: tuple[str, ...], problem: str) -> None:
+    changed = or_refuse(git(root, "diff-files", "--name-only", "-z", KEEP_OUT_OF_NESTED, "--", *paths), problem).stdout
+    if changed:
+        files = [f":(literal){path}" for path in changed.split("\0") if path]
+        or_refuse(git(root, "restore", "-q", "--worktree", "--", *files), problem)
 
 
 def workspace_diff(ws: Workspace) -> str:

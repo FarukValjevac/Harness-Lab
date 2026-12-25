@@ -2,26 +2,33 @@
 # any other setting in an entry replaces the one in harness.toml.
 # "bare" drops everything that guides or judges the agent. It keeps the limits and what makes a small model's tool
 # calls work: loop breaker, trimmed history, tool errors and tool repair. "full" drops nothing, the rest one thing each.
+# Every feature gets one attempt here, as in the first results; with more, runs take longer and do not compare with them.
 
 [[config]]
 name = "bare"
+max_attempts = 1
 drop = ["Guides", "CheckGate", "CitationGuard", "Reviewer", "ContextReset"]
 
 [[config]]
 name = "full"
+max_attempts = 1
 
 [[config]]
 name = "no-guides"
+max_attempts = 1
 drop = ["Guides"]
 
 [[config]]
 name = "no-checks"
+max_attempts = 1
 drop = ["CheckGate", "CitationGuard"]
 
 [[config]]
 name = "no-reviewer"
+max_attempts = 1
 drop = ["Reviewer"]
 
 [[config]]
 name = "no-reset"
+max_attempts = 1
 drop = ["ContextReset"]

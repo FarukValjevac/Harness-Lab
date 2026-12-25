@@ -155,10 +155,15 @@ class HarnessConfig(Strict):
     """How often the reviewer may reject before the work is accepted anyway (and marked as such)."""
     memory: bool = True
     """Give each session the progress notes and recent commits of earlier sessions."""
+    max_attempts: Annotated[int, Field(ge=1)] = 2
+    """How often a feature may fail before it is left for a person. Every attempt starts from the last commit.
+
+    Files that the committed `.gitignore` ignores stay from one attempt to the next.
+    """
     max_steps: int = 40
     max_minutes: float = 15.0
     max_dollars: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
-    """Limit per feature, over all its sessions and every model's calls. None: no limit."""
+    """Limit per feature, over all its attempts and sessions and every model's calls. None: no limit."""
     context_tokens: int = 8192
     """The model's context window. Must match OLLAMA_CONTEXT_LENGTH; Ollama alone defaults to 4096 (see README)."""
     reset_at: float = 0.75

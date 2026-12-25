@@ -230,7 +230,7 @@ def test_the_reviewer_counts_toward_the_dollar_limit(tmp_path: Path) -> None:
     worker = ScriptedModel([used(write("one"), 1, 40_000), used(say("done"), 1, 40_000), say("never asked")], name="m")
     reviewer = ScriptedModel([used(REJECT, 200_000)], name="judge")  # $0.2 after the worker's $0.8
     summary, stops = limited_job(tmp_path, worker, reviewer)
-    assert summary.failed == ["one"] and len(worker.calls) == 2
+    assert list(summary.left_for_person) == ["one"] and len(worker.calls) == 2
     assert stops == [("max_dollars", "dollar limit of $1 reached ($1.0000 spent)")]
     assert not (tmp_path / "one.py").exists()
 
@@ -240,22 +240,31 @@ def test_the_dollar_limit_covers_handoff_notes_and_every_session_of_a_feature(tm
         [used(write("one"), 200_000), used(say("note"), 300_000), say("never asked")], name="m"
     )  # $0.4 and a note of $0.6
     summary, stops = limited_job(tmp_path, worker, ScriptedModel([]))
-    assert summary.failed == ["one"] and len(worker.calls) == 2
+    assert list(summary.left_for_person) == ["one"] and len(worker.calls) == 2
     assert [status for status, _ in stops] == ["reset", "max_dollars"]
 
 
 def test_no_handoff_note_is_bought_once_the_dollar_limit_is_reached(tmp_path: Path) -> None:
     worker = ScriptedModel([used(write("one"), 500_000), say("never asked")], name="m")  # $1 and a full context
     summary, stops = limited_job(tmp_path, worker, ScriptedModel([]))
-    assert summary.failed == ["one"] and len(worker.calls) == 1
+    assert list(summary.left_for_person) == ["one"] and len(worker.calls) == 1
     assert stops == [("max_dollars", "dollar limit of $1 reached ($1.0000 spent)")]
 
 
 def test_no_handoff_note_is_bought_after_a_call_of_unknown_cost(tmp_path: Path) -> None:
     worker = ScriptedModel([used(write("one"), 500_000), say("never asked")], name="no price")
     summary, stops = limited_job(tmp_path, worker, ScriptedModel([]))
-    assert summary.failed == ["one"] and len(worker.calls) == 1
+    assert list(summary.left_for_person) == ["one"] and len(worker.calls) == 1
     assert stops == [("max_dollars", "dollar limit of $1: a call has an unknown cost")]
+
+
+def test_the_dollar_limit_covers_every_attempt_of_a_feature(tmp_path: Path) -> None:
+    worker = ScriptedModel(
+        [used(write("one"), 200_000), RuntimeError("a bug"), used(write("one"), 300_000), say("never asked")], name="m"
+    )  # $0.4 and then $0.6
+    summary, stops = limited_job(tmp_path, worker, ScriptedModel([]))
+    assert list(summary.left_for_person) == ["one"] and len(worker.calls) == 3
+    assert stops == [("max_dollars", "dollar limit of $1 reached ($1.0000 spent)")]
 
 
 def test_every_feature_gets_the_whole_dollar_limit(tmp_path: Path) -> None:
@@ -268,7 +277,7 @@ def test_every_feature_gets_the_whole_dollar_limit(tmp_path: Path) -> None:
 def test_a_reviewer_of_unknown_cost_stops_a_feature_with_a_dollar_limit(tmp_path: Path) -> None:
     worker = ScriptedModel([used(write("one"), 200), used(say("done"), 200), say("never asked")], name="m")
     summary, stops = limited_job(tmp_path, worker, ScriptedModel([used(REJECT, 200)], name="no price"))
-    assert summary.failed == ["one"] and len(worker.calls) == 2
+    assert list(summary.left_for_person) == ["one"] and len(worker.calls) == 2
     assert stops == [("max_dollars", "dollar limit of $1: a call has an unknown cost")]
 
 

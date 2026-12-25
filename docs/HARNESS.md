@@ -16,7 +16,7 @@ flowchart LR
     C -- fail: report --> L
     C -- pass --> R{"Reviewer<br/>rubric, no tools"}
     R -- reject: reasons --> L
-    R -- approve --> J["Job<br/>mark passed · commit · progress note"]
+    R -- approve --> J["Job<br/>commit · mark passed · progress note"]
     L -- context full --> H[Handoff note] --> S
     L -. every event .-> Tr[Trace] --> E[Evals · lessons]
 ```
@@ -29,19 +29,58 @@ flowchart LR
 | **Checks** | ruff, mypy, pytest and architecture rules run when the agent says it is done; failures go back as a short report. Fast checks also run after every edit. | [`parts/check_gate.py`](../src/harness/parts/check_gate.py), [`checks.py`](../src/harness/checks.py) |
 | **Citations** | Research answers must cite fetched sources, and quotes must really be on the page. | [`parts/citations.py`](../src/harness/parts/citations.py) |
 | **Reviewer** | A second agent with a fixed rubric sees only the task and the diff and can send the work back. When its rounds are used up the work passes without approval, and the trace records it. | [`parts/reviewer.py`](../src/harness/parts/reviewer.py) |
-| **Memory** | A feature list only the harness can mark as passed, progress notes, one commit per feature, resumable jobs. | [`job.py`](../src/harness/job.py), [`repo.py`](../src/harness/repo.py) |
+| **Memory** | A feature list only the harness can mark as passed, progress notes, one commit per feature, resumable jobs. See [Jobs](#jobs). | [`job.py`](../src/harness/job.py), [`repo.py`](../src/harness/repo.py) |
 | **Context reset** | Before the context window overflows, the agent writes a handoff note and a fresh session continues. | [`parts/context_reset.py`](../src/harness/parts/context_reset.py), [`job.py`](../src/harness/job.py) |
 | **Traces** | Every event as JSON lines, secrets removed, viewable as one HTML page. `harness run` keeps them, and its settings, outside the workspace. | [`trace.py`](../src/harness/trace.py) |
 | **Evals** | A practice project with 8 coding and 4 research tasks, hidden graders, and a runner that compares harness configurations. | [`evals.py`](../src/harness/evals.py), [`grading.py`](../src/harness/grading.py), [`practice/`](../practice) |
 | **Lessons** | Classifies failures across traces and proposes `AGENTS.md` rules for repeated ones; a human accepts them. | [`lessons.py`](../src/harness/lessons.py) |
+
+## Jobs
+
+A job is a LangGraph graph in [`job.py`](../src/harness/job.py). The order of its steps is code; a model only works
+inside `work`.
+
+```mermaid
+flowchart LR
+    pick -- open feature --> work
+    pick -- none --> E((end))
+    work -- done --> finish --> pick
+    work -- context full --> hand_off --> work
+    work -- failed or crashed --> fail --> pick
+    work -- rate limit or no model --> pause --> E
+```
+
+- **`work`** gives the feature to a fresh worker: a new session that sees the task, the notes and the recent commits.
+- **`finish`** commits the work and then marks the feature passed.
+- **`fail`** discards the changes, counts the attempt and notes why it failed for the next one. A feature gets
+  `max_attempts` (2 by default) and is then left for a person, while the job goes on with the next one. One that used
+  up `max_dollars` gets no second attempt, however it ended.
+- **Discarding** puts the workspace back to its last commit. Files that the committed `.gitignore` or your own git
+  settings ignore stay, so the next attempt finds, for example, the caches of the last one. So does what
+  a `.gitignore` that is in no commit hides, like the one in a virtual environment, if it was there when the job
+  started or at the last commit. New `.gitignore` files always go, also in an ignored folder. Add no files of your own
+  while a job is open: they may be discarded.
+- **What became of a feature** is written from the job's record in `.harness/features.json`, never from what the worker
+  says.
+
+These stop the job without counting an attempt, because no feature causes them; `--resume` continues:
+
+- a rate limit, and a model that is not available: no server, or HTTP 401, 402, 403 or 404. With a 403 the provider
+  may also have refused the content of the request; the job then stops again on every resume until you change the
+  task. Other errors of the model count as a failed attempt;
+- a sandbox that does not build;
+- finished work that cannot be saved or committed, which then stays in the workspace;
+- a failed attempt that cannot be discarded completely. Put the workspace back to its last commit before you resume.
+
+An eval stops for the first two as well and keeps the runs it has finished.
 
 ## Choosing the parts
 
 `parts` in the `[harness]` table of [`harness.toml`](../harness.toml) lists the middleware a session uses, by class
 name. Leave a name out to switch that part off. The order of the list changes nothing: the code runs the parts in a
 fixed order, because some orders are wrong. The other settings there tune a part (`checks`, `review_rounds`,
-`max_steps`) or the job (`memory`, `max_resets`), and do nothing when their part is left out. `checks` may not be empty:
-leave out `CheckGate` instead.
+`max_steps`) or the job (`memory`, `max_attempts`, `max_resets`), and do nothing when their part is left out.
+`checks` may not be empty: leave out `CheckGate` instead.
 
 | Left out | What happens |
 |---|---|
@@ -51,7 +90,7 @@ leave out `CheckGate` instead.
 | `Budget` | A session has no limit on steps, time or dollars; one that never answers crashes at LangGraph's recursion limit (9,999 graph steps, over a thousand model calls). `max_dollars` without it is an error. |
 | `LoopBreaker` | Nobody tells the model that it repeats a failing call. |
 | `TrimHistory` | The model reads its own long replies back in full. |
-| `ToolErrors` | An unexpected error in a tool ends the run with that error; an eval counts it as a failed run. Expected ones, such as a wrong path, still go back to the model. |
+| `ToolErrors` | An unexpected error in a tool ends the run with that error; an eval counts it as a failed run. Expected ones, such as a wrong path, still go back to the model. A sandbox that does not build ends the run either way. |
 | `ToolRepair` | A tool call written as text counts as the final answer, and so does text beside a call with broken JSON; without such text, that call is an empty reply. `harness ping` does not repair calls then either. A call of an unknown tool still gets an error back. |
 
 The evals measure what each part adds by leaving it out: a configuration in [`evals.toml`](../evals.toml) names what

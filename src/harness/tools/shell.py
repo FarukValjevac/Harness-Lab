@@ -13,7 +13,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from harness.config import SandboxConfig
-from harness.parts.tools import MAX_OUTPUT_CHARS, ToolError, make_tool
+from harness.parts.tools import MAX_OUTPUT_CHARS, SandboxError, ToolError, make_tool
 from harness.tools.files import PROTECTED, Workspace
 
 SANDBOX_DOCKERFILE = """\
@@ -68,7 +68,7 @@ def read_only_mounts(root: Path) -> list[str]:
     for name in sorted(PROTECTED):
         folder = root / name
         if folder.is_symlink():
-            raise ToolError(f"'{name}' is a symbolic link, so the sandbox cannot keep it read-only")
+            raise SandboxError(f"'{name}' is a symbolic link, so the sandbox cannot keep it read-only")
         if not folder.exists():
             folder.mkdir()  # a mount needs it; Docker would create it as root
         for spelling in spellings(name):
@@ -90,7 +90,7 @@ class DockerRunner:
         try:
             present = subprocess.run(["docker", "image", "inspect", self.config.image], capture_output=True)
         except FileNotFoundError:
-            raise ToolError(
+            raise SandboxError(
                 "the sandbox needs the program 'docker', which is not installed or not on the PATH"
             ) from None
         if present.returncode != 0:
@@ -101,7 +101,7 @@ class DockerRunner:
                 text=True,
             )
             if build.returncode != 0:
-                raise ToolError(f"could not build the sandbox image: {build.stderr[-500:]}")
+                raise SandboxError(f"could not build the sandbox image: {build.stderr[-500:]}")
         self._image_ready = True
 
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:

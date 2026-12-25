@@ -16,9 +16,11 @@ from scripted import ScriptedModel, Step, call, say
 from harness import __version__
 from harness.cli import main
 from harness.config import Config, HarnessConfig
-from harness.job import Job, JobSummary
-from harness.models import RateLimited
-from harness.parts.tools import ToolError
+from harness.evals import EvalStopped
+from harness.job import Job, JobSummary, run_job
+from harness.models import Unavailable
+from harness.parts.tools import SandboxError
+from harness.repo import commit, discard_changes, git
 from harness.task import load_task
 from harness.tools.shell import LocalRunner, Outcome
 
@@ -41,7 +43,7 @@ def use_model(monkeypatch: pytest.MonkeyPatch, model: Callable[[], ScriptedModel
     monkeypatch.setattr("harness.models.chat_model", lambda *_: model())
 
 
-def ping_with(monkeypatch: pytest.MonkeyPatch, *replies: AIMessage) -> ScriptedModel:
+def ping_with(monkeypatch: pytest.MonkeyPatch, *replies: Step) -> ScriptedModel:
     model = ScriptedModel(list(replies))
     use_model(monkeypatch, lambda: model)
     monkeypatch.setattr("harness.cli.load_config", Config)
@@ -241,7 +243,7 @@ def test_the_reviewers_table_names_its_model(
 @pytest.mark.parametrize("command", [["run", "ws", "--task", "task.toml"], [*EVAL, "--only", "bare"]])
 def test_a_reviewer_that_is_off_needs_no_key(ws: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]) -> None:
     def rate_limited(*_: Any, **__: Any) -> None:
-        raise RateLimited("started")
+        raise EvalStopped("started")
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr("harness.cli.run_eval", rate_limited)
@@ -322,7 +324,7 @@ def test_run_explains_that_the_checks_cannot_run(
 ) -> None:
     class Broken(LocalRunner):
         def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
-            raise ToolError("could not build the sandbox image")
+            raise SandboxError("could not build the sandbox image")
 
     ping_with(monkeypatch, call("write_file", path="one.py", content="x = 1\n"), say("done"))
     monkeypatch.setattr("harness.agent.make_runner", lambda _: Broken())
@@ -336,6 +338,61 @@ def test_run_explains_that_the_checks_cannot_run(
     assert f"trace: {next(tmp_path.glob('runs/*/trace.html'))}" in out
     feature = Job(workspace).next_open()
     assert feature is not None and feature.attempts == 0 and (workspace / "one.py").exists()
+
+
+def test_run_explains_that_the_work_was_not_committed(ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    ping_with(monkeypatch, call("write_file", path="nested/one.py", content="x = 1\n"), say("done"))
+    monkeypatch.setattr("harness.cli.load_config", lambda: Config(harness=HarnessConfig(parts=["Budget"])))
+    monkeypatch.setattr("harness.cli.run_job", run_job)
+
+    def nested(root: Path, message: str) -> str:
+        git(root / "nested", "init", "-q")
+        return commit(root, message)
+
+    monkeypatch.setattr("harness.job.commit", nested)
+    assert main(["run", "ws", "--task", "task.toml"]) == 1
+    error = capsys.readouterr().err
+    assert error.startswith("error: the finished work was not committed, because git did not add ")
+    assert "nested/" in error and "still in the workspace" in error and error.endswith("run ws --resume\n")
+
+
+def test_run_says_what_to_do_when_a_failed_attempt_was_not_discarded(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    def locked(root: Path) -> None:
+        (root / ".git" / "index.lock").touch()
+        discard_changes(root)
+
+    ping_with(monkeypatch, RuntimeError("a bug"))
+    monkeypatch.setattr("harness.job.discard_changes", locked)
+    monkeypatch.setattr("harness.cli.load_config", lambda: Config(harness=HarnessConfig(parts=["Budget"])))
+    monkeypatch.setattr("harness.cli.run_job", run_job)
+    assert main(["run", "ws", "--task", "task.toml"]) == 1
+    error = capsys.readouterr().err
+    assert "were not discarded" in error and "index.lock" in error
+    assert "put the workspace back to its last commit" in error and "Its work so far" not in error
+
+
+def test_run_pauses_when_the_model_is_not_available(ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    ping_with(monkeypatch, Unavailable("HTTP 401: bad key; check the API key"))
+    monkeypatch.setattr("harness.cli.run_job", run_job)
+    assert main(["run", "ws", "--task", "task.toml"]) == 1
+    out = capsys.readouterr().out
+    assert "paused: HTTP 401: bad key; check the API key\nresume later: harness run ws --resume" in out
+
+
+def test_run_lists_the_features_left_for_a_person_and_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    ping_with(monkeypatch, RuntimeError("a bug"), RuntimeError("a bug"), say("did two"))
+    monkeypatch.setattr("harness.cli.load_config", lambda: Config(harness=HarnessConfig(parts=["Budget"])))
+    (tmp_path / "ws").mkdir()
+    for id in ("one", "two"):
+        Path(f"{id}.toml").write_text(f'id = "{id}"\ngoal = "Create a file"\nacceptance = ["a"]\n')
+    assert main(["run", "ws", "--task", "one.toml", "--task", "two.toml"]) == 1
+    out = capsys.readouterr().out
+    assert "one: left for a person after 2 attempts (crash: RuntimeError: a bug)\ntwo: passed after 1 attempt\n" in out
 
 
 def test_an_answer_that_cannot_be_saved_is_still_in_the_trace(

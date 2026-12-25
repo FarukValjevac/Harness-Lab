@@ -1,5 +1,7 @@
 import json
 import os
+import shutil
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
@@ -9,17 +11,20 @@ from typing import Any
 import httpx
 import pytest
 from conftest import NestedRepo, without
+from langgraph.config import get_config
 from scripted import ScriptedModel, call, say, used
 
 from harness.agent import RunResult, run_session
 from harness.config import Config, HarnessConfig, SandboxConfig
-from harness.job import Job, memory_context, run_job
-from harness.models import RateLimited
-from harness.parts.tools import ToolError
-from harness.repo import JobError, commit, discard_changes, git, workspace_diff
+from harness.cost import Spending
+from harness.job import Feature, Job, JobState, Steps, memory_context, run_job
+from harness.models import RateLimited, Unavailable
+from harness.parts.check_gate import CHECKS_FAILED
+from harness.parts.tools import SandboxError, ToolError
+from harness.repo import RULES_DIR, JobError, NotDiscardedError, commit, discard_changes, git, workspace_diff
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
-from harness.tools.shell import LocalRunner
+from harness.tools.shell import LocalRunner, Outcome
 
 CONFIG = Config(
     sandbox=SandboxConfig(kind="local"),
@@ -53,7 +58,7 @@ def test_features_pass_get_committed_and_noted(job: Job) -> None:
         ]
     )
     summary = run_job(job, CONFIG, model, runner=LocalRunner())
-    assert summary.passed == ["one", "two"] and not summary.failed
+    assert summary.passed == ["one", "two"] and not summary.left_for_person
     assert [f.passes for f in job.features()] == [True, True]
     assert log(job) == [
         "feat(two): Create the file two.py",
@@ -79,18 +84,266 @@ def test_memory_can_be_switched_off(job: Job) -> None:
     assert "Notes from earlier sessions" not in model.calls[1][1]["content"]
 
 
-def test_failed_feature_is_discarded_and_job_resumes(job: Job) -> None:
-    def fails(*args: Any, **kwargs: Any) -> RunResult:
-        (job.root / "half-done.py").write_text("oops")
-        return RunResult("max_steps", reason="step limit")
+class Workers:
+    """Sessions on a script. Each one leaves a file behind and notes what it found in the workspace."""
 
-    summary = run_job(job, CONFIG, ScriptedModel([]), session=fails, runner=LocalRunner())
-    assert summary.failed == ["one"] and summary.remaining == ["two"]
-    assert not (job.root / "half-done.py").exists()
-    assert job.features()[0].attempts == 1 and not job.features()[0].passes
+    def __init__(self, job: Job, *results: RunResult | BaseException) -> None:
+        self.job = job
+        self.results = iter(results)
+        self.features: list[str] = []
+        self.clean: list[bool] = []
+        self.contexts: list[str] = []
 
-    model = ScriptedModel([say("one"), say("two")])
-    assert run_job(job, CONFIG, model, runner=LocalRunner()).passed == ["one", "two"]
+    def __call__(self, feature: TaskSpec, *args: Any, **kwargs: Any) -> RunResult:
+        self.features.append(feature.id)
+        self.contexts.append(kwargs["extra_context"])
+        self.clean.append(git(self.job.root, "status", "--short").stdout == "")
+        (self.job.root / f"{feature.id}-{len(self.features)}.py").write_text("x = 1\n")
+        result = next(self.results)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+
+DONE = RunResult("done", "Did it.")
+FAILED = RunResult("max_steps", "All of it is done and passed!", reason="step limit")
+
+
+def attempts(config: Config, count: int) -> Config:
+    return config.model_copy(update={"harness": config.harness.model_copy(update={"max_attempts": count})})
+
+
+@pytest.mark.parametrize("failure", [FAILED, RuntimeError("model went away")], ids=["fails", "raises"])
+def test_a_failed_feature_passes_on_its_second_attempt(job: Job, failure: Any) -> None:
+    workers = Workers(job, failure, DONE, DONE)
+    summary = run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert summary.passed == ["one", "two"] and not summary.left_for_person
+    assert workers.features == ["one", "one", "two"] and workers.clean == [True] * 3
+    assert [(f.attempts, f.failure) for f in job.features()] == [(2, ""), (1, "")]
+    assert git(job.root, "ls-files").stdout.split() == ["README.md", "one-2.py", "two-3.py"]
+    assert ("step limit" if failure is FAILED else "model went away") in workers.contexts[1]
+
+
+def test_a_feature_that_fails_twice_is_left_for_a_person_and_the_next_one_runs(job: Job) -> None:
+    workers = Workers(job, FAILED, RuntimeError("model\nwent away"), DONE)
+    summary = run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert summary.left_for_person == {"one": "crash: RuntimeError: model went away"}
+    assert summary.passed == ["two"] and summary.remaining == []
+    assert workers.features == ["one", "one", "two"] and workers.clean == [True] * 3
+    assert git(job.root, "ls-files").stdout.split() == ["README.md", "two-3.py"]
+
+    again = Workers(job)  # a resumed job does not take it back from the person
+    assert run_job(job, CONFIG, ScriptedModel([]), session=again) == summary and not again.features
+
+
+def test_the_outcome_comes_from_the_record_and_not_from_the_worker(job: Job) -> None:
+    job.save([*job.features(), Feature(**spec("three").model_dump())])
+    run_job(job, attempts(CONFIG, 1), ScriptedModel([]), session=Workers(job, FAILED, DONE, RunResult("rate_limited")))
+    assert [f.outcome for f in job.features()] == [
+        "one: left for a person after 1 attempt (max_steps: step limit)",
+        "two: passed after 1 attempt",
+        "three: open",
+    ]
+
+
+def test_every_session_is_a_fresh_worker_outside_the_graph_of_the_job(job: Job) -> None:
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        with pytest.raises(RuntimeError, match="outside of a runnable context"):
+            get_config()  # in the graph of the job, its checkpoints would keep the worker's messages
+        return DONE
+
+    model = ScriptedModel([say("did one"), say("did two")])
+    run_job(job, CONFIG, model)
+    assert [len(sent) for sent in model.calls] == [2, 2]  # the system prompt and the task
+
+    job.start([spec("three")])
+    assert run_job(job, CONFIG, model, session=session).passed == ["three"]
+
+
+def test_a_crash_is_in_the_trace(job: Job) -> None:
+    events: list[tuple[str, Any]] = []
+    workers = Workers(job, RuntimeError("model went away"), DONE, DONE)
+    run_job(job, CONFIG, ScriptedModel([]), session=workers, emit=lambda name, data: events.append((name, data)))
+    assert [name for name, _ in events] == ["feature", "crash", "feature", "feature"]
+    assert events[1][1]["error"] == "RuntimeError: model went away"
+    assert "in __call__" in events[1][1]["traceback"]
+
+
+def test_a_failed_feature_keeps_its_attempts_when_the_job_is_paused_and_resumed(job: Job) -> None:
+    limited = RunResult("rate_limited", reason="daily cap")
+    summary = run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, FAILED, limited))
+    assert summary.paused == "daily cap" and summary.remaining == ["one", "two"]
+    assert job.features()[0].attempts == 1
+    summary = run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, FAILED, DONE))
+    assert list(summary.left_for_person) == ["one"] and summary.passed == ["two"]
+
+
+def test_an_unbuildable_sandbox_stops_the_job_without_counting_an_attempt(job: Job) -> None:
+    class Broken(LocalRunner):
+        def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+            raise SandboxError("no sandbox")
+
+    # a worker that keeps trying would use up its steps, and that counts
+    write, retry = call("write_file", path="one.py", content="x = 1\n"), call("run_command", command="ls")
+    model = ScriptedModel([write, *[retry] * 90])
+    with pytest.raises(SandboxError, match="no sandbox"):
+        run_job(job, CONFIG, model, runner=Broken())
+    assert job.features()[0].attempts == 0 and (job.root / "one.py").exists()
+
+
+def test_an_unavailable_model_stops_the_job_without_counting_an_attempt(job: Job) -> None:
+    refused = Unavailable("HTTP 401: bad key; check the API key")
+    summary = run_job(job, CONFIG, ScriptedModel([refused] * 4), runner=LocalRunner())
+    assert summary.paused == "HTTP 401: bad key; check the API key" and summary.remaining == ["one", "two"]
+    assert job.features()[0].attempts == 0 and not summary.left_for_person
+    assert "one · paused (model not available)" in job.progress_file.read_text()
+
+    assert run_job(job, CONFIG, ScriptedModel([say("one"), say("two")]), runner=LocalRunner()).passed == ["one", "two"]
+
+
+def test_an_unavailable_reviewer_stops_the_job_without_counting_an_attempt(job: Job) -> None:
+    worker = ScriptedModel([call("write_file", path="one.py", content="x = 1\n"), say("done")])
+    reviewer = ScriptedModel([Unavailable("cannot reach the server")])
+    summary = run_job(job, REVIEWED, worker, reviewer=reviewer, runner=LocalRunner())
+    assert summary.paused == "cannot reach the server" and job.features()[0].attempts == 0
+
+
+@pytest.mark.parametrize("memory_of", ["fail", "hand_off"])
+def test_the_next_session_reads_why_the_last_one_failed(job: Job, memory_of: str) -> None:
+    feedback = f"{CHECKS_FAILED}\n\n## ruff failed\nF821\n\n## mypy failed\none.py:1\n\n## pytest failed\nassert 2 == 3"
+    status: Any = "max_steps" if memory_of == "fail" else "reset"
+    first = RunResult(status, "All done!", reason="step limit of 3 reached", last_feedback=feedback)
+    workers = Workers(job, first, DONE, DONE)
+    run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    context = workers.contexts[1]
+    assert "this feature is NOT done yet" in context and "assert 2 == 3" in context and "were discarded" in context
+    assert ("step limit of 3 reached" in context) == (memory_of == "fail")
+    assert ("attempt 1 of `one` failed" in context) == (memory_of == "fail")
+    assert "assert 2 == 3\n\nThe unfinished changes were discarded: start again from clean code." in context
+
+
+def test_the_next_feature_is_not_told_to_go_on_with_one_that_is_left_for_a_person(job: Job) -> None:
+    sent_back = RunResult("max_steps", "All done!", reason="step limit", last_feedback=f"{CHECKS_FAILED}\n\nF821")
+    workers = Workers(job, sent_back, sent_back, DONE)
+    run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    last_note = workers.contexts[2].split("\n## ")[2]
+    assert "attempt 2 of `one` failed, and the feature is left for a person" in last_note
+    assert "F821\n\nThe unfinished changes were discarded." in last_note
+    assert "NOT done yet" not in last_note and "start again" not in last_note
+
+
+@pytest.mark.parametrize("spent", [1.0, None], ids=["used up", "unknown"])
+def test_a_crash_without_dollars_left_keeps_its_reason_and_gets_no_second_attempt(
+    job: Job, spent: float | None
+) -> None:
+    def session(feature: TaskSpec, *args: Any, spending: Spending, **kwargs: Any) -> RunResult:
+        if feature.id == "two":
+            return DONE
+        spending.dollars = spent
+        raise RuntimeError("a bug")
+
+    config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"max_dollars": 1.0})})
+    summary = run_job(job, config, ScriptedModel([]), session=session)
+    assert summary.left_for_person == {"one": "crash: RuntimeError: a bug"} and summary.passed == ["two"]
+    assert job.features()[0].attempts == 1
+
+
+def test_a_job_from_before_attempts_were_limited_resumes(job: Job) -> None:
+    old = [f.model_dump(exclude={"left_for_person", "failure"}) for f in job.features()]
+    old[0]["attempts"] = 1
+    job.features_file.write_text(json.dumps(old))
+    assert run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE, DONE)).passed == ["one", "two"]
+
+
+class CtrlC(LocalRunner):
+    """Ctrl-C while a command of the agent runs."""
+
+    def __init__(self) -> None:
+        self.log: list[str] = []
+
+    def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+        self.log.append("starts")
+        signal.raise_signal(signal.SIGINT)
+        self.log.append("ends")
+        return super().run(argv, cwd, timeout)
+
+
+def test_ctrl_c_stops_the_job_at_once_and_counts_no_attempt(job: Job) -> None:
+    write = call("write_file", path="one.py", content="x = 1\n")
+    model, runner = ScriptedModel([write, call("run_command", command="ls"), say("never asked")]), CtrlC()
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, model, runner=runner)
+    assert runner.log == ["starts"] and len(model.calls) == 2
+    assert job.features()[0].attempts == 0 and (job.root / "one.py").exists()
+
+    resumed = ScriptedModel([say("one"), say("two")])
+    assert run_job(job, CONFIG, resumed, runner=LocalRunner()).passed == ["one", "two"]
+    assert "Uncommitted work in progress" in resumed.calls[0][1]["content"]
+    assert [f.attempts for f in job.features()] == [1, 1]
+    assert "one.py" in git(job.root, "ls-files").stdout
+
+
+def test_a_job_stopped_while_it_saves_keeps_its_record(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_text = Path.write_text
+
+    def interrupted(path: Path, text: str) -> int:
+        write_text(path, text[:10])
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "write_text", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        job.mark_passed("one", 1)
+    assert [f.passes for f in job.features()] == [False, False]
+
+
+def test_a_second_commit_or_mark_changes_nothing(job: Job) -> None:
+    (job.root / "one.py").write_text("x = 1\n")
+    first = commit(job.root, "feat: one")
+    assert commit(job.root, "feat: one") == first == git(job.root, "rev-parse", "HEAD").stdout.strip()
+    assert log(job) == ["feat: one", "chore: starting point for the harness"]
+
+    assert job.mark_passed("one", 1) and job.mark_failed("two", 1, "max_steps: step limit", left_for_person=False)
+    record = job.features_file.read_text()
+    assert not job.mark_passed("one", 2)
+    assert not job.mark_failed("two", 1, "another reason", left_for_person=True)
+    assert job.features_file.read_text() == record
+
+
+@pytest.mark.parametrize("step", ["finish", "fail"])
+def test_a_step_that_runs_again_changes_nothing(job: Job, step: str) -> None:
+    steps = Steps(job, CONFIG, Workers(job), lambda *_: None)
+    (job.root / "one.py").write_text("x = 1\n")
+    state: JobState = {"feature": "one", "attempt": 1, "status": "max_steps", "reason": "step limit", "answer": "Hi"}
+    state |= {"last_feedback": "", "dollars": 0.0}
+    getattr(steps, step)(state)
+    before = log(job), job.features_file.read_text(), job.progress_file.read_text()
+    getattr(steps, step)(state)
+    assert (log(job), job.features_file.read_text(), job.progress_file.read_text()) == before
+
+
+@pytest.mark.parametrize("blocker", ["failing signature", "nested repository without commits"])
+def test_a_feature_whose_commit_fails_is_not_passed_and_keeps_its_work(job: Job, blocker: str) -> None:
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / "one.py").write_text("x = 1\n")
+        if blocker == "failing signature":
+            for key, value in {"commit.gpgsign": "true", "gpg.format": "openpgp", "gpg.program": "false"}.items():
+                git(job.root, "config", key, value)
+        else:
+            git(job.root, "init", "-q", "nested")
+        return DONE
+
+    with pytest.raises(JobError, match=r"the finished work was not committed, because git .+: .+"):
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert (job.root / "one.py").read_text() == "x = 1\n"
+    assert [(f.passes, f.attempts) for f in job.features()] == [(False, 0), (False, 0)]
+    assert job.progress_file.read_text() == "# Progress\n"
+    assert log(job) == ["chore: starting point for the harness"]
+
+    git(job.root, "config", "commit.gpgsign", "false")
+    if (job.root / "nested").exists():
+        shutil.rmtree(job.root / "nested")
+    assert run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE, DONE)).passed == ["one", "two"]
+    assert "one.py" in git(job.root, "ls-files").stdout
 
 
 @pytest.mark.parametrize("statuses", [["max_steps"], ["done", "max_steps"]], ids=["fails", "passes then fails"])
@@ -101,8 +354,9 @@ def test_job_state_survives_a_discard_whatever_gitignore_says(job: Job, statuses
         (job.root / ".gitignore").write_text("!.harness/\n")
         return RunResult(next(results), answer="worked on it")
 
-    run_job(job, CONFIG, ScriptedModel([]), session=session, runner=LocalRunner())
-    assert [f.attempts for f in job.features()][: len(statuses)] == [1] * len(statuses)
+    job.save(job.features()[: len(statuses)])
+    run_job(job, attempts(CONFIG, 1), ScriptedModel([]), session=session, runner=LocalRunner())
+    assert [f.attempts for f in job.features()] == [1] * len(statuses)
     assert job.progress_file.read_text().count("worked on it") == len(statuses)
     assert ".harness" not in git(job.root, "ls-files").stdout
 
@@ -118,7 +372,7 @@ def test_job_state_that_is_already_tracked_survives_a_discard(job: Job) -> None:
         workspace_diff(Workspace(job.root))
         return RunResult(next(results), answer="worked on it")  # type: ignore[arg-type]
 
-    run_job(job, CONFIG, ScriptedModel([]), session=session, runner=LocalRunner())
+    run_job(job, attempts(CONFIG, 1), ScriptedModel([]), session=session, runner=LocalRunner())
     assert [(f.attempts, f.passes) for f in job.features()] == [(1, True), (1, False)]
     assert job.progress_file.read_text().count("worked on it") == 2
 
@@ -135,6 +389,334 @@ def test_discard_restores_changed_deleted_and_staged_files(job: Job) -> None:
     assert (job.root / "gone.txt").read_text() == "keep\n" and not (job.root / "new.py").exists()
 
 
+def hide_by_rule(root: Path, rules: str) -> None:
+    (root / ".gitignore").write_text(rules)
+    (root / "failed.log").write_text("x")
+    (root / "sub").mkdir()
+    (root / "sub" / "failed.log").write_text("x")
+
+
+def hide_in_a_folder(root: Path) -> None:
+    (root / "cache").mkdir()
+    hide_by_rule(root / "cache", "*\n")
+
+
+def nested_repository(root: Path, *, commits: bool) -> None:
+    git(root, "init", "-q", "nested")
+    (root / "nested" / ".gitignore").write_text("*\n")
+    if commits:
+        git(root / "nested", "commit", "-q", "--allow-empty", "-m", "first")
+
+
+def write_differently(root: Path) -> None:
+    (root / ".gitattributes").write_text("* text eol=crlf\n")
+    (root / "README.md").unlink()
+
+
+def folder_for_a_file(root: Path) -> None:
+    (root / "README.md").unlink()
+    nested_repository(root, commits=False)
+    (root / "nested").rename(root / "README.md")
+
+
+FAILED_WORK: dict[str, Callable[[Path], object]] = {
+    "ignored by a new rule": lambda root: hide_by_rule(root, "*.log\n"),
+    "ignored by a rule that ignores itself": lambda root: hide_by_rule(root, "*\n"),
+    "ignored in a folder": hide_in_a_folder,
+    "a repository without commits": lambda root: nested_repository(root, commits=False),
+    "a repository with commits": lambda root: nested_repository(root, commits=True),
+    "a repository in a folder": lambda root: git(root, "init", "-q", "sub/deep"),
+    "other line endings": write_differently,
+    "a repository instead of a file": folder_for_a_file,
+}
+
+
+def contents(root: Path) -> dict[str, bytes]:
+    paths = [p for p in root.rglob("*") if p.relative_to(root).parts[0] not in (".git", ".harness")]
+    return {str(p.relative_to(root)): p.read_bytes() if p.is_file() else b"" for p in paths}
+
+
+@pytest.mark.parametrize("work", FAILED_WORK.values(), ids=FAILED_WORK)
+def test_nothing_of_a_failed_attempt_is_left(job: Job, work: Callable[[Path], object]) -> None:
+    before = contents(job.root)
+    found = []
+
+    def session(feature: TaskSpec, *args: Any, **kwargs: Any) -> RunResult:
+        found.append(contents(job.root))
+        if len(found) == 1:
+            work(job.root)
+            return FAILED
+        return DONE
+
+    assert run_job(job, CONFIG, ScriptedModel([]), session=session).passed == ["one", "two"]
+    assert found == [before] * 3
+    assert git(job.root, "ls-files").stdout.split() == ["README.md"]
+
+
+def test_an_attempt_can_fail_in_an_empty_workspace(tmp_path: Path) -> None:
+    job = Job(tmp_path)
+    job.start([spec("one")])
+    assert run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, FAILED, DONE)).passed == ["one"]
+
+
+def test_files_that_the_committed_rules_ignore_stay(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("*.log\n")
+    job = committed(tmp_path)
+    job.start([spec("one")])
+    (tmp_path / "new.log").write_text("x")
+    (tmp_path / ".gitignore").write_text("")  # what counts is the committed one
+    discard_changes(tmp_path)
+    assert (tmp_path / "new.log").exists() and (tmp_path / ".gitignore").read_text() == "*.log\n"
+
+
+def ignored_files(root: Path) -> None:
+    """Files of a person that git does not report, by a rule in no commit."""
+    for folder in (root / ".venv", root / "od[d] *name "):
+        folder.mkdir()
+        (folder / ".gitignore").write_text("*\n")
+        (folder / "mine.txt").write_text("mine\n")
+        git(root, "init", "-q", str(folder / "clone"))
+        (folder / "clone" / "mine.txt").write_text("mine\n")
+
+
+def test_ignored_files_from_before_the_job_stay(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    before = contents(tmp_path)
+    job.start([spec("one")])
+    (tmp_path / "failed.py").write_text("x")
+    discard_changes(tmp_path)
+    assert contents(tmp_path) == before
+
+
+def remove(rule: Path) -> None:
+    rule.unlink()
+
+
+def change(rule: Path) -> None:
+    rule.write_text("!*\n")
+
+
+def replace_by_link(rule: Path) -> None:
+    rule.unlink()
+    rule.symlink_to("../app.py")
+
+
+@pytest.mark.parametrize("spoil", [remove, change, replace_by_link])
+def test_ignored_files_from_before_the_job_stay_whatever_an_attempt_does_to_their_rule(
+    tmp_path: Path, spoil: Callable[[Path], None]
+) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    before = contents(tmp_path)
+    job.start([spec("one")])
+    spoil(tmp_path / ".venv" / ".gitignore")
+    discard_changes(tmp_path)
+    assert contents(tmp_path) == before
+    assert not (tmp_path / ".venv" / ".gitignore").is_symlink()
+    assert git(tmp_path, "status", "--short").stdout == ""
+
+
+def test_a_job_stops_before_it_deletes_files_whose_rule_cannot_be_put_back(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    job.start([spec("one")])
+    rule = tmp_path / ".venv" / ".gitignore"
+    rule.unlink()
+    rule.mkdir()
+    with pytest.raises(NotDiscardedError, match="exists"):
+        discard_changes(tmp_path)
+    assert (tmp_path / ".venv" / "mine.txt").exists()
+
+
+@pytest.mark.parametrize("around", [".venv", "od[d] *name "])
+def test_ignored_files_stay_when_an_attempt_makes_their_folder_a_repository(tmp_path: Path, around: str) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    before = contents(tmp_path)
+    job.start([spec("one")])
+    git(tmp_path, "init", "-q", str(tmp_path / around))
+    (tmp_path / around / "failed.py").write_text("x")
+    discard_changes(tmp_path)
+    assert {name: text for name, text in contents(tmp_path).items() if "failed" not in name} == before
+
+
+@pytest.mark.parametrize("repos", [["data"], ["data/deep"], ["data", "data/deep"]])
+@pytest.mark.parametrize("rule", ["committed", "uncommitted", "exclude"])
+def test_files_that_a_rule_above_ignores_stay_when_an_attempt_makes_a_repository_around_them(
+    tmp_path: Path, repos: list[str], rule: str
+) -> None:
+    (tmp_path / "app.py").write_text("x = 1\n")
+    if rule == "committed":
+        (tmp_path / ".gitignore").write_text("*.db\n")
+    job = committed(tmp_path)
+    if rule == "uncommitted":
+        (tmp_path / ".gitignore").write_text("*.db\n.gitignore\n")
+    elif rule == "exclude":
+        (tmp_path / ".git" / "info" / "exclude").write_text("*.db\n")
+    (tmp_path / "data" / "deep").mkdir(parents=True)
+    (tmp_path / "data" / "deep" / "mine.db").write_text("mine")
+    job.start([spec("one")])
+    for repo in repos:
+        git(tmp_path, "init", "-q", str(tmp_path / repo))
+        (tmp_path / repo / "failed.py").write_text("x")
+    discard_changes(tmp_path)
+    assert (tmp_path / "data" / "deep" / "mine.db").read_text() == "mine"
+    assert not list(tmp_path.rglob("failed.py")) and git(tmp_path, "status", "--short").stdout == ""
+
+
+def test_a_job_stops_before_it_deletes_files_when_the_kept_rules_are_gone(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    before = contents(tmp_path)
+    job.start([spec("one")])
+    shutil.rmtree(tmp_path / RULES_DIR)
+    with pytest.raises(NotDiscardedError, match="is missing"):
+        discard_changes(tmp_path)
+    assert contents(tmp_path) == before
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["to a folder in the workspace", "out of the workspace"])
+def test_a_kept_rule_is_never_written_through_a_link(tmp_path: Path, inside: bool) -> None:
+    root, outside = tmp_path / "ws", tmp_path / "outside"
+    for folder in (root / "src", outside):
+        folder.mkdir(parents=True)
+    (root / "src" / "main.py").write_text("x = 1\n")
+    job = committed(root)
+    ignored_files(root)
+    job.start([spec("one")])
+    shutil.rmtree(root / ".venv")
+    (root / ".venv").symlink_to(root / "src" if inside else outside)
+    discard_changes(root)
+    assert not (root / ".venv").is_symlink()
+    assert not list(outside.iterdir()) and [p.name for p in (root / "src").iterdir()] == ["main.py"]
+    assert git(root, "status", "--short").stdout == ""
+
+
+@pytest.mark.parametrize("hide", [False, True], ids=["work", "work that hides itself"])
+def test_work_beside_ignored_files_does_not_survive_a_failed_attempt(tmp_path: Path, hide: bool) -> None:
+    (tmp_path / ".gitignore").write_text("*.log\n")
+    job = committed(tmp_path)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "a.log").write_text("mine\n")
+    before = contents(tmp_path)
+    job.start([spec("one")])
+    found = []
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        found.append(contents(tmp_path))
+        (tmp_path / "logs" / "failed.py").write_text("x = 1\n")
+        if hide:
+            (tmp_path / "logs" / ".gitignore").write_text("*\n")
+        return FAILED
+
+    run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert [*found, contents(tmp_path)] == [before] * 3
+
+
+def test_a_failed_attempt_is_discarded_with_any_number_of_ignored_files(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("*.log\n")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "tracked.txt").write_text("x\n")  # git lists the ignored files beside it one by one
+    job = committed(tmp_path)
+    names = [f"{number}-{'x' * 200}.log" for number in range(12_000)]  # as arguments, over the limit of the system
+    for name in names:
+        (tmp_path / "data" / name).touch()
+    job.start([spec("one")])
+    (tmp_path / "failed.py").write_text("x = 1\n")
+    discard_changes(tmp_path)
+    assert not (tmp_path / "failed.py").exists()
+    assert len(list((tmp_path / "data").iterdir())) == len(names) + 1
+
+
+def test_ignored_files_stay_when_the_job_is_stopped_while_it_keeps_their_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    before = contents(tmp_path)
+    job.start([spec("one")])
+
+    def interrupted(folder: Path, **_: Any) -> None:
+        if folder.exists():
+            next(folder.rglob(".gitignore")).unlink()
+            raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            run_job(job, CONFIG, ScriptedModel([]), session=lambda *_, **__: DONE)
+    run_job(job, attempts(CONFIG, 1), ScriptedModel([]), session=Workers(job, FAILED))
+    assert contents(tmp_path) == before
+
+
+def test_ignored_files_stay_in_a_job_from_before_their_rules_were_kept(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    before = contents(tmp_path)
+    job.start([spec("one")])
+    shutil.rmtree(tmp_path / RULES_DIR)
+    run_job(job, attempts(CONFIG, 1), ScriptedModel([]), session=Workers(job, FAILED))
+    assert contents(tmp_path) == before
+
+
+def test_finished_work_that_git_ignores_survives_the_next_failure(job: Job) -> None:
+    def session(feature: TaskSpec, *args: Any, **kwargs: Any) -> RunResult:
+        if feature.id == "one":
+            hide_by_rule(job.root, "*\n")
+            return DONE
+        return FAILED
+
+    run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert (job.root / "failed.log").exists() and (job.root / "sub" / "failed.log").exists()
+
+
+@pytest.mark.parametrize("commits", [True, False], ids=["with commits", "without commits"])
+@pytest.mark.parametrize("own", [True, False], ids=["committed workspace", "new workspace"])
+def test_a_nested_repository_from_before_the_job_survives(tmp_path: Path, own: bool, commits: bool) -> None:
+    job = committed(tmp_path) if own else Job(tmp_path)
+    nested_repository(tmp_path, commits=commits)
+    (tmp_path / "nested" / "mine.txt").write_text("mine\n")
+    start_and_discard(job)
+    assert (tmp_path / "nested" / "mine.txt").read_text() == "mine\n" and (tmp_path / "nested" / ".git").is_dir()
+
+
+@pytest.mark.parametrize("status", ["max_steps", "rate_limited", "reset"])
+def test_a_job_stops_before_it_counts_an_attempt_it_cannot_discard(job: Job, status: Any) -> None:
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / "failed.py").write_text("x = 1\n")
+        (job.root / ".git" / "index.lock").touch()
+        return RunResult(status, last_feedback=CHECKS_FAILED)
+
+    with pytest.raises(NotDiscardedError, match=r"were not discarded: .*index\.lock"):
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert job.features()[0].attempts == 0 and job.progress_file.read_text() == "# Progress\n"
+
+
+def test_a_job_stops_when_git_reports_no_error_but_something_is_left(nested: NestedRepo) -> None:
+    nested.add_nested_commit()  # git goes back to the recorded commit only inside the nested repository
+    with pytest.raises(NotDiscardedError, match="not all discarded; git status shows:\nM sub"):
+        run_job(nested.job, CONFIG, ScriptedModel([]), session=Workers(nested.job, FAILED))
+    assert nested.job.features()[0].attempts == 0
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may delete everything")
+@pytest.mark.parametrize("name", ["failed.py", ".gitignore"])
+def test_a_job_stops_when_files_of_a_failed_attempt_cannot_be_deleted(job: Job, name: str) -> None:
+    closed = job.root / "closed"
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        closed.mkdir()
+        (closed / name).write_text("*\n")
+        closed.chmod(0o500)  # as good as a folder that a container made as root
+        return FAILED
+
+    with pytest.raises(NotDiscardedError, match="denied"):
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+    closed.chmod(0o700)
+    assert job.features()[0].attempts == 0
+
+
 def test_rate_limit_pauses_the_job_without_failing_the_feature(job: Job) -> None:
     def limited(*args: Any, **kwargs: Any) -> RunResult:
         (job.root / "half-done.py").write_text("oops")
@@ -142,7 +724,7 @@ def test_rate_limit_pauses_the_job_without_failing_the_feature(job: Job) -> None
 
     summary = run_job(job, CONFIG, ScriptedModel([]), session=limited, runner=LocalRunner())
     assert summary.paused == "rate limit: daily cap"
-    assert not summary.failed and summary.remaining == ["one", "two"]
+    assert not summary.left_for_person and summary.remaining == ["one", "two"]
     assert job.features()[0].attempts == 0
     assert not (job.root / "half-done.py").exists()
     assert "one · paused (rate limit)" in job.progress_file.read_text()
@@ -189,12 +771,14 @@ def test_context_reset_hands_off_to_a_fresh_session(job: Job) -> None:
 
 
 def test_resets_are_limited(job: Job) -> None:
-    config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"max_resets": 1})})
+    config = CONFIG.model_copy(
+        update={"harness": CONFIG.harness.model_copy(update={"max_resets": 1, "max_attempts": 1})}
+    )
     model = ScriptedModel(
         [used(call("list_files"), 9_000), say("note 1"), used(call("list_files"), 9_000), say("note 2")]
     )
     summary = run_job(job, config, model, runner=LocalRunner())
-    assert summary.failed == ["one"]
+    assert summary.left_for_person["one"].startswith("reset: ")
 
 
 def test_workspace_inside_another_repo_gets_its_own_repo(tmp_path: Path) -> None:
@@ -221,8 +805,6 @@ def test_workspace_inside_another_repo_gets_its_own_repo(tmp_path: Path) -> None
 
 
 def test_broken_work_is_discarded_before_the_next_session(job: Job) -> None:
-    from harness.parts.check_gate import CHECKS_FAILED
-
     calls: list[bool] = []
 
     def session(*args: Any, **kwargs: Any) -> RunResult:
@@ -519,7 +1101,7 @@ def test_start_commits_the_files_of_a_repository_without_commits(tmp_path: Path)
 
 
 def test_start_refuses_to_replace_an_unfinished_job(job: Job) -> None:
-    job.update("one", passed=True)
+    job.mark_passed("one", 1)
     job.note("one", "passed", "keep this note")
     (job.root / "half-done.py").write_text("interrupted")  # resuming, not committing, is what helps here
     with pytest.raises(JobError, match="--resume"):
@@ -535,7 +1117,7 @@ def test_start_over_replaces_an_unfinished_job(job: Job) -> None:
 
 def test_start_replaces_a_finished_job(job: Job) -> None:
     for feature in job.features():
-        job.update(feature.id, passed=True)
+        job.mark_passed(feature.id, 1)
     job.start([spec("three")])
     assert [f.id for f in job.features()] == ["three"]
 
@@ -564,7 +1146,7 @@ REVIEWED = CONFIG.model_copy(update={"harness": HarnessConfig(parts=without("Che
 def test_a_rate_limited_reviewer_pauses_the_job(job: Job) -> None:
     worker = ScriptedModel([call("write_file", path="one.py", content="x = 1\n"), say("done")])
     summary = run_job(job, REVIEWED, worker, reviewer=ScriptedModel([RateLimited("daily cap")]), runner=LocalRunner())
-    assert summary.paused == "daily cap" and not summary.passed and not summary.failed
+    assert summary.paused == "daily cap" and not summary.passed and not summary.left_for_person
     assert job.features()[0].attempts == 0
 
 

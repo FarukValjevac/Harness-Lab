@@ -81,6 +81,11 @@ def test_html_shows_a_reviewer_passthrough_with_the_reviews() -> None:
     assert 'class="ev warn" data-kind="review"' in page and "let through without approval" in page
 
 
+def test_html_shows_a_crash_with_its_traceback() -> None:
+    page = render_html([{"event": "crash", "error": "KeyError: <a>", "traceback": "File <b>", "elapsed_s": 0}], "t")
+    assert "crashed: KeyError: &lt;a&gt;" in page and "File &lt;b&gt;" in page
+
+
 def test_trace_starts_with_what_produced_the_run(tmp_path: Path) -> None:
     meta = run_meta(ModelConfig(provider="openrouter", model="some/model"))
     tracer = Tracer(tmp_path, secrets=[], meta=meta)

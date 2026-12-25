@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 from langchain.agents import create_agent
-from langchain_core.exceptions import ModelRateLimitError
+from langchain_core.exceptions import ModelConnectionError, ModelError, ModelRateLimitError
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from scripted import Events, ScriptedModel, say
@@ -72,9 +72,10 @@ def test_unreachable_reviewer_counts_as_rejection() -> None:
     assert "could not be reached" in worker.calls[1][-1]["content"]
 
 
-def test_a_rate_limited_reviewer_ends_the_run() -> None:
-    limited = Reviewer(ScriptedModel([ModelRateLimitError("daily cap")]), "task", work=diff())
-    with pytest.raises(ModelRateLimitError):
+@pytest.mark.parametrize("error", [ModelRateLimitError("daily cap"), ModelConnectionError("refused")])
+def test_a_reviewer_that_cannot_answer_now_ends_the_run(error: ModelError) -> None:
+    limited = Reviewer(ScriptedModel([error]), "task", work=diff())
+    with pytest.raises(type(error)):
         reviewed(ScriptedModel([say("done")]), limited)
 
 

@@ -138,6 +138,12 @@ def test_a_value_of_the_wrong_type_is_named(tmp_path: Path, text: str, where: st
     assert problem.startswith(f"{where}: Input should be a valid ")
 
 
+def test_a_feature_needs_at_least_one_attempt(tmp_path: Path) -> None:
+    assert harness_table(tmp_path, "max_attempts = 1").harness.max_attempts == 1
+    with pytest.raises(ValidationError, match="max_attempts"):
+        harness_table(tmp_path, "max_attempts = 0")
+
+
 def test_a_dollar_limit_needs_the_part_that_keeps_it(tmp_path: Path) -> None:
     assert harness_table(tmp_path, 'parts = ["Budget"]\nmax_dollars = 1').harness.max_dollars == 1
     with pytest.raises(ValidationError, match='max_dollars needs "Budget" in `parts`'):

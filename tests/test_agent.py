@@ -16,9 +16,10 @@ from harness.agent import run_agent, run_session
 from harness.config import Config, HarnessConfig
 from harness.cost import call_record
 from harness.job import Job
-from harness.models import RateLimited
+from harness.models import RateLimited, Unavailable
 from harness.parts import AnswerGate, Budget, ContextReset, LoopBreaker, ToolErrors, ToolRepair, TrimHistory
 from harness.parts.answer_gate import GateState
+from harness.parts.tools import SandboxError
 from harness.parts.trim_history import MAX_HISTORY_CHARS
 from harness.task import TaskSpec
 from harness.tools import ToolError, make_tool
@@ -95,6 +96,11 @@ def test_model_errors_end_the_run_cleanly() -> None:
 def test_a_rate_limit_ends_the_run_as_paused() -> None:
     result, _ = run([call("add", a=2, b=3), RateLimited("daily cap")])
     assert result.status == "rate_limited" and result.reason == "daily cap" and not result.ok
+
+
+def test_an_unavailable_model_has_its_own_ending() -> None:
+    result, _ = run([call("add", a=2, b=3), Unavailable("HTTP 401: bad key; check the API key")])
+    assert (result.status, result.reason) == ("unavailable", "HTTP 401: bad key; check the API key")
 
 
 def test_empty_reply_gets_a_nudge() -> None:
@@ -396,15 +402,16 @@ def test_the_agent_can_read_the_docs_but_not_the_harness_files(tmp_path: Path) -
     ]
 
 
-def test_a_check_that_cannot_run_after_an_edit_is_an_error_to_read(tmp_path: Path) -> None:
+def test_a_sandbox_that_cannot_run_a_check_after_an_edit_ends_the_session(tmp_path: Path) -> None:
     class Broken(LocalRunner):
         def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
-            raise ToolError("could not build the sandbox image")
+            raise SandboxError("could not build the sandbox image")
 
     model = ScriptedModel([call("write_file", path="one.py", content="x = 1\n")])
     config = Config(harness=HarnessConfig(parts=without("Reviewer"), checks=["ruff"]))
-    run_session(CODE, Workspace(tmp_path), config, model, runner=Broken())
-    assert model.calls[1][-1]["content"] == "error: could not build the sandbox image"
+    with pytest.raises(SandboxError, match="could not build"):
+        run_session(CODE, Workspace(tmp_path), config, model, runner=Broken())
+    assert len(model.calls) == 1
 
 
 def test_guides_can_be_switched_off(tmp_path: Path) -> None:
