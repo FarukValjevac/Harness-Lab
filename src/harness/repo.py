@@ -16,12 +16,13 @@ GIT_IDENTITY = ["-c", "user.name=harness-lab", "-c", "user.email=harness@localho
 GIT_SAFETY = [
     *("-c", "core.hooksPath=/dev/null"),
     *("-c", "core.fsmonitor=false"),
+    *("-c", "commit.gpgsign=false"),
     *("-c", "submodule.recurse=false"),
     *("-c", "diff.submodule=short"),
     *("-c", "safe.bareRepository=explicit"),
 ]
-"""The harness's own git runs no hooks or file monitor, stays out of repositories nested in the workspace and only
-uses a repository in a `.git` folder."""
+"""The harness's own git runs no hooks, file monitor or signing program, stays out of repositories nested in the
+workspace and only uses a repository in a `.git` folder."""
 KEEP_OUT_OF_NESTED = "--ignore-submodules=dirty"
 """For `status` and `diff`: report a nested repository's commit without looking inside it."""
 RULE_FILES = (":(glob)**/.gitignore", ":(glob)**/.gitattributes", ALL_BUT_STATE[1])

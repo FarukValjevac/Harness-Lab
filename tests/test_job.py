@@ -50,6 +50,10 @@ CONFIG = Config(
 )
 
 
+FAILING_COMMIT = ("commit.cleanup", "no such mode")
+"""A git setting that only `git commit` refuses."""
+
+
 def spec(id: str) -> TaskSpec:
     return TaskSpec(id=id, goal=f"Create the file {id}.py", acceptance=["the file exists"])
 
@@ -395,14 +399,19 @@ def test_a_reviewed_feature_that_is_committed_is_not_reviewed_again(job: Job, mo
 
 
 def test_finished_work_whose_commit_failed_is_committed_on_resume(job: Job) -> None:
-    for key, value in {"commit.gpgsign": "true", "gpg.format": "openpgp", "gpg.program": "false"}.items():
-        git(job.root, "config", key, value)
+    git(job.root, "config", *FAILING_COMMIT)
     workers = Workers(job, DONE, DONE)
     with pytest.raises(JobError, match="not committed"):
         run_job(job, CONFIG, ScriptedModel([]), session=workers)
-    git(job.root, "config", "commit.gpgsign", "false")
+    git(job.root, "config", "commit.cleanup", "strip")
     assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one", "two"]
     assert workers.features == ["one", "two"] and "one-1.py" in git(job.root, "ls-files").stdout
+
+
+def test_the_commits_of_the_harness_are_not_signed(job: Job) -> None:
+    for key, value in {"commit.gpgsign": "true", "gpg.format": "openpgp", "gpg.program": "false"}.items():
+        git(job.root, "config", key, value)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE, DONE)).passed == ["one", "two"]
 
 
 def test_a_feature_whose_finished_work_was_thrown_away_does_not_pass_without_it(
@@ -542,11 +551,10 @@ def test_finished_work_is_not_lost_to_a_new_file_when_the_dollars_are_used_up(jo
         return DONE
 
     config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"max_dollars": 1.0})})
-    for key, value in {"commit.gpgsign": "true", "gpg.format": "openpgp", "gpg.program": "false"}.items():
-        git(job.root, "config", key, value)
+    git(job.root, "config", *FAILING_COMMIT)
     with pytest.raises(JobError, match="not committed"):
         run_job(job, config, ScriptedModel([]), session=session)
-    git(job.root, "config", "commit.gpgsign", "false")
+    git(job.root, "config", "commit.cleanup", "strip")
     (job.root / ".DS_Store").write_text("")
     assert "one" in run_job(job, config, ScriptedModel([]), session=session).passed
     assert (job.root / "one.py").exists()
@@ -931,13 +939,12 @@ def test_a_step_that_runs_again_changes_nothing(job: Job, step: str) -> None:
     assert (log(job), job.features_file.read_text(), job.progress_file.read_text()) == before
 
 
-@pytest.mark.parametrize("blocker", ["failing signature", "nested repository without commits"])
+@pytest.mark.parametrize("blocker", ["invalid setting", "nested repository without commits"])
 def test_a_feature_whose_commit_fails_is_not_passed_and_keeps_its_work(job: Job, blocker: str) -> None:
     def session(*args: Any, **kwargs: Any) -> RunResult:
         (job.root / "one.py").write_text("x = 1\n")
-        if blocker == "failing signature":
-            for key, value in {"commit.gpgsign": "true", "gpg.format": "openpgp", "gpg.program": "false"}.items():
-                git(job.root, "config", key, value)
+        if blocker == "invalid setting":
+            git(job.root, "config", *FAILING_COMMIT)
         else:
             git(job.root, "init", "-q", "nested")
         return DONE
@@ -949,7 +956,7 @@ def test_a_feature_whose_commit_fails_is_not_passed_and_keeps_its_work(job: Job,
     assert job.progress_file.read_text() == "# Progress\n"
     assert log(job) == ["chore: starting point for the harness"]
 
-    git(job.root, "config", "commit.gpgsign", "false")
+    git(job.root, "config", "commit.cleanup", "strip")
     if (job.root / "nested").exists():
         shutil.rmtree(job.root / "nested")
     assert run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE, DONE)).passed == ["one", "two"]
@@ -1732,14 +1739,12 @@ def test_start_replaces_a_finished_job(job: Job) -> None:
     assert [f.id for f in job.features()] == ["three"]
 
 
-@pytest.mark.parametrize("blocker", ["failing signature", "nested repository without commits"])
+@pytest.mark.parametrize("blocker", ["invalid setting", "nested repository without commits"])
 def test_start_refuses_when_the_files_cannot_be_committed(tmp_path: Path, blocker: str) -> None:
     git(tmp_path, "init", "-q")
     (tmp_path / "app.py").write_text("x = 1\n")
-    if blocker == "failing signature":
-        git(tmp_path, "config", "commit.gpgsign", "true")
-        git(tmp_path, "config", "gpg.format", "openpgp")
-        git(tmp_path, "config", "gpg.program", "false")
+    if blocker == "invalid setting":
+        git(tmp_path, "config", *FAILING_COMMIT)
     else:
         git(tmp_path, "init", "-q", "nested")
     job = Job(tmp_path)
