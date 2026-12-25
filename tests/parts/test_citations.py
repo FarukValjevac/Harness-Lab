@@ -1,3 +1,4 @@
+import pytest
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage
 from scripted import ScriptedModel, say
@@ -63,6 +64,23 @@ def test_a_quote_may_join_a_word_that_the_page_breaks_at_the_end_of_a_line() -> 
     page = "This document thus defines text/javascript and text/\n   ecmascript but marks them as obsolete."
     answer = 'It "thus defines text/javascript and text/ecmascript" [1].\n\nSources:\n[1] https://example.org/rfc'
     assert check_citations(answer, {"https://example.org/rfc": page}).ok
+
+
+@pytest.mark.parametrize(
+    ("quote", "ok"),
+    [
+        ("thus defines text/javascript and text/ecmascript but marks", True),
+        ("and text/ecmascript but marks them", True),
+        ("thus defines text/javascript or text/ecmascript but marks", False),
+        ("thus defines text/typescript and text/ecmascript but marks", False),
+        ("thus definestext/javascript and text/ecmascript but marks", False),
+        ("thus defines text/java script and text/ecmascript", False),
+    ],
+)
+def test_only_a_line_break_of_the_page_joins_two_words(quote: str, ok: bool) -> None:
+    page = "This document thus defines text/javascript\nand text/\n   ecmascript but\n\nmarks them as obsolete."
+    answer = f'It "{quote}" [1].\n\nSources:\n[1] https://example.org/rfc'
+    assert check_citations(answer, {"https://example.org/rfc": page}).ok is ok
 
 
 def test_missing_sources_section() -> None:

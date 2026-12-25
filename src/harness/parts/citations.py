@@ -51,9 +51,17 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
-def unspaced(text: str) -> str:
-    """Without spaces: old documents break a line inside "text/javascript" too, and nobody would quote it so."""
-    return re.sub(r"\s", "", normalize(text))
+def normalize_page(text: str) -> str:
+    """Like `normalize`, but the lines stay apart."""
+    return "\n".join(line for line in map(normalize, text.splitlines()) if line)
+
+
+def is_quoted(quote: str, page: str) -> bool:
+    """Whether the quote is in the page (see `normalize_page`). A line break counts as a space or as nothing: old
+    documents break a line inside "text/javascript" too, and nobody would quote it so."""
+    # "like this," has a comma that belongs to the answer's own sentence
+    words = normalize(quote).rstrip(".,;:!? ").split(" ")
+    return re.search("[ \n]".join("\n?".join(map(re.escape, word)) for word in words), page) is not None
 
 
 def check_citations(answer: str, pages: Mapping[str, str]) -> CheckResult:
@@ -85,12 +93,11 @@ def check_citations(answer: str, pages: Mapping[str, str]) -> CheckResult:
             if n not in sources:
                 problems.append(f"Paragraph {i} cites [{n}], which is not in the sources list.")
         cited_urls = [normalize_url(sources[n]) for n in cited if n in sources]
-        cited_texts = [unspaced(texts[url]) for url in cited_urls if url in texts]
+        cited_texts = [normalize_page(texts[url]) for url in cited_urls if url in texts]
         for quote in QUOTE.findall(paragraph):
             if len(quote.split()) < MIN_QUOTE_WORDS or not cited_texts:
                 continue
-            # "like this," has a comma that belongs to the answer's own sentence
-            if not any(unspaced(quote).rstrip(".,;:!?") in text for text in cited_texts):
+            if not any(is_quoted(quote, text) for text in cited_texts):
                 problems.append(f'Quote "{quote}" does not appear in the cited source; copy it exactly or rephrase.')
     return CheckResult("citations", not problems, first_lines("\n".join(problems)))
 
