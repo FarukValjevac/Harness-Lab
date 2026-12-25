@@ -1,6 +1,7 @@
 # Worked example: March 2026
 
-One small month, calculated by hand from the rules. `tests/test_worked_example.py` reproduces every number here.
+One small month, worked out step by step from the rules. `tests/test_worked_example.py` reproduces the settled slots, every
+line in cents, the balances and the pool's money.
 
 ## The cooperative
 

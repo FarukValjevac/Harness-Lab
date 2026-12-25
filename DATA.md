@@ -19,7 +19,7 @@ How it was checked:
 
 - **Its own checks** run in CI: ruff, mypy, and pytest with property tests for what must always hold (every slot sums to
   zero, nobody takes energy the pool did not have, the battery stays within its capacity, the bills add up to the cent).
-- **The worked example** in its `docs/worked-example.md` was calculated by hand from the rules; a test reproduces it.
+- **The worked example** in its `docs/worked-example.md` was worked out from the rules, step by step; a test reproduces its results.
 - **A second calculation**, written from the rulebook without the project's code, gave the same bills to the cent, the same
   energy and the same battery level for 30 simulated months: March to December 2026 with a small, a large and no
   battery. They include both days on which the clock changes, members who join and leave during a month, missing

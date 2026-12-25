@@ -52,11 +52,38 @@ def test_reads_members_balances_and_battery(path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("line", "message"),
-    [("beams = 3", "beams is missing"), ("joined = 2025-06-01", "joined is missing")],
+    [
+        ("beams = 3", "ada: beams is missing"),
+        ("joined = 2025-06-01", "ada: joined is missing"),
+        ('id = "bo"', "member 2: id is missing"),
+    ],
 )
-def test_a_missing_field_is_named(path: Path, line: str, message: str) -> None:
+def test_a_missing_field_is_named_with_its_member(path: Path, line: str, message: str) -> None:
     path.write_text(COOPERATIVE.replace(line, "", 1))
     with pytest.raises(ValueError, match=message):
+        read_members(path)
+
+
+@pytest.mark.parametrize(
+    ("line", "wrong", "message"),
+    [
+        ("joined = 2025-06-01", "joined = 2025-06-01T08:00:00", "ada: joined is missing or not"),
+        ('kind = "roof"', 'kind = "tent"', "ada: kind must be roof or hearth, not 'tent'"),
+        ("beams = 1", "beams = true", "bo: beams is missing or not of type int"),
+        ("beams = 1", "beams = 99", "^bo: beams must be 1 to 20"),
+    ],
+)
+def test_a_wrong_value_is_named_with_its_member(
+    path: Path, line: str, wrong: str, message: str
+) -> None:
+    path.write_text(COOPERATIVE.replace(line, wrong, 1))
+    with pytest.raises(ValueError, match=message):
+        read_members(path)
+
+
+def test_a_member_must_be_a_table(path: Path) -> None:
+    path.write_text('members = ["ada"]')
+    with pytest.raises(ValueError, match="member 1 is not a table"):
         read_members(path)
 
 

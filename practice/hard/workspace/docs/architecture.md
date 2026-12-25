@@ -1,7 +1,7 @@
 # Architecture
 
-A month runs through the layers from top to bottom. A module imports only from layers above its own, and only what the
-table lists.
+A month runs through the layers from top to bottom. A module imports only from its own layer or one above, and
+only what the table lists.
 
 | Layer | Module | Subject | May import (from `lumen`) |
 |---|---|---|---|
@@ -18,11 +18,12 @@ table lists.
 | | `statement` | the pool's money | `units`, `billing` |
 | Whole month | `closing` | readings in, bills out | all of the above |
 | Edges | `files` | reading TOML and CSV | `units`, `clock`, `members`, `metering`, `battery` |
-| | `report` | writing text | domain, `settlement`, `tariff`, `billing`, `statement` |
+| | `report` | writing text | domain, except `sharing`; `settlement`, `tariff`, `billing`, `statement` |
 | | `cli` | the commands | everything |
 
 `harness-rules.toml` holds the same rules for the import check. Import names from their module (`from lumen.clock
-import Month`), never `from lumen import clock`: the check cannot see through the second form.
+import Month`), never `from lumen import clock` or `from .clock import Month`: the check sees only the first form. Ruff
+refuses relative imports.
 
 ## Why it is built this way
 

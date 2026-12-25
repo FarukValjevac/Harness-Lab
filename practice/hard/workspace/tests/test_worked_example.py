@@ -1,4 +1,4 @@
-"""docs/worked-example.md, number by number."""
+"""docs/worked-example.md: its slots, bills and statement."""
 
 from datetime import date
 

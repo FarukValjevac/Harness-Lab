@@ -18,24 +18,30 @@ READING_COLUMNS = ["member", "day", "slot", "produced_wh", "used_wh"]
 
 def read_members(path: Path) -> tuple[list[Member], dict[str, Cents]]:
     """The members and the balances their last bills carried over."""
-    entries = _field(_load(path), "members", list)
-    members = [_member(entry) for entry in entries]
-    balances = {
-        member.id: _field(entry, "carried", int)
-        for member, entry in zip(members, entries, strict=True)
-        if "carried" in entry
-    }
+    members: list[Member] = []
+    balances: dict[str, Cents] = {}
+    for number, entry in enumerate(_field(_load(path), "members", list), start=1):
+        if not isinstance(entry, dict):
+            raise ValueError(f"member {number} is not a table")
+        member = _member(entry, str(entry.get("id", f"member {number}")))
+        members.append(member)
+        if "carried" in entry:
+            balances[member.id] = _field(entry, "carried", int, f"{member.id}: ")
     return members, balances
 
 
-def _member(entry: dict[str, Any]) -> Member:
+def _member(entry: dict[str, Any], who: str) -> Member:
+    of = f"{who}: "
+    kind = _field(entry, "kind", str, of)
+    if kind not in list(Kind):
+        raise ValueError(f"{who}: kind must be {' or '.join(Kind)}, not {kind!r}")
     return Member(
-        id=_field(entry, "id", str),
-        name=_field(entry, "name", str),
-        kind=Kind(_field(entry, "kind", str)),
-        beams=_field(entry, "beams", int),
-        joined=_field(entry, "joined", date),
-        left=_field(entry, "left", date) if "left" in entry else None,
+        id=_field(entry, "id", str, of),
+        name=_field(entry, "name", str, of),
+        kind=Kind(kind),
+        beams=_field(entry, "beams", int, of),
+        joined=_field(entry, "joined", date, of),
+        left=_field(entry, "left", date, of) if "left" in entry else None,
     )
 
 
@@ -50,10 +56,10 @@ def _load(path: Path) -> dict[str, Any]:
     return tomllib.loads(path.read_text())
 
 
-def _field[T](entry: dict[str, Any], name: str, kind: type[T]) -> T:
+def _field[T](entry: dict[str, Any], name: str, kind: type[T], prefix: str = "") -> T:
     value = entry.get(name)
-    if not isinstance(value, kind):
-        raise ValueError(f"{name} is missing or not a {kind.__name__}")
+    if type(value) is not kind:  # a TOML date with a time is a `date` too, and `true` an `int`
+        raise ValueError(f"{prefix}{name} is missing or not of type {kind.__name__}")
     return value
 
 
