@@ -26,7 +26,7 @@ def verdict(before: list[Outcome], after: list[Outcome], settings: ImproveSettin
     """Whether the version with the runs `after` replaces the one with the runs `before`, all on held-out tasks.
 
     It has to meet the objectives, get better by more than the noise in at least one measure and worse by more than the
-    tolerance in none. What is known for only one of them counts against the new one: nobody can say that it is not worse.
+    tolerance in none. What is known for only one of them counts against the new one, since it may be worse.
     """
     if not after or {o.task for o in before} != {o.task for o in after}:
         raise ValueError("two versions can only be compared on the same tasks")
