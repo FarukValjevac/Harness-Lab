@@ -8,6 +8,7 @@ import pytest
 
 from harness.grading import (
     HIDDEN_TEST,
+    Grade,
     Suite,
     apply_edits,
     broken_rule,
@@ -226,15 +227,48 @@ def test_only_the_tests_that_a_hard_task_names_fail_at_its_start(task: TaskSpec,
     assert " passed" in output and sorted(set(failed)) == sorted(re.findall(r"`(test_\w+)`", task.goal)), output
 
 
+def cited_pages(task: TaskSpec) -> PageCache:
+    """The sources of the reference answer, each with the answer as its text: no test uses the network, and the
+    sources themselves are read when a model is graded."""
+    reference = HARD.research_grader(task.id).reference
+    pages = PageCache()
+    for _, url in SOURCE_LINE.findall(reference):
+        pages.add(Page(url, "", reference))
+    return pages
+
+
 @pytest.mark.parametrize("task", [t for t in HARD.tasks() if t.kind == "research"], ids=lambda t: t.id)
 def test_every_hard_research_task_has_a_right_answer(task: TaskSpec) -> None:
-    """The sources themselves are read when a model is graded: no test uses the network."""
-    grader = HARD.research_grader(task.id)
-    pages = PageCache()
-    for _, url in SOURCE_LINE.findall(grader.reference):
-        pages.add(Page(url, "", grader.reference))
+    pages = cited_pages(task)
     assert len(pages.texts()) > 1
-    assert grade_research(HARD, task, grader.reference, pages).detail == "all facts present"
+    assert grade_research(HARD, task, HARD.research_grader(task.id).reference, pages).detail == "all facts present"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Holds today: RFC {} [2]",
+        "holds today: rfc {} [2]",
+        "**Holds today: RFC {} [2]**",
+        "**Holds today:** RFC {} [2]",
+        "**Holds today**: RFC {} [2]",
+        "Holds today: **RFC {}** [2]",
+        "**Holds today:** **RFC {}** [2]",
+        "**Holds today**: **RFC {}** [2]",
+    ],
+)
+@pytest.mark.parametrize(("task_id", "right", "wrong"), [("mail-port", 8314, 2595), ("script-type", 9239, 4329)])
+def test_an_answer_passes_only_with_the_document_that_holds(task_id: str, right: int, wrong: int, line: str) -> None:
+    [task] = HARD.tasks([task_id])
+    reference = HARD.research_grader(task_id).reference
+    fixed_line = f"Holds today: RFC {right} [2]"
+    assert reference.count(fixed_line) == 1
+
+    def grade(document: int) -> Grade:
+        return grade_research(HARD, task, reference.replace(fixed_line, line.format(document)), cited_pages(task))
+
+    assert grade(right).passed
+    assert grade(wrong).detail == f"missing facts: holds today: rfc {right}"
 
 
 def test_every_hard_task_is_in_one_split_and_held_out_answers_are_apart() -> None:

@@ -71,6 +71,7 @@ NEED_ANSWERS = (
     "tests/test_evals.py::test_the_splits_of_the_hard_tasks_keep_their_rules",
     "tests/test_grading.py::test_a_linked_tests_folder_is_a_failed_grade",
     "tests/test_grading.py::test_a_workspace_without_room_for_the_hidden_test_is_a_failed_grade",
+    "tests/test_grading.py::test_an_answer_passes_only_with_the_document_that_holds",
     "tests/test_grading.py::test_any_edit_of_the_easy_tasks_is_noticed",
     "tests/test_grading.py::test_every_hard_code_task_keeps_the_rule",
     "tests/test_grading.py::test_every_hard_research_task_has_a_right_answer",

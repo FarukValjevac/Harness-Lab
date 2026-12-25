@@ -4,5 +4,6 @@ goal = "Should a mail program fetch mail over port 993, where the connection is 
 acceptance = [
   "one paragraph for what the older document says and one for what the newer one says, each with the deciding sentence quoted word for word and cited",
   "a last paragraph says plainly that the two disagree, and which of them holds today and why",
+  "after it, the line before the sources reads `Holds today: RFC <number> [n]`, with the document that holds and a citation",
   "every paragraph cites a page you fetched that says what the paragraph claims",
 ]
