@@ -46,6 +46,8 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/dispatch.py`: runs eval tasks on several workers at once.
 - `src/harness/gen.py`, `calibrate.py`: a template per kind of hard task, from which a model writes candidates, and the
   rule by which they join the hard tasks.
+- `src/harness/fence.py`: reads `improve.toml` and refuses a proposal that touches the fence or changes a setting that
+  it may not change.
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,
   a chat model per role, the providers' clients, what each call cost, commands.
 - `practice/easy/`: the eval suite, v1's tasks: `workspace/` project, `tasks/`, hidden `graders/`, reference
@@ -57,6 +59,8 @@ Read these before you plan or change anything; open the others when the work tou
   code is MIT.
 - `harness.toml`: settings and the list of `parts` in use. `evals.toml`: the configurations an eval compares, each
   with the parts it drops.
+- `improve.toml`: what a change to the harness has to achieve, what a round may cost, and the fence: the paths that no
+  proposal may change. Only the maintainer edits it. `.github/CODEOWNERS` names the same paths.
 - `versions/`: versions of the settings and of the worker's rules, each with what changed, why and who approved it; read by
   `src/harness/versions.py`. `recipes/`: how the improver works, as text it follows.
 - `results/`: eval results, written by `harness eval`, with `results/README.md` explaining them. `runs/`: traces,

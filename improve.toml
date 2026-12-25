@@ -1,0 +1,70 @@
+# What a change to the harness has to achieve, what one round may cost and what no proposal may touch. Only you edit
+# this file. The numbers are starting values, not measurements: set them to your models and to the noise that
+# `harness eval --repeat` shows. A setting that is missing or out of range is an error.
+
+[objectives]              # floors that a version has to reach on the held-out tasks to be kept
+pass_rate = 0.60          # 0 to 1
+judge_score = 2.0         # 0 to 3
+
+[noise]                   # a measure counts as better only if it improves by more than this
+pass_rate = 0.05
+judge_score = 0.2
+dollars_per_task = 0.01   # for a small hosted model, whose tasks cost cents
+minutes_per_task = 0.5
+
+[tolerance]               # no measure may get worse by more than this
+pass_rate = 0.02
+judge_score = 0.1
+dollars_per_task = 0.02
+minutes_per_task = 1.0
+
+[round]
+spending_limit_usd = 5.00 # or minutes_limit = <minutes>, for local models; never both
+workers = 3               # tasks evaluated at once
+# Roles whose model may change: worker, reviewer or screener, to a model with a price in harness.toml. A role without
+# its own table there uses the worker's model, so give the others a table before the worker's model can change.
+allowed_models = ["worker", "reviewer"]
+
+[fence]
+# Files and folders that no proposal may change; .github/CODEOWNERS names the same ones. src/harness/fence.py holds the
+# least that has to be here. You can add paths, but not leave one of those out.
+paths = [
+    # the settings: this file, the judge's model and the prices, what an eval compares, what the checks demand
+    "improve.toml",
+    "harness.toml",
+    "evals.toml",
+    "pyproject.toml",
+    "uv.lock",
+    # the tasks with their graders and splits, and the repository's own checks
+    "practice/",
+    "tests/",
+    ".github/",
+    # the code that makes the tasks, grades, judges, measures and calibrates
+    "src/harness/gen.py",
+    "src/harness/checks.py",
+    "src/harness/grading.py",
+    # parts that decide a grade too: grading checks an answer's citations with the first, which is built on the others,
+    # and fetches the sources and runs the checks through them
+    "src/harness/parts/citations.py",
+    "src/harness/parts/check_gate.py",
+    "src/harness/parts/answer_gate.py",
+    "src/harness/parts/tools.py",
+    "src/harness/tools/", # the sandbox that graders run in, and what a session can reach
+    "src/harness/judge.py",
+    "src/harness/evals.py",
+    "src/harness/results.py",
+    "src/harness/calibrate.py",
+    # the code that reads the settings, counts the cost and sends data out
+    "src/harness/config.py",
+    "src/harness/versions.py",
+    "src/harness/models.py",
+    "src/harness/clients.py",
+    "src/harness/cost.py",
+    "src/harness/trace.py",
+    "src/harness/langfuse.py",
+    # the fence, and the names kept for the improver and its rule to keep a version or not
+    "src/harness/fence.py",
+    "src/harness/improve.py",
+    "src/harness/improver.py",
+    "src/harness/improve_code.py",
+]
