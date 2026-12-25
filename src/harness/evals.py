@@ -24,7 +24,7 @@ from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
 from harness.job import Job, run_job
 from harness.parts.tools import SandboxError, problems
 from harness.task import TaskSpec
-from harness.tools.shell import Runner, StoppableRunner, make_runner, undisturbed
+from harness.tools.shell import Runner, StoppableRunner, make_runner
 from harness.trace import Tracer, read_trace, run_meta
 
 
@@ -186,7 +186,8 @@ def run_eval(
     on, so a caller still has them when it is stopped. `progress` hears of one run at a time, as they finish.
 
     With several workers, Ctrl-C raises once every command has ended and nothing is recorded any more. Threads may still
-    wait for a model then, and go on with their run after it answers: end the process.
+    wait for a model then, and go on with their run after it answers: end the process. A second Ctrl-C would disturb
+    this; `stopped_once` ignores it.
     """
     runner = runner or make_runner(config.sandbox)
     outcomes = [] if outcomes is None else outcomes
@@ -209,10 +210,9 @@ def run_eval(
 
     def interrupt() -> None:
         nonlocal stopped
-        with undisturbed():
-            with saving:
-                stopped = True
-            runner.interrupt()
+        with saving:
+            stopped = True
+        runner.interrupt()
 
     dispatch(range(len(runs)), work, workers, interrupt)
     return outcomes

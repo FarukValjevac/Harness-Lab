@@ -1,6 +1,7 @@
 """Command-line entry point: `harness <command>`."""
 
 import argparse
+import contextlib
 import os
 import signal
 import sys
@@ -24,7 +25,7 @@ from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import SandboxError, ToolError, problems
 from harness.repo import STATE_DIR, JobError, NotDiscardedError
 from harness.task import SpecError, load_task
-from harness.tools.shell import STOP_SIGNALS, undisturbed
+from harness.tools.shell import STOP_SIGNALS, stopped_once
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
 
 
@@ -310,37 +311,38 @@ def evaluate(args: argparse.Namespace) -> int:
         print(f"\nresults: {results}")
         return 0
 
-    try:
-        run_eval(
-            suite,
-            configs,
-            config,
-            model,
-            out,
-            split(args.tasks),
-            args.repeat,
-            reviewer=reviewer,
-            screener=screener,
-            progress=progress,
-            workers=args.workers,
-            outcomes=finished,
-        )
-    except KeyboardInterrupt:
-        ending = f"stopped after {len(finished)} runs"
-        if args.workers == 1:
-            return report(ending, 130)
-        status = 1
+    # with one worker the exception ends the work itself, where Python may lose it: a second one must still count
+    with stopped_once() if args.workers > 1 else contextlib.nullcontext():
         try:
-            with undisturbed():
+            run_eval(
+                suite,
+                configs,
+                config,
+                model,
+                out,
+                split(args.tasks),
+                args.repeat,
+                reviewer=reviewer,
+                screener=screener,
+                progress=progress,
+                workers=args.workers,
+                outcomes=finished,
+            )
+        except KeyboardInterrupt:
+            ending = f"stopped after {len(finished)} runs"
+            if args.workers == 1:
+                return report(ending, 130)
+            status = 1
+            try:
                 status = report(ending, 130)
                 sys.stdout.flush()
-        except Exception:
-            traceback.print_exc()
-        finally:
-            os._exit(status)  # Python itself would wait for the threads that are still in a model call
-    except EvalStopped as exc:
-        return report(f"paused after {len(finished)} runs: {exc}", 1)
-    return report()
+            except Exception:
+                traceback.print_exc()
+            finally:
+                os._exit(status)  # Python itself would wait for the threads that are still in a model call
+        except EvalStopped as exc:
+            return report(f"paused after {len(finished)} runs: {exc}", 1)
+        return report()
 
 
 def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:

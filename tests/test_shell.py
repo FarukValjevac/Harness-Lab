@@ -18,6 +18,7 @@ from harness.repo import commit, discard_changes
 from harness.task import TaskSpec
 from harness.tools.files import PROTECTED, Workspace
 from harness.tools.shell import (
+    STOP_SIGNALS,
     DockerRunner,
     LocalRunner,
     Outcome,
@@ -25,6 +26,7 @@ from harness.tools.shell import (
     keep_head_and_tail,
     parse_command,
     spellings,
+    stopped_once,
 )
 
 CONFIG = SandboxConfig(kind="local", timeout_s=5)
@@ -338,10 +340,13 @@ case "$1" in
     image) exit 1 ;;
     build) cat > "$DOCKER_LOG.stdin"; sleep 0.3; echo "no space" >&2; exit "$BUILD_EXIT" ;;
     run)
-        if [ -n "$CTRL_C" ]; then kill -INT $PPID; fi
+        if [ -n "$CTRL_C" ]; then kill -INT "$CTRL_C"; fi
         if [ -n "$HANG" ]; then exec sleep 600; fi ;;
     rm)
-        if [ -n "$CTRL_C" ]; then kill -INT $PPID; fi
+        if [ -n "$UNKNOWN" ] && [ "$(grep -c "^rm" "$DOCKER_LOG")" -le "$UNKNOWN" ]; then
+            echo "Error response from daemon: No such container: $3" >&2; exit 1
+        fi
+        if [ -n "$CTRL_C" ]; then kill -INT "$CTRL_C"; fi
         sleep 0.3; echo "removed $3 $(ps -o pgid= -p $$)" >> "$DOCKER_LOG" ;;
 esac
 """
@@ -358,7 +363,15 @@ def docker_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("BUILD_EXIT", "0")
     monkeypatch.setenv("HANG", "")
     monkeypatch.setenv("CTRL_C", "")
+    monkeypatch.setenv("UNKNOWN", "")
     return tmp_path / "log"
+
+
+def wait_for(log: Path, name: str) -> None:
+    deadline = time.monotonic() + SOON
+    while not (log.exists() and commands(log, name)):
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
 
 
 def commands(log: Path, name: str) -> list[list[str]]:
@@ -399,10 +412,7 @@ def test_a_container_ends_with_its_command(
         assert runner.run(["cat"], tmp_path, 0.5).timed_out
     else:
         command = Waiting(lambda: runner.run(["cat"], tmp_path, 600))
-        deadline = time.monotonic() + SOON
-        while not (docker_log.exists() and commands(docker_log, "run")):
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
+        wait_for(docker_log, "run")
         runner.interrupt()
         assert commands(docker_log, "removed")  # it waits for that, but not for the thread
         assert isinstance(command.end(), KeyboardInterrupt)
@@ -410,14 +420,55 @@ def test_a_container_ends_with_its_command(
     assert removed[1] == started[started.index("--name") + 1]
 
 
+def test_a_container_that_docker_does_not_know_yet_is_removed_once_it_does(
+    tmp_path: Path, docker_log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HANG", "1")
+    monkeypatch.setenv("UNKNOWN", "2")
+    assert DockerRunner(SandboxConfig()).run(["cat"], tmp_path, 0.5).timed_out
+    assert len(commands(docker_log, "rm")) == 3 and len(commands(docker_log, "removed")) == 1
+
+
+def test_a_docker_that_does_not_answer_is_not_waited_for(
+    tmp_path: Path, docker_log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HANG", "1")
+    monkeypatch.setattr("harness.tools.shell.REMOVAL_WAIT_S", 0.01)
+    assert DockerRunner(SandboxConfig()).run(["cat"], tmp_path, 0.5).timed_out
+    assert not commands(docker_log, "removed")
+    wait_for(docker_log, "removed")  # it goes on by itself
+
+
 def test_a_second_ctrl_c_does_not_keep_a_container(
     tmp_path: Path, docker_log: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HANG", "1")
-    monkeypatch.setenv("CTRL_C", "1")  # one from `docker run` and one from `docker rm`
-    before = signal.getsignal(signal.SIGINT)
+    monkeypatch.setenv("CTRL_C", str(os.getpid()))  # one from `docker run` and one from `docker rm`
     with pytest.raises(KeyboardInterrupt):
         DockerRunner(SandboxConfig()).run(["cat"], tmp_path, 600)
+    wait_for(docker_log, "removed")  # the second one ended the wait for it
     [[_, _, group]] = commands(docker_log, "removed")
     assert int(group) != os.getpgrp()  # or a terminal would send Ctrl-C to `docker rm` too
-    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_of_several_stop_signals_only_the_first_is_raised() -> None:
+    before = [signal.getsignal(number) for number in STOP_SIGNALS]
+    with stopped_once():
+        with pytest.raises(KeyboardInterrupt):
+            signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+            for number in STOP_SIGNALS:
+                signal.raise_signal(number)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)  # now all arrive at once
+        for number in STOP_SIGNALS:
+            signal.raise_signal(number)
+    assert [signal.getsignal(number) for number in STOP_SIGNALS] == before
+
+
+def test_a_signal_that_nohup_ignores_stays_ignored() -> None:
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        with stopped_once():
+            signal.raise_signal(signal.SIGHUP)
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, before)

@@ -455,15 +455,25 @@ def test_ctrl_c_twice_on_the_command_line_leaves_no_container(
         output, _ = process.communicate(timeout=SOON)
     assert process.returncode == 0, output
     assert "stopped after 1 runs" in output and "Traceback" not in output
-    assert sorted(removed.read_text().split()) == sorted(started.read_text().split())
+    wait_until(lambda: sorted(removed.read_text().split()) == sorted(started.read_text().split()))
     [results] = (tmp_path / "results").iterdir()
     assert ("3 runs at once" in results.read_text()) == (workers == 3)
     assert f"| {SIX[0]} | ✓ |" in results.read_text()
 
 
-@pytest.mark.parametrize("workers", [1, 3])
-@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
-def test_the_end_of_the_harness_ends_its_local_commands(tmp_path: Path, number: signal.Signals, workers: int) -> None:
+@pytest.mark.parametrize(
+    ("workers", "stops"),
+    [
+        (1, [signal.SIGTERM]),
+        (1, [signal.SIGHUP]),
+        (3, [signal.SIGTERM]),
+        (3, [signal.SIGHUP]),
+        (3, [signal.SIGINT, signal.SIGTERM]),
+    ],
+)
+def test_the_end_of_the_harness_ends_its_local_commands(
+    tmp_path: Path, workers: int, stops: list[signal.Signals]
+) -> None:
     """Also when nobody reads what it prints any more, as after a closed terminal."""
     (tmp_path / "harness.toml").write_text('[sandbox]\nkind = "local"\n')
     sleeping = tmp_path / "sleeping"
@@ -476,7 +486,8 @@ def test_the_end_of_the_harness_ends_its_local_commands(tmp_path: Path, number: 
         assert process.stdout is not None
         wait_until(lambda: sleeping.exists() and SIX[0] in "".join(map(Path.read_text, tmp_path.rglob("results.json"))))
         process.stdout.close()
-        process.send_signal(number)
+        for number in (signal.SIGSTOP, *stops, signal.SIGCONT):  # a stopped process gets the others at once
+            process.send_signal(number)
         process.wait(SOON)
     assert subprocess.run(["pgrep", "-f", str(sleeping)], capture_output=True).stdout == b""
     [results] = (tmp_path / "results").iterdir()

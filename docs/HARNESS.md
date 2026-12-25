@@ -106,6 +106,8 @@ once:
   that does not build stops new runs; those at work go on to their end.
 - **Ctrl-C ends the runs at work,** with their commands and containers, writes the results of the finished ones and
   ends the process without waiting for a model to answer. `kill` and a closed terminal do the same.
+- **With `sandbox.kind = "local"`, Ctrl-C does not end a program that a finished command left in the background,** also
+  in `harness run`: end it yourself.
 
 When to use it:
 

@@ -1,12 +1,15 @@
 """The dispatcher: a LangGraph graph with no model that fans work out to several workers at once."""
 
 import threading
+import time
 from collections.abc import Callable, Sequence
 from contextvars import Context
 from typing import Any, TypedDict
 
 from langgraph.graph import START, StateGraph
 from langgraph.types import Send
+
+from harness.tools.shell import STOP_CHECK_S
 
 
 class Batch(TypedDict):
@@ -59,7 +62,8 @@ def dispatch[T](items: Sequence[T], work: Callable[[T], None], workers: int, int
     try:
         # LangGraph waits for its threads before it lets Ctrl-C through, so it does not run in the calling thread
         threading.Thread(target=run, daemon=True).start()
-        over.wait()
+        while not over.is_set():  # two signals at once may both reach another thread, which wakes no endless wait here
+            time.sleep(STOP_CHECK_S)
     except BaseException as exc:
         ends.append(exc)
         interrupt()

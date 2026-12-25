@@ -47,13 +47,24 @@ STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 @contextmanager
-def undisturbed() -> Iterator[None]:
-    """For cleaning up after a stop: a second one is ignored meanwhile. Python tells only the main thread of either."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-    handlers = {number: signal.signal(number, signal.SIG_IGN) for number in STOP_SIGNALS}
+def stopped_once() -> Iterator[None]:
+    """The first stop signal raises `KeyboardInterrupt`; more of them are ignored, so nothing disturbs the cleanup.
+
+    For the main thread, and only while it waits for others: Python may lose the one exception in other code.
+    """
+    stopped = False
+
+    def stop(*_: object) -> None:
+        nonlocal stopped
+        if not stopped:  # with SIG_IGN here, Python would print an error for a signal that arrives at the same time
+            stopped = True
+            raise KeyboardInterrupt
+
+    handlers = {number: signal.getsignal(number) for number in STOP_SIGNALS}
     try:
+        for number, handler in handlers.items():
+            if handler is not signal.SIG_IGN:  # `nohup` ignores one
+                signal.signal(number, stop)
         yield
     finally:
         for number, handler in handlers.items():
@@ -162,6 +173,23 @@ def read_only_mounts(root: Path) -> list[str]:
     return options
 
 
+REMOVE = """\
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    docker rm --force "$0" 2>&1 | grep -q "No such container" || exit 0
+    sleep 0.5
+done"""
+"""Docker may still be creating the container when the command that asked for it has ended."""
+REMOVAL_WAIT_S = 10
+
+
+def remove_container(name: str) -> None:
+    """Whatever ends the wait, a second Ctrl-C or a Docker that does not answer, the removal goes on by itself."""
+    command = ["sh", "-c", REMOVE, name]
+    removal = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, process_group=0)
+    with suppress(subprocess.TimeoutExpired):
+        removal.wait(REMOVAL_WAIT_S)
+
+
 class DockerRunner(StoppableRunner):
     """One throwaway container per command: workspace mounted, no network, CPU and memory capped."""
 
@@ -243,8 +271,7 @@ class DockerRunner(StoppableRunner):
         try:
             return _completed(run_program(docker, self._stopped, timeout))
         except BaseException as exc:  # the container does not end with the program that started it
-            with undisturbed():  # nor does a second Ctrl-C reach `docker rm`, which has a process group of its own
-                subprocess.run(["docker", "rm", "--force", name], capture_output=True, process_group=0)
+            remove_container(name)
             if isinstance(exc, subprocess.TimeoutExpired):
                 return Outcome(-1, "", timed_out=True)
             raise
