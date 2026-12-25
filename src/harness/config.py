@@ -1,6 +1,7 @@
 """Configuration: `harness.toml` in the working directory, overridable by environment variables."""
 
 import os
+import re
 import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -53,6 +54,9 @@ def is_clear_url(text: str) -> bool:
     except ValueError:
         return False
     return url.scheme in ("http", "https") and bool(url.hostname) and "@" not in url.path + url.query + url.fragment
+
+
+PLAIN_URL = re.compile(r"https?://[^/?#@\s]+(/(api|openai|inference|v\d{1,2}))*/?")
 
 
 class ModelConfig(Strict):
@@ -109,6 +113,10 @@ class ModelConfig(Strict):
             url = urlsplit(self.base_url)
             return f"{url.scheme}://{url.netloc.rpartition('@')[2]}"
         return PRESETS.get(self.provider, ("", None))[0]
+
+    def may_hide_a_key(self) -> bool:
+        """Whether `base_url` has more than a scheme, host, port and a usual path such as `/v1` or `/api/v1`."""
+        return bool(self.base_url) and not PLAIN_URL.fullmatch(self.base_url or "")
 
     def key_env(self) -> str | None:
         """The environment variable that holds this model's API key, if it needs one."""
@@ -282,6 +290,13 @@ def load_config(path: Path | None = None, env: Mapping[str, str] = os.environ) -
 
 def parse_config(text: str, env: Mapping[str, str]) -> Config:
     data: dict[str, Any] = tomllib.loads(text)
-    models: dict[str, Any] = dict(data.get("models") or {})
-    worker = {**models.get("worker", {}), **{field: env[var] for var, field in ENV_OVERRIDES.items() if env.get(var)}}
-    return Config.model_validate({**data, "models": {**models, "worker": worker}})
+    models = _table(data, "models", "models")
+    worker = _table(models, "worker", "models.worker")
+    changed = {field: env[var] for var, field in ENV_OVERRIDES.items() if env.get(var)}
+    return Config.model_validate({**data, "models": {**models, "worker": {**worker, **changed}}})
+
+
+def _table(data: Mapping[str, Any], key: str, name: str) -> dict[str, Any]:
+    if not isinstance(table := data.get(key, {}), dict):
+        raise ValueError(f"{name}: has to be a table")
+    return table

@@ -190,20 +190,41 @@ next one; `r001.md` is based on what `harness lessons` does and says where it di
 `harness improve` works on one round, in the checkout of harness-lab:
 
 1. It measures the version in use: the tasks in the split `eval` once and those in `held-out` twice. Runs from before
-   count when settings, rules, tasks and code are the same.
+   count when settings, rules, tasks and code are the same. An answer that the judge could not grade is run once more,
+   and again the next time it is needed.
 2. The `improver` model studies the scores and the failed `eval` runs. From the held-out tasks it gets averages only.
 3. It proposes a new `harness.toml` or `AGENTS.md`. A proposal that touches the fence goes back to it at once. Any other
-   is shown to you as a diff, and nothing happens until you answer: `harness improve --approve`, or
-   `harness improve --reject "<reason>"`, which hands your reason to the improver.
+   is shown to you as a diff with a short id, and nothing happens until you answer: `harness improve --approve <id>`, or
+   `harness improve --reject <id> "<reason>"`, which hands your reason to the improver. An answer counts only for the
+   proposal with that id.
 4. The approved version is measured the same way, and [a rule in code](../src/harness/improve.py) keeps it or rolls it
    back by the limits in [`improve.toml`](../improve.toml). A version that is kept is written to `versions/`, and becomes
    the `harness.toml` and the hard project's `AGENTS.md` in use.
 5. The improver proposes a better recipe, which you approve or reject the same way. The next round follows it.
 
-A round survives a restart: `harness improve` goes on where it was, and `--status` says where that is. `--stop` ends it;
-a version without a verdict then changes nothing. Every round leaves a record in `results/rounds/`: what was tried and
-why, the verdict, who decided what, and averages of the held-out tasks. A round uses the settings in the files alone, not
-the `HARNESS_*` variables, because the files are what it changes. `--study tiny` gives the improver fewer tasks to study.
+A round survives a restart: `harness improve` goes on where it was, and `--status` says where that is. `--stop` ends it:
+what you approved or the verdict decided is still carried out, and a version without a verdict changes nothing. A file
+that you changed by hand meanwhile stays as it is, and the record says so. `--stop` and `--status` work even if
+`harness.toml` or `improve.toml` is not valid. If a version or a recipe with the name of the approved one appeared
+meanwhile, the round asks you to move it away and overwrites nothing. If you changed `harness.toml` or `AGENTS.md` since
+the newest version, the round calls the one in use "v001 with changes by hand". A change to the code or the tasks during
+a run stops the round, and that run does not count. Every round leaves a record in `results/rounds/`: what was tried and
+why, the verdict, who decided what, and averages of the held-out tasks. A round uses the settings in the files alone,
+not the `HARNESS_*` variables, because the files are what it changes.
+`--study tiny` gives the improver fewer tasks to study.
+
+A round keeps to `spending_limit_usd` in `improve.toml`, or to `minutes_limit`, which suits local models. The limit
+covers the improver, every run of a task and the judge, also what a stopped run cost. Before each evaluation the round
+multiplies the runs that are missing by the highest cost per task it has seen for that model, or for a new model by that
+of the others at the new one's price. If that does not fit into what is left, the version is rolled back unmeasured. The
+first evaluation ever has nothing to go by. The limit is checked again after every run, so a round goes over it by no
+more than the runs at work at that moment, which the limits in `harness.toml` bound. A model call whose cost is not known
+stops a round with a limit in dollars. `--status` and the record show what was spent, by part. Minutes of runs at the
+same time add up.
+
+No round starts, and no proposal reaches you, with a `base_url` that has more than a scheme, host, port and a usual path
+such as `/v1` or `/api/v1`, because the rest can hold a key. The path may be made of `api`, `openai`, `inference` and a
+version. No proposal may drop `Budget`, which limits every run.
 
 Every results file and the first event of every trace name the harness version and, for each role, the provider, model
 and endpoint. Of a `base_url` they name only the scheme, host and port, because the rest can hold a password or a key.

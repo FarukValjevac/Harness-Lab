@@ -2,8 +2,12 @@
 
 A round is a LangGraph graph: measure the version in use, then let the improver call one tool after the other. Both of
 its proposals stop the graph at an interrupt until a person decides. No model has a say in the rule.
+
+A proposal, the decision on it and the verdict are each saved before the step that acts on them, so a stop at any moment
+neither loses nor repeats one.
 """
 
+import hashlib
 import time
 import tomllib
 from collections.abc import Callable
@@ -12,7 +16,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from difflib import unified_diff
 from pathlib import Path
-from typing import Any, Literal, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast, get_args
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
@@ -29,12 +33,12 @@ from langchain_core.tools import StructuredTool
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.types import Command, interrupt
+from langgraph.types import interrupt
 from pydantic import ValidationError
 
 from harness.agent import Emit
 from harness.checkpoint import open_checkpoint
-from harness.config import Config, parse_config
+from harness.config import Config, Role, parse_config
 from harness.cost import Spending
 from harness.fence import ImproveSettings, refused_settings
 from harness.grading import Split
@@ -132,9 +136,13 @@ class State(TypedDict, total=False):
     """`improve.toml` as it was then."""
     messages: list[dict[str, Any]]
     replies: int
+    proposal: dict[str, Any] | None
+    """The one that waits for a person, or whose decision is not carried out yet."""
     tried: dict[str, str] | None
     """The approved version."""
     verdict: dict[str, Any] | None
+    written: bool
+    """Whether the version was kept and is in use."""
     new_recipe: dict[str, str] | None
     decisions: list[dict[str, Any]]
     ended: str
@@ -145,6 +153,8 @@ class State(TypedDict, total=False):
 class Decision:
     """A person's answer to a proposal."""
 
+    proposal: str
+    """Its id."""
     approved: bool
     by: str
     reason: str = ""
@@ -163,10 +173,12 @@ class Steps:
 
     def begin(self, state: State) -> State:
         recipe = self.lab.newest_recipe()
+        if reasons := unsafe_urls(parse_config(self.lab.settings.read_text(), env={})):
+            raise RoundError("harness.toml: " + "; ".join(reasons))
         return {
             "started": now(),
             "study": self.study,
-            "version": self.lab.newest_version(),
+            "version": self.lab.version_in_use(),
             "settings": self.lab.settings.read_text(),
             "rules": self.lab.rules.read_text(),
             "recipe": recipe.stem,
@@ -174,14 +186,19 @@ class Steps:
             "limits": (self.lab.root / "improve.toml").read_text(),
             "messages": [],
             "replies": 0,
+            "proposal": None,
             "tried": None,
             "verdict": None,
+            "written": False,
             "new_recipe": None,
             "decisions": [],
             "ended": "",
         }
 
     def baseline(self, state: State) -> State:
+        config = parse_config(state["settings"], env={})
+        self.model(config)  # a missing key ends the round here, before anything is paid for
+        self.bench.models(config)
         try:
             self.measured(state, state["version"], state["settings"], state["rules"])
         except TooExpensive as exc:
@@ -198,7 +215,7 @@ class Steps:
         model, system = self.model(config), SystemMessage(instructions(state["recipe_text"]))
         reply = improver(model, tools).invoke([system, HumanMessage(BEGIN), *messages(state)])
         call, seconds = Spending(config.prices).record(model, reply), round(time.monotonic() - started, 1)
-        self.trace("model", {"content": reply.text, "call": call, "seconds": seconds})
+        self.trace("model", {"content": encodable(reply.text), "call": call, "seconds": seconds})
         reply = first_call(repaired(reply, {tool.name for tool in tools}))
         new: list[AnyMessage] = [reply] if reply.tool_calls else [HumanMessage(GO_ON)]
         if not reply.tool_calls and reply.text.strip():
@@ -209,7 +226,7 @@ class Steps:
         return update
 
     def act(self, state: State) -> State:
-        """The one call of the last reply. A proposal stops here until a person has decided, then this runs again."""
+        """The one call of the last reply. A proposal is only checked and saved; its answer comes from `apply`."""
         reply = cast(AIMessage, messages(state)[-1])
         call, update = reply.tool_calls[0], State()
         tools = {tool.name: tool for tool in self.tools(state, update)}
@@ -219,10 +236,45 @@ class Steps:
             answer = f"error: {error}"
         else:
             answer = str(tools[call["name"]].invoke(call["args"]))
+        return update if update.get("proposal") else {**update, **self.answered(state, answer)}
+
+    def decide(self, state: State) -> None:
+        """Waits for a person. `go_on` saves the decision as the outcome of this step."""
+        interrupt((state["proposal"] or {})["id"])
+
+    def apply(self, state: State) -> State:
+        """Carry out the decision on the proposal."""
+        proposal, decision = state["proposal"], state["decisions"][-1]
+        assert proposal
+        update: State = {"proposal": None}
+        if not decision["approved"]:
+            answer = f"Rejected by a person: {decision['reason']}"
+        elif proposal["about"] == "version":
+            name = self.lab.next_version()
+            update["tried"] = {"name": name, "approved_by": decision["by"], **proposal["new"]}
+            answer = f"Approved as {name}. Measure it now with run_evaluation."
+        else:
+            name = proposal["new"]["name"]
+            self.lab.write_recipe(name, proposal["new"]["text"])
+            update["new_recipe"], update["ended"] = proposal["new"], "finished"
+            answer = f"Approved as {name}. The round is over."
+        return {**self.answered(state, answer), **update}
+
+    def write(self, state: State) -> State:
+        """Make the version that was kept the one in use."""
+        assert state["tried"]
+        unchanged(self.lab, state)
+        self.lab.write_version(state["tried"], state["version"])
+        return {"written": True}
+
+    def answered(self, state: State, answer: str) -> State:
+        """The end of a call: what the improver reads next."""
+        call = cast(AIMessage, messages(state)[-1]).tool_calls[0]
         ok = not answer.startswith("error: ")
-        self.trace("tool", {"name": call["name"], "arguments": call["args"], "ok": ok, "output": answer, "seconds": 0})
-        update["messages"] = added(state, [ToolMessage(answer, tool_call_id=call["id"], name=call["name"])])
-        if state["replies"] >= MAX_REPLIES and not update.get("ended"):
+        data = {"name": call["name"], "arguments": call["args"], "ok": ok, "output": answer, "seconds": 0}
+        self.trace("tool", data)
+        update: State = {"messages": added(state, [ToolMessage(answer, tool_call_id=call["id"], name=call["name"])])}
+        if state["replies"] >= MAX_REPLIES:
             update["ended"] = out_of_replies()
         return update
 
@@ -246,20 +298,11 @@ class Steps:
                 *unified(state["settings"], new["harness_toml"], "harness.toml"),
                 *unified(state["rules"], new["agents_md"], "AGENTS.md"),
             ]
-            decision = ask("a new version", f"{changed}\n\nWhy: {why}\n\n" + "\n".join(shown))
-            update["decisions"] = [*state["decisions"], {"about": "version", "changed": changed, **decision}]
-            if not decision["approved"]:
-                return rejected(decision)
-            name, model = self.lab.next_version(), parse_config(state["settings"], env={}).model("improver").model
-            update["tried"] = {
-                "name": name,
-                "changed": changed,
-                "why": why,
-                "model": model,
-                "approved_by": decision["by"],
-                **new,
-            }
-            return f"Approved as {name}. Measure it now with run_evaluation."
+            model = parse_config(state["settings"], env={}).model("improver").model
+            text = f"{changed}\n\nWhy: {why}\n\n" + "\n".join(shown)
+            new = {"changed": changed, "why": why, "model": model, **new}
+            update["proposal"] = proposed("version", changed, text, new)
+            return "It waits for a person."
 
         def run_evaluation() -> str:
             if not (tried := state["tried"]):
@@ -279,9 +322,6 @@ class Steps:
                 "held_out": {"before": averages(in_use.held_out), "after": averages(new.held_out)},
                 "study": {"before": averages(in_use.study), "after": averages(new.study)},
             }
-            if found.kept:
-                unchanged(self.lab, state)
-                self.lab.write_version(tried, state["version"])
             return (
                 f"{tried['name']} was {'kept' if found.kept else 'rolled back'}. On the held-out tasks:\n"
                 + "\n".join(f"- {reason}" for reason in found.reasons)
@@ -294,16 +334,9 @@ class Steps:
                 raise ToolError("first propose a change and measure it; the recipe comes from what the round taught")
             text, name = ended_line(recipe), following(state["recipe"])
             check_text(why, text)
-            decision = ask(
-                "a new recipe",
-                f"{name}\n\nWhy: {why}\n\n" + "\n".join(unified(state["recipe_text"], text, f"{name}.md")),
-            )
-            update["decisions"] = [*state["decisions"], {"about": "recipe", "changed": why, **decision}]
-            if not decision["approved"]:
-                return rejected(decision)
-            (self.lab.root / "recipes" / f"{name}.md").write_text(text)
-            update["new_recipe"], update["ended"] = {"name": name, "why": why, "text": text}, "finished"
-            return f"Approved as {name}. The round is over."
+            shown = f"{name}\n\nWhy: {why}\n\n" + "\n".join(unified(state["recipe_text"], text, f"{name}.md"))
+            update["proposal"] = proposed("recipe", why, shown, {"name": name, "why": why, "text": text})
+            return "It waits for a person."
 
         return improver_tools(self.known(state), propose_change, run_evaluation, propose_recipe)
 
@@ -316,11 +349,13 @@ class Steps:
             return [f"harness.toml: {problem}" for problem in problems(exc)]
         except ValueError as exc:
             return [f"harness.toml: {exc}"]
+        except RecursionError:
+            return ["harness.toml: its values are nested too deeply"]
         if current == proposed and rules == state["rules"]:
             return ["it changes nothing"]
-        reasons = refused_settings(current, proposed, parse_settings(state["limits"]))
+        reasons = refused_settings(current, proposed, parse_settings(state["limits"])) + unsafe_urls(proposed)
         if "Budget" in current.harness.parts and "Budget" not in proposed.harness.parts:
-            reasons.append('harness.parts: "Budget" has to stay, because it limits what a run costs')
+            reasons.append('harness.parts: no proposal may drop "Budget", which limits every run')
         return reasons
 
     def measured(self, state: State, name: str, settings: str, rules: str) -> "Scores":
@@ -386,21 +421,37 @@ def messages(state: State) -> list[AnyMessage]:
 
 
 def added(state: State, new: list[AnyMessage]) -> list[dict[str, Any]]:
-    return [*state["messages"], *messages_to_dict(new)]
+    return [*state["messages"], *encodable(messages_to_dict(new))]
+
+
+def encodable(value: Any) -> Any:
+    """The same with `?` for each half of a surrogate pair, which a model may write but no file can hold."""
+    if isinstance(value, str):
+        return value.encode(errors="replace").decode()
+    if isinstance(value, dict):
+        return {encodable(key): encodable(item) for key, item in value.items()}
+    return [encodable(item) for item in value] if isinstance(value, list) else value
 
 
 def out_of_replies() -> str:
     return f"stopped: the improver used its {MAX_REPLIES} replies"
 
 
-def ask(what: str, text: str) -> dict[str, Any]:
-    """A person's answer. The first time it stops the graph, which starts the step again once there is one."""
-    answer: dict[str, Any] = interrupt({"what": what, "text": text})
-    return answer
+def proposed(about: Literal["version", "recipe"], changed: str, text: str, new: dict[str, str]) -> dict[str, Any]:
+    """A proposal as it is saved. Its id stands for the text that a person is shown."""
+    what = f"a new {about}"
+    short = hashlib.sha256(f"{what}\n{text}".encode()).hexdigest()[:8]
+    return {"id": short, "about": about, "what": what, "changed": changed, "text": text, "new": new}
 
 
-def rejected(decision: dict[str, Any]) -> str:
-    return f"Rejected by a person: {decision['reason']}"
+def unsafe_urls(config: Config) -> list[str]:
+    """Every `base_url` that may hold a key, which would then be in records and messages. Never quotes one."""
+    return [
+        f"models.{role}.base_url: may only have a scheme, a host, a port and a path such as /v1 or /api/v1, "
+        "since anything else can be a key; name the key's variable in api_key_env"
+        for role in get_args(Role)
+        if role in config.models and config.models[role].may_hide_a_key()
+    ]
 
 
 def ended_line(text: str) -> str:
@@ -464,38 +515,61 @@ def earlier(records: list[dict[str, Any]]) -> str:
     return "\n\n".join(texts) or "no earlier rounds"
 
 
-def unchanged(lab: Lab, state: State) -> None:
-    """The round compares with these files and may replace them, so nobody else may have changed them."""
+def changed_by_hand(lab: Lab, state: State) -> list[Path]:
+    """Those of the two files in use that somebody changed since the round began."""
     tried = state["tried"] or {}  # is in use already if it was kept
-    for path, text, new in (
+    files = (
         (lab.settings, state["settings"], tried.get("harness_toml")),
         (lab.rules, state["rules"], tried.get("agents_md")),
-    ):
-        if path.read_text() not in {text, new}:
-            raise RoundError(f"{path} was changed since the round began; change it back, or end the round with --stop")
+    )
+    return [
+        path for path, text, new in files if not path.is_file() or path.read_text(errors="replace") not in {text, new}
+    ]
+
+
+def unchanged(lab: Lab, state: State) -> None:
+    """The round compares with these files and may replace them, so nobody else may have changed them."""
+    for path in changed_by_hand(lab, state):
+        raise RoundError(f"{path} was changed since the round began; change it back, or end the round with --stop")
 
 
 def write_record(lab: Lab, state: State, purse: Purse) -> None:
-    kept = {key: value for key, value in state.items() if key not in {"messages", "recipe_text"}}
+    kept = {key: value for key, value in state.items() if key not in {"messages", "recipe_text", "proposal"}}
     name, spent = lab.round_folder().name, {part: asdict(cost) for part, cost in purse.spent().items()}
     lab.write_record(name, {"round": name, **kept, "spent": spent, "finished": now()})
 
 
 def round_graph(steps: Steps, checkpointer: SqliteSaver) -> CompiledStateGraph[State, None, State, State]:
     def after(state: State) -> str:
+        if state["proposal"]:
+            return "decide"
+        if (found := state["verdict"]) and found["kept"] and not state["written"]:
+            return "write"
         if state["ended"]:
             return "record"
         last = state["messages"][-1]
         return "act" if last["type"] == "ai" and last["data"]["tool_calls"] else "think"
 
     graph = StateGraph(State)
-    for step in (steps.begin, steps.baseline, steps.think, steps.act, steps.record):
+    for step in (
+        steps.begin,
+        steps.baseline,
+        steps.think,
+        steps.act,
+        steps.decide,
+        steps.apply,
+        steps.write,
+        steps.record,
+    ):
         graph.add_node(step.__name__, step)
     graph.add_edge(START, "begin")
     graph.add_edge("begin", "baseline")
     graph.add_conditional_edges("baseline", lambda state: "record" if state["ended"] else "think", ["think", "record"])
     graph.add_conditional_edges("think", after, ["act", "think", "record"])
-    graph.add_conditional_edges("act", after, ["think", "record"])
+    graph.add_conditional_edges("act", after, ["decide", "write", "think", "record"])
+    graph.add_edge("decide", "apply")
+    graph.add_conditional_edges("apply", after, ["think", "record"])
+    graph.add_conditional_edges("write", after, ["think", "record"])
     graph.add_edge("record", END)
     return graph.compile(checkpointer)
 
@@ -506,7 +580,7 @@ class Status:
 
     round: str
     state: State
-    waiting: dict[str, str] | None
+    waiting: dict[str, Any] | None
     """The proposal that waits for a person."""
     spent: dict[str, Cost]
 
@@ -527,8 +601,7 @@ def _status(steps: Steps, graph: CompiledStateGraph[State, None, State, State]) 
     saved = graph.get_state(THREAD)
     if "started" not in saved.values:
         return None
-    waiting = saved.interrupts[0].value if saved.interrupts else None
-    state = cast(State, saved.values)
+    waiting, state = saved.values["proposal"] if saved.next == ("decide",) else None, cast(State, saved.values)
     return Status(steps.lab.round_folder().name, state, waiting, steps.purse(state).spent())
 
 
@@ -539,23 +612,52 @@ def go_on(steps: Steps, decision: Decision | None = None) -> Status:
     with open_checkpoint(file) as checkpointer:
         graph = round_graph(steps, checkpointer)
         found = _status(steps, graph)
-        if decision and not (found and found.waiting):
+        waiting = found.waiting if found else None
+        if decision and not waiting:
             raise RoundError("no proposal waits for a decision")
-        if found and found.waiting and not decision:
+        if decision and waiting and decision.proposal != waiting["id"]:
+            raise RoundError(
+                f"nothing was decided: the proposal that waits is {waiting['id']}, not {decision.proposal}"
+            )
+        if found and waiting and not decision:
             return found
         if found:
             unchanged(steps.lab, found.state)
-        given = Command[Any](resume={**asdict(decision), "when": now()}) if decision else None
+        if found and waiting and decision:
+            # saved in one write as the end of `decide`; after a crash, `Command(resume=…)` would replay an older answer
+            made = {"about": waiting["about"], "changed": waiting["changed"], **asdict(decision), "when": now()}
+            decisions = [*found.state["decisions"], made]
+            graph.update_state(THREAD, {"decisions": decisions}, as_node="decide")
         # "sync": a step starts only once the end of the one before is saved
-        graph.invoke(given if found else {"ended": ""}, THREAD, durability="sync")
+        graph.invoke(None if found else {"ended": ""}, THREAD, durability="sync")
         after = _status(steps, graph)
         assert after
         return replace(after, round=file.parent.name)
 
 
 def stop(steps: Steps) -> Status:
-    """End the round where it is. A version without a verdict changes nothing."""
+    """End the round where it is, once what was decided is carried out. A version without a verdict changes nothing.
+
+    It goes by what the state holds: after a crash, LangGraph may name no next step though there is something to do.
+    """
     if not (found := status(steps)):
         raise RoundError("there is no round in progress")
-    write_record(steps.lab, {**found.state, "ended": "stopped by a person"}, steps.purse(found.state))
-    return found
+    state, lab = found.state, steps.lab
+    last = state["decisions"][-1] if state["decisions"] else None
+    if (proposal := state["proposal"]) and last and last["approved"] and last["proposal"] == proposal["id"]:
+        state = cast(State, {**state, **steps.apply(state)})
+    ended = state["ended"] or "stopped by a person"
+    tried, result = state["tried"], state["verdict"]
+    if tried and result and result["kept"] and not state["written"]:
+        by_hand = changed_by_hand(lab, state)
+        names = " and ".join(path.name for path in by_hand)
+        if by_hand and not lab.version_folder(tried["name"]).exists():
+            ended += f" before the new version was in use, because {names} was changed by hand"
+        else:
+            lab.write_version(tried, state["version"], leave=by_hand)
+            state = cast(State, {**state, "written": True})
+            if by_hand:
+                ended += f"; {tried['name']} is in versions/, but {names} was changed by hand and stays as it is"
+    state = cast(State, {**state, "ended": ended})
+    write_record(lab, state, steps.purse(state))
+    return replace(found, state=state)

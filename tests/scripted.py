@@ -19,6 +19,8 @@ class ScriptedModel(GenericFakeChatModel):
     """Replays a script, raising the errors in it, and records what it was sent, in the OpenAI chat format."""
 
     calls: list[list[dict[str, Any]]] = Field(default_factory=list)
+    free: bool = False
+    """Whether its calls cost nothing, as those of a local model."""
 
     def __init__(self, script: Iterable[Step], name: str = "fake") -> None:
         steps = chain(script, repeat(ModelError("the script is exhausted")))
@@ -30,6 +32,12 @@ class ScriptedModel(GenericFakeChatModel):
     def _generate(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> ChatResult:
         self.calls.append([dict(m) for m in convert_to_openai_messages(messages)])
         return super()._generate(messages, *args, **kwargs)
+
+
+def free(script: Iterable[Step]) -> ScriptedModel:
+    model = ScriptedModel(script)
+    model.free = True
+    return model
 
 
 def play(step: Step) -> AIMessage:

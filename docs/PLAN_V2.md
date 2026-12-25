@@ -112,7 +112,7 @@ Build:
   `propose_recipe`. Its tools reach `eval` details and `held-out` scores only.
 - `improve.toml` (objectives, noise, tolerances, spending limit, allowed models, and the `[fence]` table) and the
   fence check; `CODEOWNERS` for the fenced paths.
-- `harness improve` to start a round, `harness improve --approve`, `--reject "reason"`, `--stop`, `--status`.
+- `harness improve` to start a round, `harness improve --approve ID`, `--reject ID "reason"`, `--stop`, `--status`.
 - The spending limit with its estimate before each evaluation.
 - `harness improve --history`: every version tried, its held-out scores and verdict, as a table and an SVG chart in `results/`.
 
