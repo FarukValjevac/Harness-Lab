@@ -24,6 +24,7 @@ from harness.evals import EvalStopped, eval_dir, load_configs, run_eval
 from harness.gen import KINDS, GeneratedKind, NoCandidateError, NoProjectError, generate
 from harness.grading import Split, Suite, load_suite
 from harness.job import Job, run_job
+from harness.langfuse import Langfuse, connect
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.models import MissingKeyError, role_model, session_models
 from harness.parts.tool_repair import argument_error, repaired
@@ -213,6 +214,14 @@ def misplaced(workspace: Path, runs: Path) -> str | None:
     return None
 
 
+def upload(langfuse: Langfuse, trace: Path) -> None:
+    """The job is over by now, so Ctrl-C ends only the upload."""
+    try:
+        langfuse.send(trace, [trace.parent.name])
+    except KeyboardInterrupt:
+        print(f"\nwarning: {trace} was not sent to Langfuse: stopped", file=sys.stderr)
+
+
 def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs: Path = Path("runs")) -> int:
     if led_out_of_a_job(workspace):
         return 2
@@ -238,6 +247,7 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
         except (SpecError, JobError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
+    langfuse = connect()
     tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=meta)
     try:
         summary = run_job(job, config, model, reviewer=reviewer, screener=screener, emit=fan_out(console, tracer.emit))
@@ -257,6 +267,8 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
             f"resume later: harness run {workspace} --resume",
             file=sys.stderr,
         )
+        if langfuse:
+            upload(langfuse, tracer.path)
         return 1
     print(f"trace: {write_html(tracer.path)}")
     print("\n" + "\n".join(feature.outcome for feature in job.features()))
@@ -264,6 +276,8 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
         print("to try one of these again: start a new job with its --task")
     if summary.paused:
         print(f"paused: {summary.paused}\nresume later: harness run {workspace} --resume")
+    if langfuse:
+        upload(langfuse, tracer.path)
     return 0 if not summary.left_for_person and not summary.remaining else 1
 
 
