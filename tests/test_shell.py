@@ -10,6 +10,7 @@ from conftest import call_tool
 from harness.config import SandboxConfig
 from harness.job import Job
 from harness.parts.tools import SandboxError
+from harness.repo import discard_changes
 from harness.task import TaskSpec
 from harness.tools.files import PROTECTED, Workspace
 from harness.tools.shell import (
@@ -139,6 +140,21 @@ def test_git_metadata_and_job_state_are_read_only_in_the_sandbox(tmp_path: Path,
     assert (tmp_path / ".git" / "HEAD").is_file() and job.next_open() is not None
 
 
+@pytest.mark.docker
+@pytest.mark.skipif(not docker_available(), reason="Docker is not running")
+def test_a_failed_attempt_with_files_from_the_sandbox_can_be_discarded(tmp_path: Path) -> None:
+    job = Job(tmp_path)
+    job.start([TaskSpec(id="one", goal="Create the file one.py", acceptance=["the file exists"])])
+    runner = DockerRunner(SandboxConfig())
+    script = "import os; os.makedirs('pkg/deep'); open('pkg/deep/new.py', 'w').write('x = 1\\n')"
+    for argv in (["python", "-c", script], ["mypy", "pkg"], ["ruff", "check", "pkg"], ["pytest", "-q"]):
+        result = runner.run(argv, tmp_path, 60)
+        assert "Error" not in result.output and "ermission" not in result.output, result.output
+    assert {path.stat().st_uid for path in tmp_path.rglob("*")} == {os.getuid()}
+    discard_changes(tmp_path)
+    assert not (tmp_path / "pkg").exists()
+
+
 @pytest.fixture
 def docker_calls(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     seen: list[list[str]] = []
@@ -158,6 +174,27 @@ def test_docker_mounts_the_absolute_workspace_path(
     (tmp_path / "ws").mkdir()
     DockerRunner(SandboxConfig()).run(["ls"], Path("ws"), 5)
     assert f"{(tmp_path / 'ws').resolve()}:/workspace" in docker_calls[-1]
+
+
+@pytest.mark.parametrize(
+    ("options", "mapped"),
+    [('["name=seccomp,profile=builtin"]', False), ('["name=rootless"]', True), ('["name=userns"]', True)],
+)
+def test_files_from_the_sandbox_belong_to_the_user_of_the_harness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: str, mapped: bool
+) -> None:
+    seen: list[list[str]] = []
+
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, options if argv[1] == "info" else "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    runner = DockerRunner(SandboxConfig())
+    for _ in range(2):
+        runner.run(["ls"], tmp_path, 5)
+        assert (f"{os.getuid()}:{os.getgid()}" in seen[-1]) is not mapped
+    assert sum(argv[1] == "info" for argv in seen) == 1
 
 
 def test_a_missing_docker_program_is_an_error_to_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
