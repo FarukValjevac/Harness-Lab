@@ -10,7 +10,17 @@ from pydantic import BaseModel, Field
 
 from harness.parts.tools import ToolError, make_tool
 
-SKIP_DIRS = {".git", ".harness", ".venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache", "node_modules"}
+SKIP_DIRS = {
+    ".git",
+    ".harness",
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".pytest_cache",
+    ".hypothesis",
+}
 PROTECTED = {".git", ".harness"}
 """Job state and version control belong to the harness, not the agent or its commands."""
 MAX_LIST = 200

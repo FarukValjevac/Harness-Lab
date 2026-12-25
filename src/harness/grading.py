@@ -10,8 +10,10 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from harness.checks import standard_checks
 from harness.parts.citations import SOURCE_LINE, check_citations, clean_url
 from harness.task import TaskSpec, load_task
+from harness.tools.files import SKIP_DIRS, Workspace
 from harness.tools.shell import Runner
 from harness.tools.web import PageCache, web_tools
 
@@ -21,10 +23,12 @@ HIDDEN_TEST = "tests/test_zz_hidden_grader.py"
 @dataclass(frozen=True)
 class Suite:
     root: Path
+    project: Path | None = None
+    """The practice project, for tasks that are not next to it. None: the suite's own `workspace/`."""
 
     @property
     def workspace(self) -> Path:
-        return self.root / "workspace"
+        return self.project or self.root / "workspace"
 
     def tasks(self, only: list[str] | None = None) -> list[TaskSpec]:
         specs = [load_task(p) for p in sorted((self.root / "tasks").glob("*.toml"))]
@@ -36,24 +40,45 @@ class Suite:
     def solution(self, task_id: str) -> Path:
         return self.root / "solutions" / f"{task_id}.toml"
 
+    def setup(self, task_id: str) -> Path:
+        """What a task changes in the project before the agent starts, such as a planted bug. Most have none."""
+        return self.root / "setups" / f"{task_id}.toml"
+
+    def origin(self, task_id: str) -> Path:
+        """The kind of a hard task and how it was made."""
+        return self.root / "origins" / f"{task_id}.toml"
+
 
 @dataclass(frozen=True)
 class Grade:
     passed: bool
     detail: str = ""
+    output: str = ""
+    """What the hidden tests printed. For whoever writes or studies tasks, never for the agent."""
 
 
-def fresh_copy(suite: Suite, target: Path) -> Path:
+def fresh_copy(suite: Suite, target: Path, task: TaskSpec | None = None) -> Path:
+    """The practice project as the agent finds it, with the task's setup if it has one."""
     if target.exists():
         shutil.rmtree(target)
-    shutil.copytree(suite.workspace, target)
+    shutil.copytree(suite.workspace, target, ignore=shutil.ignore_patterns(*SKIP_DIRS))
+    if task and suite.setup(task.id).exists():
+        apply_edits(target, suite.setup(task.id))
     return target
 
 
 def apply_edits(workspace: Path, edits_file: Path) -> None:
-    """Apply a solution: `[[edit]]` entries with file, old (optional) and new. No old = append."""
+    """Apply a solution or a setup: `[[edit]]` entries with file, old (optional) and new.
+
+    No old = append, or create the file.
+    """
+    ws = Workspace(workspace)
     for edit in tomllib.loads(edits_file.read_text())["edit"]:
-        path = workspace / edit["file"]
+        path = ws.resolve(edit["file"])
+        if not path.exists() and "old" not in edit:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(edit["new"])
+            continue
         text = path.read_text()
         if "old" in edit:
             if text.count(edit["old"]) != 1:
@@ -86,7 +111,21 @@ def grade_code(suite: Suite, task: TaskSpec, workspace: Path, runner: Runner) ->
     if outcome.timed_out:
         return Grade(False, "tests timed out")
     summary = outcome.output.strip().splitlines()[-1:] or ["no output"]
-    return Grade(outcome.exit_code == 0, summary[0])
+    return Grade(outcome.exit_code == 0, summary[0], outcome.output)
+
+
+def broken_rule(suite: Suite, task: TaskSpec, runner: Runner, scratch: Path) -> str:
+    """How a code task breaks the rule for all of them, or "": the reference solution passes the hidden tests and the
+    project's checks, and the untouched project fails the hidden tests."""
+    if grade_code(suite, task, fresh_copy(suite, scratch / "untouched", task), runner).passed:
+        return "the hidden tests pass without the solution"
+    solved = fresh_copy(suite, scratch / "solved", task)
+    apply_edits(solved, suite.solution(task.id))
+    grade = grade_code(suite, task, solved, runner)
+    if not grade.passed:
+        return f"the reference solution fails the hidden tests or the project's own: {grade.detail}\n{grade.output}"
+    checks = (check.run() for check in standard_checks(["ruff", "mypy", "imports"], Workspace(solved), runner))
+    return "\n".join(f"the reference solution fails {c.name}: {c.report}" for c in checks if not c.ok)
 
 
 def grade_research(suite: Suite, task: TaskSpec, answer: str, fetch: PageCache | None = None) -> Grade:
@@ -110,4 +149,14 @@ def load_suite(path: Path) -> Suite:
     return Suite(path)
 
 
-__all__ = ["Grade", "Suite", "apply_edits", "fresh_copy", "grade_code", "grade_research", "load_suite", "load_task"]
+__all__ = [
+    "Grade",
+    "Suite",
+    "apply_edits",
+    "broken_rule",
+    "fresh_copy",
+    "grade_code",
+    "grade_research",
+    "load_suite",
+    "load_task",
+]

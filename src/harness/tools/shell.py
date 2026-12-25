@@ -19,7 +19,7 @@ from harness.tools.files import PROTECTED, Workspace
 
 SANDBOX_DOCKERFILE = """\
 FROM python:3.12-slim
-RUN pip install --no-cache-dir pytest ruff mypy
+RUN pip install --no-cache-dir pytest ruff mypy hypothesis
 ENV PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS="-p no:cacheprovider"
 WORKDIR /workspace
 """
