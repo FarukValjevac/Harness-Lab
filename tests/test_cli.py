@@ -14,7 +14,7 @@ from scripted import ScriptedModel, Step, call, say
 
 from harness import __version__
 from harness.cli import main
-from harness.config import Config
+from harness.config import Config, HarnessConfig
 from harness.job import Job, JobSummary
 from harness.models import RateLimited
 from harness.parts.tools import ToolError
@@ -288,10 +288,33 @@ def test_run_explains_that_the_checks_cannot_run(
     workspace.mkdir()
     task.write_text('id = "one"\ngoal = "Create the file one.py"\nacceptance = ["it exists"]\n')
     assert main(["run", str(workspace), "--task", str(task), "--runs", str(tmp_path / "runs")]) == 1
-    error = capsys.readouterr().err
-    assert error == f"error: could not build the sandbox image\nresume later: harness run {workspace} --resume\n"
+    out, error = capsys.readouterr()
+    assert error.startswith("error: could not build the sandbox image\n")
+    assert error.endswith(f"\nresume later: harness run {workspace} --resume\n")
+    assert f"trace: {next(tmp_path.glob('runs/*/trace.html'))}" in out
     feature = Job(workspace).next_open()
     assert feature is not None and feature.attempts == 0 and (workspace / "one.py").exists()
+
+
+def test_an_answer_that_cannot_be_saved_is_still_in_the_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    ping_with(monkeypatch, say("Ada was a programmer."))
+    config = Config(harness=HarnessConfig(checks=[], reviewer=False))
+    monkeypatch.setattr("harness.cli.load_config", lambda: config)
+    workspace, task = tmp_path / "ws", tmp_path / "task.toml"
+    workspace.mkdir()
+    (tmp_path / "outside").mkdir()
+    (workspace / "research").symlink_to(tmp_path / "outside")
+    task.write_text('id = "ada"\nkind = "research"\ngoal = "Who was Ada Lovelace?"\nacceptance = ["an answer"]\n')
+    assert main(["run", str(workspace), "--task", str(task)]) == 1
+    out, error = capsys.readouterr()
+    assert "is outside the workspace" in error and "What the agent answered is in the trace" in error
+    page = next(Path("runs").glob("*/trace.html"))
+    assert f"trace: {page}" in out and "Ada was a programmer." in page.read_text()
+    feature = Job(workspace).next_open()
+    assert feature is not None and feature.attempts == 0
 
 
 def test_run_rejects_start_over_with_resume(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
