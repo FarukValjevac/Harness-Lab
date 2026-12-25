@@ -11,6 +11,7 @@ Expected answer format:
 
 import re
 from collections.abc import Callable, Mapping
+from itertools import groupby
 from typing import Any
 
 from harness.parts.answer_gate import AnswerGate, GateState
@@ -24,8 +25,10 @@ QUOTE = re.compile('["\u201c]([^"\u201d]+)["\u201d]')
 MIN_QUOTE_WORDS = 4
 MARGIN_BAR = re.compile(r"^\|(?:\s|$)", re.MULTILINE)
 
-# a quote inside a quote changes its marks: "Implicit TLS" becomes 'Implicit TLS'
-SAME_MARK = str.maketrans(dict.fromkeys('"\u201c\u201d\u2018\u2019', "'"))
+# a quote inside a quote changes its marks: "Implicit TLS" becomes 'Implicit TLS', but 6" stays apart from 6'
+DOUBLE_MARKS = re.compile('(?<!\\w)["\u201c](?=\\S)([^"\u201c\u201d]+)(?<=\\S)["\u201d](?!\\w)')
+OPENING_MARK = re.compile("(?<!\\w)\u201c(?=\\w)")  # alone too: a quote may end before the closing one
+SINGLE_MARKS = str.maketrans("\u2018\u2019", "''")
 NOTHING_FETCHED = (
     "Your answer is not ready: you have not read any source yet, so nothing can be cited.\n"
     "1. Call search_wikipedia with the topic.\n"
@@ -49,23 +52,33 @@ def normalize_url(url: str) -> str:
 
 
 def normalize(text: str) -> str:
-    text = text.translate(SAME_MARK)
+    text = OPENING_MARK.sub("'", text).translate(SINGLE_MARKS)
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
-def normalize_page(text: str) -> str:
-    """Like `normalize`, but the lines stay apart."""
-    return "\n".join(line for line in map(normalize, text.splitlines()) if line)
+def normalize_page(text: str) -> tuple[str, str]:
+    """Like `normalize`, but the lines stay apart: the page as it is, and without the bar that newer RFCs put in front
+    of each line of a note. Only a block between blank lines with a bar on every line is one: in a command, a line
+    that starts with a bar goes on with a pipe."""
+    blocks, without_bars = [], []
+    for has_text, lines in groupby(text.splitlines(), key=lambda line: bool(line.strip())):
+        if not has_text:
+            continue
+        block = DOUBLE_MARKS.sub(r"'\1'", "\n".join(lines))
+        lines_of_block = [normalize(line) for line in block.splitlines()]
+        blocks.append("\n".join(lines_of_block))
+        is_note = all(line.startswith("|") for line in lines_of_block)
+        without_bars.append(MARGIN_BAR.sub("", blocks[-1]) if is_note else blocks[-1])
+    return "\n".join(blocks), "\n".join(without_bars)
 
 
-def is_quoted(quote: str, page: str) -> bool:
+def is_quoted(quote: str, page: tuple[str, str]) -> bool:
     """Whether the quote is in the page (see `normalize_page`). A line break counts as a space or as nothing: old
-    documents break a line inside "text/javascript" too, and nobody would quote it so. The bar that newer RFCs put in
-    front of each line of a note may be left out."""
+    documents break a line inside "text/javascript" too, and nobody would quote it so."""
     # "like this," has a comma that belongs to the answer's own sentence
     words = normalize(quote).rstrip(".,;:!? ").split(" ")
     pattern = re.compile("[ \n]".join("\n?".join(map(re.escape, word)) for word in words))
-    return any(pattern.search(text) for text in (page, MARGIN_BAR.sub("", page)))
+    return any(pattern.search(text) for text in page)
 
 
 def check_citations(answer: str, pages: Mapping[str, str]) -> CheckResult:

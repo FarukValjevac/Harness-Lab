@@ -127,6 +127,38 @@ def test_a_bar_in_front_of_a_line_of_the_page_does_not_count(quote: str, ok: boo
     assert check_citations(answer, {ADA: NOTE}).ok is ok
 
 
+@pytest.mark.parametrize(
+    ("page", "quote", "ok"),
+    [
+        ('Use a 6" wide pipe for it.', "Use a 6' wide pipe", False),
+        ('It is 6 " wide and 8 " tall.', "6 ' wide and 8 ' tall", False),
+        ('A 6" pipe and an 8" pipe both fit.', "A 6' pipe and an 8' pipe", False),
+        ('Use a "wide" 6" pipe for it.', "Use a 'wide' 6' pipe", False),
+        ("Use a 6' wide pipe for it.", "Use a 6\u2019 wide pipe", True),
+        ('They are made using "Implicit\n   TLS" as defined below.', "made using 'Implicit TLS' as defined", True),
+        ('They are made using "Implicit TLS" as defined below.', "are made using 'Implicit", True),  # ends in the pair
+        ("They are made using \u201cImplicit TLS\u201d here.", "are made using \u201cImplicit TLS", True),
+    ],
+)
+def test_only_a_pair_of_double_marks_counts_as_single_ones(page: str, quote: str, ok: bool) -> None:
+    answer = f'It says "{quote}" [1].\n\nSources:\n[1] {ADA}\n'
+    assert check_citations(answer, {ADA: page}).ok is ok
+
+
+@pytest.mark.parametrize(
+    ("page", "ok"),
+    [
+        ("Run this:\n\n   cat access.log\n   | grep error to see", False),  # a pipe of the shell
+        ("| cat access.log\n| grep error to see\nthe errors", False),
+        ("| cat access.log\n| grep error to see", True),  # a note at the start of the page
+        ("Run this:\n \n| cat access.log\n| grep error to see\n\nDone.", True),
+    ],
+)
+def test_only_a_block_of_lines_with_bars_has_a_margin(page: str, ok: bool) -> None:
+    answer = f'It says "cat access.log grep error to see" [1].\n\nSources:\n[1] {ADA}\n'
+    assert check_citations(answer, {ADA: page}).ok is ok
+
+
 def test_missing_sources_section() -> None:
     assert "no 'Sources:' section" in problems("Ada was a programmer [1].")[0]
 
