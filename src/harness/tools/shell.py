@@ -119,6 +119,8 @@ class StoppableRunner(ABC):
         with self._changed:
             self._at_work += 1
         try:
+            if self._stopped.is_set():  # or a container that never starts would be removed, which takes seconds
+                raise KeyboardInterrupt
             return self._run(argv, cwd, timeout)
         finally:
             with self._changed:
