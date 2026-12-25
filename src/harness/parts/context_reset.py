@@ -37,8 +37,11 @@ class ContextState(EndState):
 class ContextReset(AgentMiddleware[ContextState, Any, Any]):
     """Asks the model for a handoff note and ends the run, once a prompt has reached `reset_at_tokens`.
 
-    The state then has the `status` "reset" and the note as `answer`; start a new run with it. The note is asked
-    with the agent's own system prompt: parts that add to that belong before this one in the list.
+    The state then has the `status` "reset" and the note as `answer`. Start a new run with it, on a new thread: the
+    old one still has the long history and would reset again at once. The note is asked with the agent's own system
+    prompt: parts that add to that belong before this one in the list.
+
+    `may_reset()` is asked before the note is; when False the run goes on, for example to a `Budget` that ends it.
     `call_record(reply)` describes the call for the note in the "reset" event, for example its cost.
     """
 
@@ -50,11 +53,13 @@ class ContextReset(AgentMiddleware[ContextState, Any, Any]):
         reset_at_tokens: int,
         *,
         call_record: Callable[[AIMessage], dict[str, Any] | None] = lambda reply: None,
+        may_reset: Callable[[], bool] = lambda: True,
     ) -> None:
         super().__init__()
         self.model = model
         self.reset_at_tokens = reset_at_tokens
         self.call_record = call_record
+        self.may_reset = may_reset
 
     def before_agent(self, state: ContextState, runtime: Runtime[Any]) -> dict[str, Any] | None:
         return dict(NOT_ENDED)
@@ -76,7 +81,7 @@ class ContextReset(AgentMiddleware[ContextState, Any, Any]):
     def before_model(self, state: ContextState, runtime: Runtime[Any]) -> dict[str, Any] | None:
         messages = state["messages"]
         tokens = next((prompt_tokens(m) for m in reversed(messages) if isinstance(m, AIMessage)), 0)
-        if tokens < self.reset_at_tokens:
+        if tokens < self.reset_at_tokens or not self.may_reset():
             return None
         system = state.get("context_system")
         history = [*([system] if system else []), *map(trimmed, messages), HumanMessage(HANDOFF)]

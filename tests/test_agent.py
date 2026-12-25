@@ -386,3 +386,10 @@ def test_every_limit_comes_from_the_settings(tmp_path: Path, setting: dict[str, 
     model = ScriptedModel([call("list_files"), say("done")])  # its cost is unknown
     config = Config(harness=HarnessConfig(checks=[], reviewer=False, **setting))
     assert run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner()).status == status
+
+
+def test_a_full_context_at_the_step_limit_still_hands_off(tmp_path: Path) -> None:
+    model = ScriptedModel([used(call("list_files"), 1_000_000), say("note")])
+    config = Config(harness=HarnessConfig(checks=[], reviewer=False, max_steps=1))
+    result = run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner())
+    assert (result.status, result.answer) == ("reset", "note")

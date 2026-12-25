@@ -279,17 +279,22 @@ def run_session(
     if h.guides:
         research = spec.kind == "research"  # AGENTS.md is about code; the research guide is the answer format
         parts.append(Guides(text=RESEARCH_FORMAT) if research else Guides(ws.root, may_read=ws.contains))
-    if h.context_reset:  # before the limits: a fresh session gets its own
-        reset_at_tokens = int(h.context_tokens * h.reset_at)
-        parts.append(ContextReset(model, reset_at_tokens, call_record=partial(spending.record, model)))
-    parts.append(
-        Budget(
-            h.max_steps,
-            max_seconds=h.max_minutes * 60,
-            max_dollars=h.max_dollars,
-            spent=lambda: spending.dollars,
-        )
+    budget = Budget(
+        h.max_steps,
+        max_seconds=h.max_minutes * 60,
+        max_dollars=h.max_dollars,
+        spent=lambda: spending.dollars,
     )
+    if h.context_reset:  # before the limits: a fresh session gets its own steps and time, but no new dollars
+        parts.append(
+            ContextReset(
+                model,
+                int(h.context_tokens * h.reset_at),
+                call_record=partial(spending.record, model),
+                may_reset=lambda: budget.out_of_dollars() is None,
+            )
+        )
+    parts.append(budget)
     if h.reviewer:
         review_model = reviewer or model
         parts.append(

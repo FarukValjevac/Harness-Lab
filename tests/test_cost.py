@@ -243,6 +243,13 @@ def test_the_dollar_limit_covers_handoff_notes_and_every_session_of_a_feature(tm
     assert [status for status, _ in stops] == ["reset", "max_dollars"]
 
 
+def test_no_handoff_note_is_bought_once_the_dollar_limit_is_reached(tmp_path: Path) -> None:
+    worker = ScriptedModel([used(write("one"), 500_000), say("never asked")], name="m")  # $1 and a full context
+    summary, stops = limited_job(tmp_path, worker, ScriptedModel([]))
+    assert summary.failed == ["one"] and len(worker.calls) == 1
+    assert stops == [("max_dollars", "dollar limit of $1 reached ($1.0000 spent)")]
+
+
 def test_every_feature_gets_the_whole_dollar_limit(tmp_path: Path) -> None:
     script = [used(m, 200, 30_000) for i in ("one", "two") for m in (write(i), say("done"))]  # $0.6 per feature
     reviewer = ScriptedModel([used(APPROVE, 1)] * 2, name="judge")

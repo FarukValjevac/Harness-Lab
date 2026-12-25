@@ -9,6 +9,9 @@ from langgraph.runtime import Runtime
 
 from harness.parts.ending import NOT_ENDED, EndState, ending
 
+UNKNOWN_COST = "a call has an unknown cost"
+"""The end of the reason when the dollar cap cannot be kept, rather than reached."""
+
 
 class BudgetState(EndState):
     """What the run has used so far."""
@@ -57,10 +60,17 @@ class Budget(AgentMiddleware[BudgetState, Any, Any]):
             return ending("max_steps", f"step limit of {self.max_calls} reached")
         if self.max_seconds is not None and self.clock() - state["budget_started"] > self.max_seconds:
             return ending("timeout", f"time limit of {self.max_seconds:.0f}s reached")
-        if self.max_dollars is not None and self.spent is not None:
-            spent = self.spent()
-            if spent is None:
-                return ending("max_dollars", f"dollar limit of ${self.max_dollars:g}: a call has an unknown cost")
-            if spent >= self.max_dollars:
-                return ending("max_dollars", f"dollar limit of ${self.max_dollars:g} reached (${spent:.4f} spent)")
+        if reason := self.out_of_dollars():
+            return ending("max_dollars", reason)
         return {"budget_calls": calls + 1}
+
+    def out_of_dollars(self) -> str | None:
+        """Why the dollar cap allows no further call, or None if it does."""
+        if self.max_dollars is None or self.spent is None:
+            return None
+        spent = self.spent()
+        if spent is None:
+            return f"dollar limit of ${self.max_dollars:g}: {UNKNOWN_COST}"
+        if spent >= self.max_dollars:
+            return f"dollar limit of ${self.max_dollars:g} reached (${spent:.4f} spent)"
+        return None
