@@ -20,7 +20,11 @@ class BudgetState(EndState):
 class Budget(AgentMiddleware[BudgetState, Any, Any]):
     """Ends the run cleanly, before the next model call, once a cap is reached.
 
-    The state then says why: `status` is "max_steps" or "timeout", and `reason` names the cap.
+    The state then says why: `status` is "max_steps", "timeout" or "max_dollars", and `reason` names the cap.
+
+    Calls and time count per run, and only the agent's own calls. `spent()` returns the dollars used so far, so it
+    decides what the dollar cap covers: a reviewer's calls and earlier runs too, if it counts them. It returns None
+    when it cannot tell because the cost of a call is unknown. That ends the run as well: such a cap cannot be kept.
     """
 
     state_schema = BudgetState
@@ -30,11 +34,17 @@ class Budget(AgentMiddleware[BudgetState, Any, Any]):
         max_calls: int | None = None,
         *,
         max_seconds: float | None = None,
+        max_dollars: float | None = None,
+        spent: Callable[[], float | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__()
+        if max_dollars is not None and spent is None:
+            raise ValueError("max_dollars needs `spent`, which tells what the calls have cost")
         self.max_calls = max_calls
         self.max_seconds = max_seconds
+        self.max_dollars = max_dollars
+        self.spent = spent
         self.clock = clock
 
     def before_agent(self, state: BudgetState, runtime: Runtime[Any]) -> dict[str, Any] | None:
@@ -47,4 +57,10 @@ class Budget(AgentMiddleware[BudgetState, Any, Any]):
             return ending("max_steps", f"step limit of {self.max_calls} reached")
         if self.max_seconds is not None and self.clock() - state["budget_started"] > self.max_seconds:
             return ending("timeout", f"time limit of {self.max_seconds:.0f}s reached")
+        if self.max_dollars is not None and self.spent is not None:
+            spent = self.spent()
+            if spent is None:
+                return ending("max_dollars", f"dollar limit of ${self.max_dollars:g}: a call has an unknown cost")
+            if spent >= self.max_dollars:
+                return ending("max_dollars", f"dollar limit of ${self.max_dollars:g} reached (${spent:.4f} spent)")
         return {"budget_calls": calls + 1}

@@ -1,4 +1,4 @@
-"""What a model call used and cost: the tokens and dollars of one reply. The only place a cost is computed."""
+"""What model calls used and cost, in tokens and dollars. The only place a cost is computed."""
 
 from collections.abc import Mapping
 from typing import Any
@@ -7,6 +7,22 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 
 from harness.config import Price
+
+
+class Spending:
+    """Records model calls and adds up what they cost."""
+
+    def __init__(self, prices: Mapping[str, Price] = {}) -> None:
+        self.prices = prices
+        self.dollars: float | None = 0.0
+        """None once a call of unknown cost was made: then the sum is not known either."""
+
+    def record(self, model: BaseChatModel, reply: AIMessage) -> dict[str, Any]:
+        """The call for the trace, see `call_record`."""
+        call = call_record(model, reply, self.prices)
+        if self.dollars is not None:
+            self.dollars = None if call["cost"] is None else self.dollars + call["cost"]
+        return call
 
 
 def call_record(model: BaseChatModel, reply: AIMessage, prices: Mapping[str, Price]) -> dict[str, Any]:

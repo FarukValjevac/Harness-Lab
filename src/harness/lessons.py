@@ -68,7 +68,7 @@ def classify(record: dict[str, Any]) -> tuple[str, str] | None:
         return "review-reject", "; ".join(record["reasons"])[:200]
     if event == "stuck":
         return "stuck", f"repeated a failing call {record['repeats']} times"
-    if event == "stop" and record["status"] in ("max_steps", "timeout"):
+    if event == "stop" and record["status"] in ("max_steps", "timeout", "max_dollars"):
         return "step-limit", record["reason"]
     return None
 

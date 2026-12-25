@@ -368,3 +368,14 @@ def test_research_guide_is_the_answer_format_not_the_code_map(tmp_path: Path) ->
     system = model.calls[0][0]["content"]
     assert system.startswith("You are a careful researcher") and "Sources:\n[1]" in system
     assert "- src/: code" not in system
+
+
+@pytest.mark.parametrize(
+    ("setting", "status"),
+    [({"max_steps": 1}, "max_steps"), ({"max_minutes": 1e-9}, "timeout"), ({"max_dollars": 1}, "max_dollars")],
+    ids=["steps", "minutes", "dollars"],
+)
+def test_every_limit_comes_from_the_settings(tmp_path: Path, setting: dict[str, Any], status: str) -> None:
+    model = ScriptedModel([call("list_files"), say("done")])  # its cost is unknown
+    config = Config(harness=HarnessConfig(checks=[], reviewer=False, **setting))
+    assert run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner()).status == status

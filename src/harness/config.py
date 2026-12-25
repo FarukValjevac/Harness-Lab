@@ -115,6 +115,8 @@ class HarnessConfig(Strict):
     """Give each session the progress notes and recent commits of earlier sessions."""
     max_steps: int = 40
     max_minutes: float = 15.0
+    max_dollars: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
+    """Limit per feature, over all its sessions and every model's calls. None: no limit."""
     context_reset: bool = True
     """Start a fresh session with a handoff note before the context window overflows."""
     context_tokens: int = 8192

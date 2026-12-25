@@ -44,6 +44,12 @@ def runs(tmp_path: Path) -> list[Path]:
     ]
 
 
+@pytest.mark.parametrize("status", ["max_steps", "timeout", "max_dollars"])
+def test_every_limit_counts_as_the_same_failure(tmp_path: Path, status: str) -> None:
+    report = analyse([trace(tmp_path, "one", [("stop", {"status": status, "reason": "limit"})])])
+    assert report.counts() == {"step-limit": 1}
+
+
 def test_failures_are_classified_once_per_run(tmp_path: Path) -> None:
     report = analyse(runs(tmp_path))
     assert report.runs == 2 and report.failed_runs == 1

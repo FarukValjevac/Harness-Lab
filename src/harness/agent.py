@@ -4,7 +4,7 @@ Everything that makes the agent *reliable* plugs in here: through the middleware
 (what happened?).
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Literal
@@ -24,8 +24,8 @@ from langgraph.config import get_config
 from langgraph.runtime import Runtime
 
 from harness.checks import standard_checks
-from harness.config import Config, Price
-from harness.cost import call_record
+from harness.config import Config
+from harness.cost import Spending
 from harness.models import RateLimited
 from harness.parts import (
     Budget,
@@ -49,7 +49,7 @@ from harness.tools.files import Workspace, file_tools
 from harness.tools.shell import Runner, command_tool, make_runner
 from harness.tools.web import PageCache, web_tools
 
-Status = Literal["done", "max_steps", "timeout", "model_error", "rate_limited", "reset"]
+Status = Literal["done", "max_steps", "timeout", "max_dollars", "model_error", "rate_limited", "reset"]
 
 Emit = Callable[[str, dict[str, Any]], None]
 
@@ -78,10 +78,10 @@ Hook = dict[str, Any] | None
 class Trace(AgentMiddleware[Any, Any, Any]):
     """Reports every model reply and tool result."""
 
-    def __init__(self, emit: Emit, prices: Mapping[str, Price]) -> None:
+    def __init__(self, emit: Emit, spending: Spending) -> None:
         super().__init__()
         self.emit = emit
-        self.prices = prices
+        self.spending = spending
 
     def wrap_model_call(
         self, request: ModelRequest[Any], handler: Callable[[ModelRequest[Any]], ModelResponse[Any]]
@@ -97,7 +97,7 @@ class Trace(AgentMiddleware[Any, Any, Any]):
                 "tool_calls": len(reply.tool_calls),
                 "prompt_tokens": prompt_tokens(reply),
                 "completion_tokens": reply.usage_metadata["output_tokens"] if reply.usage_metadata else 0,
-                "call": call_record(request.model, reply, self.prices),
+                "call": self.spending.record(request.model, reply),
             },
         )
         return response
@@ -204,13 +204,16 @@ def run_agent(
     system: str,
     parts: Sequence[AgentMiddleware[Any, Any, Any]] = (),
     emit: Emit = _ignore,
-    prices: Mapping[str, Price] = {},
+    spending: Spending | None = None,
 ) -> RunResult:
-    """Run the agent until it gives a final answer that every one of the `parts` accepts, or until one ends the run."""
+    """Run the agent until it gives a final answer that every one of the `parts` accepts, or until one ends the run.
+
+    `spending` records the agent's own calls.
+    """
     # `before_model` runs in this order and `after_model` in reverse; around a model or tool call, the first one is
     # the outermost
     middleware: list[AgentMiddleware[Any, Any, Any]] = [
-        Trace(emit, prices),
+        Trace(emit, spending or Spending()),
         LoopBreaker(),
         TrimHistory(),
         ToolErrors(),
@@ -255,18 +258,31 @@ def run_session(
     web_client: httpx.Client | None = None,
     extra_context: str = "",
     emit: Emit = _ignore,
+    spending: Spending | None = None,
 ) -> RunResult:
-    """Work on one task in the workspace, with the parts that the config switches on."""
+    """Work on one task in the workspace, with the parts that the config switches on.
+
+    `spending` counts every model call toward the dollar limit: the worker's, the reviewer's and that for a handoff
+    note. Sessions that share a limit share it.
+    """
     h = config.harness
+    spending = spending or Spending(config.prices)
     tools: list[StructuredTool]
     parts: list[AgentMiddleware[Any, Any, Any]] = []
     if h.guides:
         research = spec.kind == "research"  # AGENTS.md is about code; the research guide is the answer format
         parts.append(Guides(text=RESEARCH_FORMAT) if research else Guides(ws.root, may_read=ws.contains))
     if h.context_reset:  # before the limits: a fresh session gets its own
-        record = partial(call_record, model, prices=config.prices)
-        parts.append(ContextReset(model, int(h.context_tokens * h.reset_at), call_record=record))
-    parts.append(Budget(h.max_steps, max_seconds=h.max_minutes * 60))
+        reset_at_tokens = int(h.context_tokens * h.reset_at)
+        parts.append(ContextReset(model, reset_at_tokens, call_record=partial(spending.record, model)))
+    parts.append(
+        Budget(
+            h.max_steps,
+            max_seconds=h.max_minutes * 60,
+            max_dollars=h.max_dollars,
+            spent=lambda: spending.dollars,
+        )
+    )
     if h.reviewer:
         review_model = reviewer or model
         parts.append(
@@ -276,7 +292,7 @@ def run_session(
                 kind=spec.kind,
                 work=lambda answer: answer if spec.kind == "research" else workspace_diff(ws),
                 rounds=h.review_rounds,
-                call_record=partial(call_record, review_model, prices=config.prices),
+                call_record=partial(spending.record, review_model),
             )
         )
     # the last part judges an answer first: the cheap, deterministic checks before the reviewer
@@ -299,5 +315,5 @@ def run_session(
         system=ROLES[spec.kind],
         parts=parts,
         emit=emit,
-        prices=config.prices,
+        spending=spending,
     )

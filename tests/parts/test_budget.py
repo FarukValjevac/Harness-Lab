@@ -1,6 +1,7 @@
 import asyncio
 from typing import Any
 
+import pytest
 from langchain.agents import create_agent
 from langchain.tools import tool
 from langchain_core.messages import HumanMessage
@@ -38,6 +39,27 @@ def test_stops_at_the_time_limit() -> None:
     result = running.invoke(GO, THREAD)
     assert (result["status"], result["reason"]) == ("timeout", "time limit of 10s reached")
     assert len(model.calls) == 2
+
+
+def test_stops_at_the_dollar_cap() -> None:
+    model = ScriptedModel([call("look")] * 20)
+    budget = Budget(max_dollars=0.5, spent=lambda: 0.25 * len(model.calls))
+    result = create_agent(model, [look], middleware=[budget]).invoke({"messages": [HumanMessage("go")]})
+    assert (result["status"], result["reason"]) == ("max_dollars", "dollar limit of $0.5 reached ($0.5000 spent)")
+    assert len(model.calls) == 2
+
+
+def test_an_unknown_cost_ends_the_run_instead_of_counting_as_free() -> None:
+    model = ScriptedModel([call("look")] * 20)
+    budget = Budget(max_dollars=0.5, spent=lambda: None if model.calls else 0.0)
+    result = create_agent(model, [look], middleware=[budget]).invoke({"messages": [HumanMessage("go")]})
+    assert (result["status"], result["reason"]) == ("max_dollars", "dollar limit of $0.5: a call has an unknown cost")
+    assert len(model.calls) == 1
+
+
+def test_a_dollar_cap_needs_to_know_what_was_spent() -> None:
+    with pytest.raises(ValueError, match="spent"):
+        Budget(max_dollars=1)
 
 
 def test_an_answer_within_the_caps_is_not_an_early_end() -> None:

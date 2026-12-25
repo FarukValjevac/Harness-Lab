@@ -14,6 +14,7 @@ from pydantic import BaseModel, TypeAdapter
 
 from harness.agent import Emit, RunResult, run_session
 from harness.config import Config
+from harness.cost import Spending
 from harness.parts.check_gate import CHECKS_FAILED
 from harness.repo import (
     KEEP_OUT_OF_NESTED,
@@ -139,11 +140,21 @@ def run_job(
     """
     ws = Workspace(job.root)
     summary = JobSummary()
-    resets = 0
+    resets, spending = 0, Spending(config.prices)
     while (feature := job.next_open()) is not None:
         emit("feature", {"id": feature.id, "goal": feature.goal})
         context = memory_context(job) if config.harness.memory else ""
-        result = session(feature, ws, config, model, reviewer=reviewer, runner=runner, extra_context=context, emit=emit)
+        result = session(
+            feature,
+            ws,
+            config,
+            model,
+            reviewer=reviewer,
+            runner=runner,
+            extra_context=context,
+            emit=emit,
+            spending=spending,
+        )
         if result.status == "rate_limited":  # not the agent's fault: no attempt counted, resume later
             discard_changes(job.root)
             job.note(feature.id, "paused (rate limit)", f"{result.reason}\nResume the job later with --resume.")
@@ -163,7 +174,7 @@ def run_job(
                 f"{result.answer}\n\n{facts}",
             )
             continue
-        resets = 0
+        resets, spending = 0, Spending(config.prices)  # the limits are per feature
         passed = result.ok
         if passed and feature.kind == "research":
             save_research(job, feature, result.answer)  # first, so a feature only passes with its answer saved
