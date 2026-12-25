@@ -90,15 +90,16 @@ class DockerRunner:
         """Docker options that make the files a command writes belong to the user of the harness.
 
         On Linux they would belong to root, and the harness could not discard them after a failed attempt. Where Docker
-        maps the container's users to others of the host, its root is the right one or no user is.
+        maps the container's users to others of the host, its root is the right one or no user is. A program that does
+        not answer `docker info` as Docker does, like Podman, may map them too, so it keeps root as well.
         """
-        info = subprocess.run(
-            ["docker", "info", "--format", "{{json .SecurityOptions}}"], capture_output=True, text=True
-        )
-        if info.returncode != 0 or "rootless" in info.stdout or "userns" in info.stdout:
+        question = "{{.OperatingSystem}} {{json .SecurityOptions}}"
+        info = subprocess.run(["docker", "info", "--format", question], capture_output=True, text=True)
+        if info.returncode != 0 or any(sign in info.stdout for sign in ("Docker Desktop", "rootless", "userns")):
             return []
-        # that user has no home in the image
-        return ["--user", f"{os.getuid()}:{os.getgid()}", "--env", "HOME=/tmp"]
+        # the image has no name and no home for that user, and an earlier version may have left ruff's cache to root
+        environment = ("USER=harness", "HOME=/tmp", "RUFF_CACHE_DIR=/tmp/ruff")
+        return ["--user", f"{os.getuid()}:{os.getgid()}", *(part for value in environment for part in ("--env", value))]
 
     def ensure_image(self) -> None:
         if self._image_ready:

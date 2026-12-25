@@ -157,6 +157,22 @@ def test_a_failed_attempt_with_files_from_the_sandbox_can_be_discarded(tmp_path:
     assert not (tmp_path / "pkg").exists()
 
 
+@pytest.mark.docker
+@pytest.mark.skipif(not docker_available(), reason="Docker is not running")
+def test_a_workspace_with_caches_of_root_still_passes_the_checks(tmp_path: Path) -> None:
+    (tmp_path / "test_ok.py").write_text("def test_ok() -> None:\n    assert True\n")
+    runner = DockerRunner(SandboxConfig())
+    runner.ensure_image()
+    as_root = "ruff check . && mypy . && pytest -q"
+    mount = f"{tmp_path}:/workspace"
+    subprocess.run(
+        ["docker", "run", "--rm", "-v", mount, "-w", "/workspace", runner.config.image, "sh", "-c", as_root], check=True
+    )
+    for argv in (["ruff", "check", "."], ["mypy", "."], ["pytest", "-q"]):
+        result = runner.run(argv, tmp_path, 60)
+        assert result.exit_code == 0, result.output
+
+
 @pytest.fixture
 def docker_calls(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     seen: list[list[str]] = []
@@ -179,17 +195,25 @@ def test_docker_mounts_the_absolute_workspace_path(
 
 
 @pytest.mark.parametrize(
-    ("options", "mapped"),
-    [('["name=seccomp,profile=builtin"]', False), ('["name=rootless"]', True), ('["name=userns"]', True)],
+    ("answer", "mapped"),
+    [
+        ('Ubuntu 24.04.1 LTS ["name=seccomp,profile=builtin"]', False),
+        ('Ubuntu 24.04.1 LTS ["name=rootless"]', True),
+        ('Ubuntu 24.04.1 LTS ["name=userns"]', True),
+        ('Docker Desktop ["name=seccomp,profile=unconfined"]', True),
+        (None, True),
+    ],
 )
 def test_files_from_the_sandbox_belong_to_the_user_of_the_harness(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: str, mapped: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str | None, mapped: bool
 ) -> None:
     seen: list[list[str]] = []
 
     def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         seen.append(argv)
-        return subprocess.CompletedProcess(argv, 0, options if argv[1] == "info" else "", "")
+        if argv[1] != "info":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, int(answer is None), answer or "", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     runner = DockerRunner(SandboxConfig())
