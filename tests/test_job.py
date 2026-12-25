@@ -33,6 +33,7 @@ from harness.repo import (
     STATE_DIR,
     JobError,
     NotDiscardedError,
+    changed_paths,
     commit,
     discard_changes,
     git,
@@ -581,6 +582,36 @@ def test_a_feature_gets_a_new_session_without_the_work_as_it_was(
     stop_before_the_commit(job, work)
     later(job.root)
     assert sessions_on_resume(job) == ["one", "two"]
+
+
+def test_what_a_person_adds_between_two_stops_is_not_the_work(job: Job) -> None:
+    stop_before_the_commit(job, write_one)
+    add_mine(job.root)
+    stop_before_the_commit(job, nothing)
+    (job.root / "mine.txt").unlink()
+    assert sessions_on_resume(job) == ["two"]
+
+
+def test_each_feature_has_its_own_finished_work(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    def session(feature: TaskSpec, *args: Any, **kwargs: Any) -> RunResult:
+        (job.root / f"{feature.id}.py").write_text("x = 1\n")
+        return DONE
+
+    stop_before_the_commit(job, write_one)
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        stop_at(patch, "finish", 1, ends=False)
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=Workers(job)).passed == ["one", "two"]
+
+
+@pytest.mark.parametrize("planted", [0, 1])
+def test_a_saved_commit_is_never_read_as_an_option(job: Job, tmp_path: Path, planted: int) -> None:
+    file = tmp_path / "mine.txt"
+    file.write_text("mine")
+    names = ["HEAD", "HEAD"]
+    names[planted] = f"--output={file}"
+    assert changed_paths(job.root, *names) is None
+    assert file.read_text() == "mine"
 
 
 @pytest.mark.parametrize("thrown_away", [False, True])

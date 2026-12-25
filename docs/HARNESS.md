@@ -70,8 +70,9 @@ handoffs, the dollars spent, and how the last session ended, with its answer, bu
 - A session that was stopped runs again as the same attempt and finds its work so far in the workspace.
 - Work that is finished is committed and marked as passed without another session, if every file the session changed is
   still as it left it, committed or not. Other files do not matter, but new ones go into the same commit. If you threw
-  the work away or changed it, the feature gets a new session. A job that stops with finished work stages it, as the
-  commit would.
+  the work away or changed it, the feature gets a new session. The same happens when the session made a file that
+  changes whenever the code runs, such as a `.coverage` that no `.gitignore` names. A job that stops with finished
+  work stages it, as the commit would.
 - The harness does not know how the finished work looked after a kill, with a full disk, if git could not add every
   file, or once git has cleaned up its record of it, by default not before two weeks. Then any change since the session
   started counts as the work, committed or not.

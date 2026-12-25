@@ -145,7 +145,7 @@ def work_tree(root: Path) -> str:
 def changed_paths(root: Path, old: str, new: str) -> set[str] | None:
     """What differs between two commits or trees, a renamed file under both names. None: git does not have both."""
     options = ("-r", "--no-renames", "--name-only", "-z", KEEP_OUT_OF_NESTED)
-    listed = git(root, "diff-tree", *options, old, new, "--", *ALL_BUT_STATE)
+    listed = git(root, "diff-tree", *options, "--end-of-options", old, new, "--", *ALL_BUT_STATE)
     return set(listed.stdout.split("\0")) - {""} if listed.returncode == 0 else None
 
 
