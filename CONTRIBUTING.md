@@ -120,7 +120,7 @@ A result from one run per task is a signal, not a finding. Say how many repeats 
   maintainer's agents merge it once it has been reviewed (the version and the changelog match what was merged) and CI
   is green. The merge creates the tag and the GitHub release; nobody pushes a tag by hand.
 - Dependabot's monthly pull requests are squash merged automatically once CI passes
-  (`.github/workflows/dependabot-auto-merge.yml`).
+  (`.github/workflows/auto-merge.yml`).
 - Pull requests are squash merged: your commits become one commit on `main`, titled with the pull request's title,
   so give the pull request a prefixed title.
 
