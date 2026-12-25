@@ -4,35 +4,33 @@
 [![Release](https://img.shields.io/github/v/release/FarukValjevac/Harness-Lab)](https://github.com/FarukValjevac/Harness-Lab/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A small, readable agent harness that makes a free local model do real work, and measures how much each part of the harness helps.
+A small, readable agent harness that lets a model do real work, from a free local 3B model to Claude, measures how much each part of the harness helps, and can improve itself while a person keeps control.
 
 **The result so far (WIP, work in progress):** in an early, small run, the same free 3B model passed **0 of 4** tasks on its own and **4 of 4** inside the harness. Later runs don't confirm this yet, and tests with harder tasks are under way ([results](#results)).
 
 > **Agent = model + harness.** The model writes the code. The harness decides what the model sees, what it may do, how its work is checked, and what happens when it goes wrong. This repository is about the harness.
 
-Everything runs on your own machine with free tools: a 3B coding model in [Ollama](https://ollama.com), a Docker sandbox, plain Python. No API keys needed (free hosted APIs are optional, see [Models](#models)), an agent loop on LangChain's `create_agent`, about 3,000 lines you can read in an afternoon.
+By default everything runs on your own machine with free tools and no API key: a 3B coding model in [Ollama](https://ollama.com), a Docker sandbox, plain Python. A model from Anthropic, OpenRouter or any OpenAI-compatible server is a change of a few lines ([Models](#models)). The agent loop is LangChain's `create_agent`, and a job is a LangGraph graph that resumes where it stopped.
 
 ## Why
 
-harness-lab is a **proof of concept**. I wanted to see harness engineering work, not just read about it: can its ideas be built small, run for free on an ordinary laptop, and be checked by anyone?
+harness-lab is a **proof of concept**. I wanted to see harness engineering work, not just read about it: can its ideas be built small, run for free on an ordinary laptop, and be checked by anyone? v1 asked whether a harness helps a weak model at all. v2 asks whether it still matters when the model is strong, which parts do, and whether the harness can improve itself safely.
 
-**Why a 3B model.** On purpose. A strong model hides the problems a harness exists to solve. A 3B model guesses file contents, repeats the same failing edit and calls the job done when it isn't, so every part of the harness has visible work to do, and every fix shows up in the traces.
+**Why start with a 3B model.** On purpose. A strong model hides the problems a harness exists to solve. A 3B model guesses file contents, repeats the same failing edit and calls the job done when it isn't, so every part of the harness has visible work to do, and every fix shows up in the traces.
 
 **Why it matters for top-tier models.** The harness doesn't depend on the model's size. It depends on clear rules, checks the agent can't skip, and someone reading the traces. Stronger models fail less often, but they take on far bigger jobs, where a mistake costs more and is just as invisible in the model's own answer. Done right, the same approach around a top-tier model is where the real leverage is.
 
 The [evals](#results) compare the bare model with the full harness, and with the full harness minus one part at a time, on the same tasks.
 
-## What's next: v2
+## What is in it
 
-v1 showed that a harness makes a weak model do real work. v2 asks the next two questions: does the harness still matter when the model is strong, and which parts? And can the harness improve itself, safely? **v2 is in progress.** The first pieces are in the code: the agent runs on LangChain's `create_agent`, `harness.models` builds a chat model for each role, and `harness.parts` holds the first parts as middleware ([example](examples/drop_in.py)). The plan:
+- **Any model, one per role.** The worker, the reviewer, the screener, the judge and the improver can each have their own, local or hosted.
+- **Parts you can reuse.** Guides, checks, reviewer, citations, loop breaker, context reset, budget and more are [LangChain middleware](#the-parts-in-your-own-agent) that you can drop into your own agent.
+- **Long jobs that hold up.** Each feature gets a fresh worker, a failed one is tried again from a clean start and then left for a person, and an interrupted job goes on where it stopped.
+- **Evals with noise and cost.** Every part can be switched off and measured, over repeated runs, on v1's 12 easy tasks or on harder ones about Lumen Collective, an invented solar cooperative with its own rulebook ([how they were made](DATA.md)).
+- **Self-improvement behind a fence.** A model proposes changes, a person approves each one, and a fixed rule keeps or drops it ([more](#self-improvement)).
 
-- **Any model, one per role.** Claude, OpenRouter or a free local model, chosen for the worker, the reviewer, the judge, the screener and the improver. Built on LangChain and LangGraph.
-- **Parts you can reuse.** Guides, checks, reviewer, citations, loop breaker, context reset, budget and screener as LangChain middleware you can drop into your own agent.
-- **Long jobs that hold up.** A fresh worker per feature, failures handled in layers, and jobs that resume where they stopped.
-- **Tasks no model has seen.** About 30 hard tasks on Lumen Collective, an invented solar cooperative with its own rulebook, next to v1's tasks kept as they are. Results with cost, time and noise, from a 3B model up to Opus.
-- **Self-improvement behind a fence.** An improver proposes better configurations, better recipes for improving, and changes to the harness's own code. A person approves every proposal, a fixed rule keeps or rolls it back on held-out scores, and the improver can never change how it is judged.
-
-Read the [spec](docs/V2_SPEC.md) and the [plan](docs/PLAN_V2.md), or pick up an issue from the [user stories](https://github.com/FarukValjevac/Harness-Lab/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22User%20Story%22). v1 stays available as the [`v1.3.0` release](https://github.com/FarukValjevac/Harness-Lab/releases/tag/v1.3.0), the last framework-free version.
+How v2 was planned: the [spec](docs/V2_SPEC.md) and the [plan](docs/PLAN_V2.md). v1 stays available as the [`v1.3.0` release](https://github.com/FarukValjevac/Harness-Lab/releases/tag/v1.3.0), the last version without a framework.
 
 ## How it works
 
@@ -58,37 +56,64 @@ measure what each one adds. What each part does and where its code is: [docs/HAR
 
 ## Quickstart
 
-On a Mac with [Homebrew](https://brew.sh) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) running:
+You need [uv](https://docs.astral.sh/uv/), [Docker](https://www.docker.com/products/docker-desktop/) running for the sandbox, and a model: a free local one, or an API key.
+
+<details open>
+<summary><b>On a Mac</b>, with <a href="https://brew.sh">Homebrew</a> and Docker Desktop</summary>
 
 ```sh
-brew install uv ollama
-brew services start ollama
+brew install uv
+brew install ollama && brew services start ollama   # only for a local model
 ```
 
-On Linux with systemd, tested on Ubuntu 24.04:
+</details>
+
+<details>
+<summary><b>On Linux with systemd</b>, tested on Ubuntu 24.04</summary>
 
 ```sh
 curl -LsSf https://astral.sh/uv/install.sh | sh
-curl -fsSL https://ollama.com/install.sh | sh   # also starts Ollama as a service
+curl -fsSL https://ollama.com/install.sh | sh   # only for a local model; also starts Ollama as a service
 curl -fsSL https://get.docker.com | sh          # Docker Engine, unless you have it
 sudo usermod -aG docker "$USER"                 # then log out and in again
 ```
 
+</details>
+
 Then, on both:
 
 ```sh
-ollama pull qwen2.5-coder:3b          # about 2 GB
-
 git clone https://github.com/FarukValjevac/Harness-Lab.git
 cd Harness-Lab
-ollama create harness-coder -f Modelfile   # adds the 8192-token context window, see Modelfile
 uv sync
-uv run harness ping                   # checks the model answers and can call tools
 ```
 
-Run the agent on a copy of the practice project:
+**Choose the model:**
+
+- **Local, with Ollama.** Free, and nothing leaves your machine. This is what `harness.toml` names already:
+
+  ```sh
+  ollama pull qwen2.5-coder:3b               # about 2 GB
+  ollama create harness-coder -f Modelfile   # adds the 8192-token context window, see Modelfile
+  ```
+
+- **Anthropic.** Put the key into the environment with `export ANTHROPIC_API_KEY=...`, replace the `[models.worker]` table in `harness.toml`, and raise `context_tokens` in its `[harness]` table to `100000`:
+
+  ```toml
+  [models.worker]
+  provider = "anthropic"
+  model = "claude-haiku-5-5"
+  max_tokens = 16000        # the model's thinking counts too
+  ```
+
+- **OpenRouter.** The same with `export OPENROUTER_API_KEY=...`, `provider = "openrouter"` and the id of a model that can call tools. Set `context_tokens` to what the model can read at once, or less.
+
+Hosted models cost money, unless the provider says otherwise: [docs/MODELS.md](docs/MODELS.md) says how to set a spending limit.
+
+**Check it, then run the agent** on a copy of the practice project:
 
 ```sh
+uv run harness ping                       # the model answers and can call tools
 cp -r practice/easy/workspace /tmp/textkit
 uv run harness run /tmp/textkit --task practice/easy/tasks/slugify.toml
 uv run harness trace runs/<the new run>   # open the printed HTML file in a browser
@@ -114,15 +139,39 @@ The first command in the sandbox builds a small Docker image with pytest, ruff, 
 
 ## Models
 
-Local Ollama is the default. The `[models.worker]` table in `harness.toml` can also name a model from Anthropic,
-OpenRouter or any OpenAI-compatible server, and a `[models.reviewer]` table gives the reviewer its own model. To try a
-model without changing the file:
+Each role has a table in `harness.toml`: `[models.worker]` does the work, and a reviewer, screener, judge or improver without a table of its own uses the worker's model. To try another worker without changing the file:
 
 ```sh
 HARNESS_PROVIDER=openrouter HARNESS_MODEL=<model id> OPENROUTER_API_KEY=... uv run harness ping
 ```
 
 Providers, roles, context windows and rate limits: [docs/MODELS.md](docs/MODELS.md).
+
+## The parts in your own agent
+
+Every part in [`harness.parts`](src/harness/parts) is ordinary LangChain middleware and needs nothing else from harness-lab:
+
+```python
+from langchain.agents import create_agent
+from harness.parts import Budget, LoopBreaker, ToolErrors
+
+agent = create_agent(model, tools=tools, middleware=[LoopBreaker(), Budget(max_calls=10), ToolErrors()])
+```
+
+[`examples/drop_in.py`](examples/drop_in.py) is a complete agent with them. What each part does: [docs/HARNESS.md](docs/HARNESS.md).
+
+## Self-improvement
+
+**Work in progress:** the commands work, but no real round has shown yet that it makes the harness better.
+
+`harness improve` runs one round. The `improver` model reads the failed runs of the hard tasks and proposes a change to the settings, to the worker's rules or, with `--level code`, to the code of the parts. What keeps it safe:
+
+- **A person decides.** Nothing is tried before you approve it, and a reason you give with a rejection goes back to the improver.
+- **Code judges.** An approved change is measured on held-out tasks, of which the improver only sees averages. A fixed rule keeps it or rolls it back.
+- **A fence.** The tasks, the graders, the evals, the sandbox and the rule itself are paths that no proposal may change ([`improve.toml`](improve.toml)).
+- **A limit** on what a round may spend.
+
+A version that is kept becomes a folder in [`versions/`](versions). Changed code becomes a local branch, and nothing is pushed. How a round works: [docs/HARNESS.md](docs/HARNESS.md#rounds-of-improvement).
 
 ## Tracing to Langfuse
 
@@ -197,8 +246,6 @@ uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest
 ```
 
 Tests use a scripted fake model and never call a real model or the network. Docker tests are skipped when Docker is not running.
-
-[`examples/drop_in.py`](examples/drop_in.py) shows the parts in `harness.parts` as plain LangChain middleware in a `create_agent` of your own: no other harness-lab code needed.
 
 Releases are made by release-please from the commit prefixes; see [`CHANGELOG.md`](CHANGELOG.md).
 
