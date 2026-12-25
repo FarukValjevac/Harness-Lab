@@ -19,10 +19,13 @@ jobs:
           brew install docker colima
           colima start --cpu 3 --memory 6 --mount "$HOME:w"
           docker run --rm hello-world | head -3
-      - name: Install
+      - uses: astral-sh/setup-uv@v7
+      - if: matrix.model == 'ollama'
+        name: Ollama, not from Homebrew, which would compile it here for an hour
         run: |
-          brew install uv
-          if [ ${{ matrix.model }} = ollama ]; then brew install ollama && brew services start ollama; fi
+          mkdir -p "$HOME/ollama" && curl -fsSL https://github.com/ollama/ollama/releases/latest/download/ollama-darwin.tgz | tar xz -C "$HOME/ollama"
+          echo "$HOME/ollama" >> "$GITHUB_PATH"
+          nohup "$HOME/ollama/ollama" serve > "$HOME/ollama.log" 2>&1 &
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
