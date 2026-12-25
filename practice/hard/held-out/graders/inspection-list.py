@@ -4,7 +4,6 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-
 from lumen.inspections import last_inspections
 
 ROOT = Path(__file__).parent.parent
@@ -32,9 +31,7 @@ def test_the_import_rules_know_the_new_module() -> None:
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(
-        r"^\|[^|]*\| `inspections` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
-    )
+    assert re.search(r"^\|[^|]*\| `inspections` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
 
 
 def test_it_has_its_own_test_file() -> None:

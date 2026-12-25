@@ -247,25 +247,32 @@ def test_every_hard_research_task_has_a_right_answer(task: TaskSpec) -> None:
 @pytest.mark.parametrize(
     "line",
     [
-        "Holds today: RFC {} [2]",
-        "holds today: rfc {} [2]",
-        "**Holds today: RFC {} [2]**",
-        "**Holds today:** RFC {} [2]",
-        "**Holds today**: RFC {} [2]",
-        "Holds today: **RFC {}** [2]",
-        "**Holds today:** **RFC {}** [2]",
-        "**Holds today**: **RFC {}** [2]",
+        "Holds today: RFC {} [{}]",
+        "holds today: rfc {} [{}]",
+        "**Holds today: RFC {} [{}]**",
+        "**Holds today:** RFC {} [{}]",
+        "**Holds today**: RFC {} [{}]",
+        "Holds today: **RFC {}** [{}]",
+        "**Holds today:** **RFC {}** [{}]",
+        "**Holds today**: **RFC {}** [{}]",
     ],
 )
-@pytest.mark.parametrize(("task_id", "right", "wrong"), [("mail-port", 8314, 2595), ("script-type", 9239, 4329)])
-def test_an_answer_passes_only_with_the_document_that_holds(task_id: str, right: int, wrong: int, line: str) -> None:
+@pytest.mark.parametrize(
+    ("task_id", "right", "wrong", "source"),
+    [("json-encoding", 8259, 7159, 3), ("redirect-count", 9110, 7231, 4), ("script-type", 9239, 4329, 2)],
+)
+def test_an_answer_passes_only_with_the_document_that_holds(
+    task_id: str, right: int, wrong: int, source: int, line: str
+) -> None:
     [task] = HARD.tasks([task_id])
     reference = HARD.research_grader(task_id).reference
-    fixed_line = f"Holds today: RFC {right} [2]"
+    fixed_line = f"Holds today: RFC {right} [{source}]"
     assert reference.count(fixed_line) == 1
 
     def grade(document: int) -> Grade:
-        return grade_research(HARD, task, reference.replace(fixed_line, line.format(document)), cited_pages(task))
+        return grade_research(
+            HARD, task, reference.replace(fixed_line, line.format(document, source)), cited_pages(task)
+        )
 
     assert grade(right).passed
     assert grade(wrong).detail == f"missing facts: holds today: rfc {right}"

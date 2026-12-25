@@ -38,9 +38,7 @@ DAY = date(2026, 3, 3)
 
 
 def test_the_first_reading_of_the_day_fills_the_slots_before_it() -> None:
-    readings = [
-        Reading("ada", at(DAY, slot), 0, used) for slot, used in ((9, 70), (2, 50), (5, 60))
-    ]
+    readings = [Reading("ada", at(DAY, slot), 0, used) for slot, used in ((9, 70), (2, 50), (5, 60))]
     nets = MeterBook([member("ada")], readings).day_of("ada", DAY)
     assert [net.need for net in nets[:10]] == [50] * 5 + [60] * 4 + [70]
 
@@ -142,7 +140,11 @@ def test_the_members_suite_notices_bug_1(tmp_path: Path) -> None:
 
 def test_the_billing_suite_notices_bug_1(tmp_path: Path) -> None:
     bug = """Bill.due = property(
-    lambda self: self.balance if self.month.is_december or self.member.leaves_in(self.month) or self.balance > COLLECTED_FROM else 0
+    lambda self: (
+        self.balance
+        if self.month.is_december or self.member.leaves_in(self.month) or self.balance > COLLECTED_FROM
+        else 0
+    )
 )
 """
     assert suite_notices(tmp_path, "test_billing.py", "billing", bug)

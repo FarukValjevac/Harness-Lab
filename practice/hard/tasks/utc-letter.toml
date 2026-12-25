@@ -1,9 +1,0 @@
-id = "utc-letter"
-kind = "research"
-goal = "What does a Z at the end of a timestamp such as 2026-03-03T08:15:00Z say about the local time where it was written? Compare what RFC 3339 (2002) and RFC 9557 (2024) say. https://www.rfc-editor.org/info/rfc3339 and https://www.rfc-editor.org/info/rfc9557 are the pages about them"
-acceptance = [
-  "one paragraph for what the older document says and one for what the newer one says, each with the deciding sentence quoted word for word and cited",
-  "a last paragraph says plainly that the two disagree, and which of them holds today and why",
-  "after it, the line before the sources reads `Holds today: RFC <number> [n]`, with the document that holds and a citation",
-  "every paragraph cites a page you fetched that says what the paragraph claims",
-]

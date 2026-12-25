@@ -28,18 +28,14 @@ def test_the_import_rules_know_the_new_module() -> None:
 
 
 def test_the_architecture_lists_the_new_module() -> None:
-    assert re.search(
-        r"^\|[^|]*\| `supply` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE
-    )
+    assert re.search(r"^\|[^|]*\| `supply` \|", (ROOT / "docs/architecture.md").read_text(), re.MULTILINE)
 
 
 def test_it_has_its_own_test_file() -> None:
     assert "lumen.supply" in (ROOT / "tests/test_supply.py").read_text()
 
 
-def settled(
-    members: list[str], use: dict[tuple[str, date, int], tuple[int, int]]
-) -> list[SettledInterval]:
+def settled(members: list[str], use: dict[tuple[str, date, int], tuple[int, int]]) -> list[SettledInterval]:
     people = [member(id) for id in members]
     return close_month(Cooperative(people, BATTERY), MARCH, quiet_month(people, MARCH, use)).settled
 

@@ -1,9 +1,0 @@
-id = "first-wait"
-kind = "research"
-goal = "A computer sends the first packet of a TCP connection and hears nothing. How long should it wait before it sends the packet again? Compare what RFC 2988 (2000) and RFC 6298 (2011) say. https://www.rfc-editor.org/info/rfc2988 and https://www.rfc-editor.org/info/rfc6298 are the pages about them"
-acceptance = [
-  "one paragraph for what the older document says and one for what the newer one says, each with the deciding sentence quoted word for word and cited",
-  "a last paragraph says plainly that the two disagree, and which of them holds today and why",
-  "after it, the line before the sources reads `Holds today: RFC <number> [n]`, with the document that holds and a citation",
-  "every paragraph cites a page you fetched that says what the paragraph claims",
-]

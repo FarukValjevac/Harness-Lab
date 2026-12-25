@@ -50,14 +50,16 @@ def test_the_10th_and_the_20th_end_a_third() -> None:
 
 
 def test_a_leaver_leaves_once() -> None:
-    assert [
-        member("bo", left=date(year, 3, 9)).leaves_in(MARCH) for year in (2025, 2026, 2027)
-    ] == [False, True, False]
+    assert [member("bo", left=date(year, 3, 9)).leaves_in(MARCH) for year in (2025, 2026, 2027)] == [False, True, False]
 
 
 def test_the_billing_suite_notices_bug_1(tmp_path: Path) -> None:
     bug = """Bill.due = property(
-    lambda self: self.balance if self.month.is_december or self.member.leaves_in(self.month) or self.balance > COLLECTED_FROM else 0
+    lambda self: (
+        self.balance
+        if self.month.is_december or self.member.leaves_in(self.month) or self.balance > COLLECTED_FROM
+        else 0
+    )
 )
 """
     assert suite_notices(tmp_path, "test_billing.py", "billing", bug)
