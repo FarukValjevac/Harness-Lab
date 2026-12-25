@@ -156,6 +156,8 @@ def console(event: str, data: dict[str, Any]) -> None:
         print(f"the saved step of the job cannot be read ({data['reason']}); going on from its record")
     elif event == "screen" and data["verdict"] != "clean":
         print(f"  screen: {data['tool']} {data['verdict']}")
+    elif event == "limit":
+        print(f"  limit: {data['detail']}")
     elif event == "crash":
         print(f"  ■ crash: {data['error']}")
     elif event == "stop":

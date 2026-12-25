@@ -116,6 +116,8 @@ HELD_OUT_RUNS = 2
 MAX_REPLIES = 60
 """Ends the round of an improver that gets nowhere."""
 THREAD: RunnableConfig = {"configurable": {"thread_id": "round"}, "recursion_limit": 3 * MAX_REPLIES}
+TOO_EXPENSIVE = "could not be measured within the round's limit"
+"""The improver reads this, so it has no numbers: an estimate can come from a single held-out task."""
 BEGIN = "Begin the round. Go on with one tool call at a time until your recipe is approved."
 GO_ON = "Nothing was done, because you called no tool. Call exactly one."
 
@@ -211,7 +213,8 @@ class Steps:
         try:
             self.measured(state, state["version"], state["settings"], state["rules"])
         except TooExpensive as exc:
-            return {"ended": f"stopped: the version in use could not be measured: {exc}"}
+            self.trace("limit", {"detail": str(exc)})
+            return {"ended": f"stopped: the version in use {TOO_EXPENSIVE}"}
         return {}
 
     def think(self, state: State) -> State:
@@ -322,8 +325,9 @@ class Steps:
                 in_use = self.measured(state, state["version"], state["settings"], state["rules"])
                 new = self.measured(state, tried["name"], tried["harness_toml"], tried["agents_md"])
             except TooExpensive as exc:
-                update["verdict"] = {"kept": False, "reasons": [f"it could not be measured: {exc}"]}
-                return f"{tried['name']} was rolled back, because it could not be measured: {exc}"
+                self.trace("limit", {"detail": str(exc)})
+                update["verdict"] = {"kept": False, "reasons": [f"it {TOO_EXPENSIVE}"]}
+                return f"{tried['name']} was rolled back, because it {TOO_EXPENSIVE}."
             limits = parse_settings(state["limits"])
             found = verdict(in_use.held_out, new.held_out, limits)
             update["verdict"] = {
