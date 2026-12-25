@@ -6,7 +6,7 @@
 
 A small, readable agent harness that makes a free local model do real work, and measures how much each part of the harness helps.
 
-**The result so far:** the same free 3B model passes **0 of 4** tasks on its own and **4 of 4** inside the harness ([results](#results)).
+**The result so far:** the same free 3B model passes **0 of 4** tasks on its own and **4 of 4** inside the harness, in one run on a fast machine. On slow machines most runs end at the time limit ([results](#results)).
 
 > **Agent = model + harness.** The model writes the code. The harness decides what the model sees, what it may do, how its work is checked, and what happens when it goes wrong. This repository is about the harness.
 
@@ -121,7 +121,7 @@ Providers, roles, context windows and rate limits: [docs/MODELS.md](docs/MODELS.
 
 ## Results
 
-The latest run, qwen2.5-coder 3B with an 8,192-token context window, one run per task
+qwen2.5-coder 3B with an 8,192-token context window, one run per task
 ([results file](results/2026-11-29-harness-coder-bare+full.md)):
 
 | Harness | Passed | Code | Research | Avg steps | Avg time |
@@ -131,6 +131,11 @@ The latest run, qwen2.5-coder 3B with an 8,192-token context window, one run per
 
 The bare model stops after about five steps and declares the work done before it is made or tested. With the full
 harness it can't finish until ruff, mypy, pytest and the reviewer agree, and the hidden graders confirm the work.
+
+**This has not held up on slower machines so far.** Three runs of all 12 tasks on GitHub's free runners, without a GPU,
+passed 0 of 36 bare and 2 of 36 with the full harness. Most full runs hit the limit of 8 minutes per session
+([results file](results/2026-12-25-harness-coder-bare+full.md)).
+
 The ablations (one part switched off at a time), what the runs show and what they don't show yet:
 [results/README.md](results/README.md).
 
