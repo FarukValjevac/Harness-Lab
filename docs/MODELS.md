@@ -102,7 +102,7 @@ sudo systemctl daemon-reload && sudo systemctl restart ollama
 
 ## Rate limits
 
-Free hosted tiers allow a few requests per minute and a daily cap, and an eval makes hundreds of requests. Two settings in a `[models.<role>]` table keep a run alive:
+Free hosted tiers allow a few requests per minute and a daily cap, and an eval makes hundreds of requests. The limit is one for all runs of `harness eval --workers N`. Two settings in a `[models.<role>]` table keep a run alive:
 
 ```toml
 requests_per_minute = 20   # space requests out to stay under the per-minute limit (default: no spacing)

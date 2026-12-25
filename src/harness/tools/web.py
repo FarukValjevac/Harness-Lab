@@ -122,8 +122,12 @@ class SearchArgs(BaseModel):
     query: str = Field(min_length=2, description="What to search for")
 
 
+def web_client() -> httpx.Client:
+    return httpx.Client(timeout=20, headers={"User-Agent": USER_AGENT})
+
+
 def web_tools(cache: PageCache, client: httpx.Client | None = None, check_url: bool = True) -> list[StructuredTool]:
-    http = client or httpx.Client(timeout=20, headers={"User-Agent": USER_AGENT})
+    http = client or web_client()
 
     def load(url: str) -> Page:
         if (cached := cache.get(url)) is not None:

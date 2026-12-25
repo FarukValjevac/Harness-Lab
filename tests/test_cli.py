@@ -253,6 +253,13 @@ def test_eval_runs_the_easy_tasks_by_default(monkeypatch: pytest.MonkeyPatch, tm
     assert main(["eval", "--runs", str(tmp_path), "--results", str(tmp_path)]) == 1
 
 
+@pytest.mark.parametrize("workers", ["0", "-1", "many"])
+def test_eval_needs_at_least_one_worker(capsys: pytest.CaptureFixture[str], workers: str) -> None:
+    with pytest.raises(SystemExit):
+        main([*EVAL, "--workers", workers])
+    assert "argument --workers" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("command", [["run", "ws", "--task", "task.toml"], [*EVAL, "--only", "bare"]])
 def test_a_reviewer_that_is_off_needs_no_key(ws: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]) -> None:
     def rate_limited(*_: Any, **__: Any) -> None:

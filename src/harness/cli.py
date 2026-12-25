@@ -25,6 +25,12 @@ from harness.task import SpecError, load_task
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
 
 
+def at_least_one(value: str) -> int:
+    if (number := int(value)) < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="harness",
@@ -51,6 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--only", default="", help="comma-separated config names, e.g. bare,full")
     ev.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
     ev.add_argument("--repeat", type=int, default=1, help="runs per task and config")
+    ev.add_argument("--workers", type=at_least_one, default=1, help="runs at the same time (default: 1)")
     ev.add_argument("--runs", type=Path, default=Path("runs"))
     ev.add_argument("--results", type=Path, default=Path("results"))
     lessons = commands.add_parser("lessons", help="summarise failures in traces and propose rules for AGENTS.md")
@@ -284,11 +291,6 @@ def evaluate(args: argparse.Namespace) -> int:
         print(f"  {mark} {o.config:<12} {o.task:<20} {o.steps:>3} steps {o.seconds:>6.0f}s  {o.detail}")
 
     finished: list[Outcome] = []
-
-    def record(o: Outcome) -> None:
-        finished.append(o)
-        progress(o)
-
     try:
         run_eval(
             suite,
@@ -299,7 +301,9 @@ def evaluate(args: argparse.Namespace) -> int:
             split(args.tasks),
             args.repeat,
             reviewer=reviewer,
-            progress=record,
+            progress=progress,
+            workers=args.workers,
+            outcomes=finished,
         )
     except KeyboardInterrupt:
         print(f"\nstopped after {len(finished)} runs")
@@ -309,7 +313,8 @@ def evaluate(args: argparse.Namespace) -> int:
         print(f"\npaused after {len(finished)} runs: {exc}")
         if not finished:
             return 1
-    print(f"\nresults: {write_results(finished, config.model().model, args.results, config.model().provider)}")
+    worker = config.model()
+    print(f"\nresults: {write_results(finished, worker.model, args.results, worker.provider, args.workers)}")
     return 0
 
 

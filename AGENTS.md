@@ -40,6 +40,7 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/job.py`, `checkpoint.py`, `repo.py`: the job as a LangGraph graph with its record and notes, the file that
   keeps its last step, and the harness's own git.
 - `src/harness/trace.py`, `evals.py`, `grading.py`, `lessons.py`: traces, eval runner, hidden graders, lessons.
+- `src/harness/dispatch.py`, `stop.py`: runs eval tasks on several workers at once, and ends what they wait for on Ctrl-C.
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,
   a chat model per role, the providers' clients, what each call cost, commands.
 - `practice/easy/`: the eval suite, v1's tasks: `workspace/` project, `tasks/`, hidden `graders/`, reference
