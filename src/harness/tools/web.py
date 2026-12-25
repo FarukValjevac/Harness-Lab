@@ -94,7 +94,7 @@ class _TextExtractor(HTMLParser):
 def join_printed_pages(text: str) -> str:
     """Without the foot of one printed page and the head of the next, which older RFCs have amid a sentence.
 
-    Only a foot before such a head, or at the end of the text, is one: any other line may end in "[Page 4]" too.
+    Only a foot before such a head is one: any other line, the last one too, may end in "[Page 4]".
     """
     lines: list[str] = []
     foot: int | None = None  # where in `lines` a foot is that nothing but blank lines has followed so far
@@ -102,7 +102,9 @@ def join_printed_pages(text: str) -> str:
     for line in text.split("\n"):
         content = line.strip()
         if foot is not None and PAGE_HEAD.match(content):
-            _cut_foot(lines, foot)
+            del lines[foot:]
+            while lines and not lines[-1].strip():
+                lines.pop()
             foot, after_break = None, True
         elif content:
             if after_break:
@@ -113,16 +115,7 @@ def join_printed_pages(text: str) -> str:
             lines.append(line)
         elif not after_break:
             lines.append(line)
-    if foot is not None:
-        _cut_foot(lines, foot)
     return "\n".join(lines)
-
-
-def _cut_foot(lines: list[str], foot: int) -> None:
-    """Drop a page's foot, all after it and the blank lines before it."""
-    del lines[foot:]
-    while lines and not lines[-1].strip():
-        lines.pop()
 
 
 def html_to_text(html: str) -> tuple[str, str]:

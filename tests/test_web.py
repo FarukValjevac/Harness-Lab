@@ -60,8 +60,9 @@ def test_only_the_foot_before_the_next_page_is_dropped() -> None:
     assert html_to_text(page)[1] == "As described in [Page 4]\nof the document."
 
 
-def test_the_foot_of_the_last_page_is_dropped() -> None:
-    assert html_to_text("The last words.\n\n\nDoe      [Page 9]\n\x0c\n")[1] == "The last words."
+@pytest.mark.parametrize("page", ["Body as in [Page 4]", "The last words.\n\nDoe [Page 9]"])
+def test_a_last_line_that_ends_like_the_foot_of_a_page_stays(page: str) -> None:
+    assert html_to_text(page)[1] == page
 
 
 @pytest.mark.parametrize("blank", ["\n", " \n", "\n[Page 1]\n", "\n[Page 1]\nRFC 1 A May 2006\n"])
