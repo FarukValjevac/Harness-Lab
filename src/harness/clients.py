@@ -17,7 +17,7 @@ from langchain_core.outputs import ChatResult
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, SecretStr
 
-from harness.models import RateLimited
+from harness.models import RateLimited, Unavailable
 from harness.trace import redact
 
 RETRIES = 2
@@ -25,6 +25,14 @@ RATE_LIMIT_RETRIES = 5
 RATE_LIMIT_BACKOFF_S = 5.0
 """Without a Retry-After header, a 429 waits 5, 10, 20, 40, 80 seconds before giving up."""
 MAX_ERROR_CHARS = 300
+WHAT_TO_CHECK = {
+    401: "check the API key",
+    402: "check the credit of the account",
+    403: "check what the API key may use and whether the provider refused the content of the request",
+    404: "check `model` and `base_url`",
+}
+"""HTTP errors that every call would get, whatever it asks. Only a 403 may also be about the content: OpenRouter sends
+both with the same code, and only the wording of the message differs."""
 
 
 def retry_after(headers: Mapping[str, str], now: Callable[[], float] = time.time) -> float | None:
@@ -45,6 +53,8 @@ def retry_after(headers: Mapping[str, str], now: Callable[[], float] = time.time
 
 class Patient(BaseChatModel):
     """Waits out rate limits and short failures; every other failure is raised as a `ModelError`.
+
+    One that has nothing to do with the call is an `Unavailable`, which says what to check.
 
     It sits in the model and not in the agent, because the reviewer, handoff notes and `harness ping` need it too.
     LangChain's `ModelRetryMiddleware` also ignores how long a provider asks to wait.
@@ -88,26 +98,27 @@ class Patient(BaseChatModel):
                         ) from exc
                     rate_limited += 1
                 else:
+                    error: ModelError
                     if status >= 500:
-                        error, wait = (
-                            f"HTTP {status}: {self._error_text(exc)}",
-                            min(asked or 2.0**attempt, self.max_wait_s),
-                        )
-                    elif isinstance(exc, UNREACHABLE):
-                        error, wait = f"cannot reach {self.endpoint}: {self._error_text(exc)}", 2.0**attempt
+                        error = ModelError(f"HTTP {status}: {self._error_text(exc)}")
+                        wait = min(asked or 2.0**attempt, self.max_wait_s)
+                    elif isinstance(exc, ModelTimeoutError):  # may be the size of the task
+                        error, wait = ModelError(f"no answer in time from {self.endpoint}"), 2.0**attempt
+                    elif isinstance(exc, ModelConnectionError):
+                        text = f"cannot reach {self.endpoint}: {self._error_text(exc)}"
+                        error, wait = Unavailable(f"{text}; check that it runs and `base_url` is right"), 2.0**attempt
+                    elif status in WHAT_TO_CHECK:
+                        raise Unavailable(f"HTTP {status}: {self._error_text(exc)}; {WHAT_TO_CHECK[status]}") from exc
                     elif status >= 400:
                         raise ModelError(f"HTTP {status}: {self._error_text(exc)}") from exc
                     else:
                         raise ModelError(f"unexpected response: {type(exc).__name__}: {self._error_text(exc)}") from exc
                     if attempt >= RETRIES:
-                        raise ModelError(error) from exc
+                        raise error from exc
                     attempt += 1
             time.sleep(wait)
             if self.rate_limiter:
                 self.rate_limiter.acquire(blocking=True)
-
-
-UNREACHABLE = (ModelConnectionError, ModelTimeoutError)
 
 
 class PatientAnthropic(Patient, ChatAnthropic):

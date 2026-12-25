@@ -12,9 +12,9 @@ from harness.config import Price
 class Spending:
     """Records model calls and adds up what they cost."""
 
-    def __init__(self, prices: Mapping[str, Price] = {}) -> None:
+    def __init__(self, prices: Mapping[str, Price] = {}, dollars: float | None = 0.0) -> None:
         self.prices = prices
-        self.dollars: float | None = 0.0
+        self.dollars = dollars
         """None once a call of unknown cost was made: then the sum is not known either."""
 
     def record(self, model: BaseChatModel, reply: AIMessage) -> dict[str, Any]:

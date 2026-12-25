@@ -13,14 +13,14 @@ from pydantic import ValidationError
 
 from harness import __version__
 from harness.config import CONFIG_FILE, Config, load_config
-from harness.evals import Outcome, eval_dir, load_configs, run_eval, write_results
+from harness.evals import EvalStopped, Outcome, eval_dir, load_configs, run_eval, write_results
 from harness.grading import load_suite
 from harness.job import Job, run_job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
-from harness.models import MissingKeyError, RateLimited, role_model, worker_and_reviewer
+from harness.models import MissingKeyError, role_model, worker_and_reviewer
 from harness.parts.tool_repair import argument_error, repaired
-from harness.parts.tools import ToolError, problems
-from harness.repo import STATE_DIR, JobError
+from harness.parts.tools import SandboxError, ToolError, problems
+from harness.repo import STATE_DIR, JobError, NotDiscardedError
 from harness.task import SpecError, load_task
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
 
@@ -76,6 +76,8 @@ def console(event: str, data: dict[str, Any]) -> None:
         print(f"  review: {data['verdict']}")
     elif event == "review_passthrough":
         print("  review: let through without approval")
+    elif event == "crash":
+        print(f"  ■ crash: {data['error']}")
     elif event == "stop":
         print(f"  ■ {data['status']} after {data['steps']} steps ({data['reason']})")
 
@@ -186,21 +188,29 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
     tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model()))
     try:
         summary = run_job(job, config, model, reviewer=reviewer, emit=fan_out(console, tracer.emit))
-    except ToolError as exc:  # not the agent's fault: no sandbox for the checks, or no place to save an answer
+    except (SandboxError, ToolError, JobError) as exc:  # not the agent's fault: no sandbox, or git or the disk refused
+        if isinstance(exc, NotDiscardedError):
+            work = (
+                "Before you resume, put the workspace back to its last commit: the next attempt builds on what is left."
+            )
+        else:
+            work = "Its work so far is still in the workspace."
         print(f"trace: {write_html(tracer.path)}")
         print(
             f"error: {exc}\n"
-            "The feature is still open and this attempt does not count. What the agent answered is in the trace; "
-            "resuming asks the model again.\n"
+            f"The feature is still open and this attempt does not count. {work} "
+            "What the agent answered is in the trace; resuming asks the model again.\n"
             f"resume later: harness run {workspace} --resume",
             file=sys.stderr,
         )
         return 1
     print(f"trace: {write_html(tracer.path)}")
-    print(f"\npassed: {summary.passed or '-'}  failed: {summary.failed or '-'}  remaining: {summary.remaining or '-'}")
+    print("\n" + "\n".join(feature.outcome for feature in job.features()))
+    if summary.left_for_person and not summary.remaining:
+        print("to try one of these again: start a new job with its --task")
     if summary.paused:
         print(f"paused: {summary.paused}\nresume later: harness run {workspace} --resume")
-    return 0 if not summary.failed and not summary.remaining else 1
+    return 0 if not summary.left_for_person and not summary.remaining else 1
 
 
 @tool
@@ -292,7 +302,7 @@ def evaluate(args: argparse.Namespace) -> int:
         print(f"\nstopped after {len(finished)} runs")
         if not finished:
             return 130
-    except RateLimited as exc:
+    except EvalStopped as exc:
         print(f"\npaused after {len(finished)} runs: {exc}")
         if not finished:
             return 1

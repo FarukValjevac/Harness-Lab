@@ -185,6 +185,8 @@ def _row(record: dict[str, Any]) -> tuple[str, str, str]:
         return "warn", e, _pre(record.get("feedback", f"repeated a failing call {record.get('repeats')} times"))
     if e == "reset":
         return "warn", f"context reset at {record['prompt_tokens']} tokens{_call(record)}", _pre(record["note"])
+    if e == "crash":
+        return "bad", f"crashed: {html.escape(record['error'])}", _pre(record["traceback"])
     if e == "stop":
         return (
             "ok" if record["status"] == "done" else "bad",

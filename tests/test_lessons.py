@@ -69,6 +69,21 @@ def test_failures_are_classified_once_per_run(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize("ending", [("stop", {"status": "reset", "reason": "full"}), ("crash", {"error": "a bug"})])
+def test_a_run_counts_as_failed_when_the_job_went_on_after_a_failed_feature(tmp_path: Path, ending: Any) -> None:
+    done = ("stop", {"status": "done", "reason": "ok"})
+    one, two = ("feature", {"id": "one"}), ("feature", {"id": "two"})
+    left = trace(tmp_path, "left", [one, ending, two, done])
+    second_attempt = trace(tmp_path, "second", [one, ending, one, done, two, done])
+    assert analyse([left]).failed_runs == 1
+    assert analyse([second_attempt]).failed_runs == 0
+
+
+def test_a_crash_is_no_lesson_for_the_agent(tmp_path: Path) -> None:
+    report = analyse([trace(tmp_path, name, [("crash", {"error": "a bug"})]) for name in ("one", "two")])
+    assert report.counts() == {"crash": 2} and proposals(report) == []
+
+
 def test_only_repeated_failures_become_proposals(tmp_path: Path) -> None:
     found = proposals(analyse(runs(tmp_path)))
     assert [c for c, _, _ in found] == ["edit-miss"]

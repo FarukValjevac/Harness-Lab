@@ -1,6 +1,6 @@
 # Results
 
-Results are written by `harness eval` to this folder. Each table names the model and provider and shows the average tokens per run, and every trace starts with the provider, model and endpoint that produced it, so results from hosted models stay comparable when a model name later points elsewhere.
+Results are written by `harness eval` to this folder. Each table names the model and provider and shows the average tokens per run and how many attempts a task had (`max_attempts`; the tables without that column had one), and every trace starts with the provider, model and endpoint that produced it, so results from hosted models stay comparable when a model name later points elsewhere.
 
 ## Three runs of all 12 tasks, on slower machines
 

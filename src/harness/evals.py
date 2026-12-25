@@ -16,15 +16,18 @@ from typing import Any, get_args
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, ValidationError
 
-from harness.agent import RunResult, run_session
+from harness.agent import CRASH, RunResult, run_session
 from harness.config import Config, HarnessConfig, Part, toml_list, v1_settings
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
 from harness.job import Job, run_job
-from harness.models import RateLimited
-from harness.parts.tools import problems
+from harness.parts.tools import SandboxError, problems
 from harness.task import TaskSpec
 from harness.tools.shell import Runner, make_runner
 from harness.trace import Tracer, read_trace, run_meta
+
+
+class EvalStopped(Exception):
+    """Something that no configuration causes, such as a rate limit: a run would count as failed for no reason."""
 
 
 @dataclass(frozen=True)
@@ -46,6 +49,8 @@ class Outcome:
     """Prompt and completion tokens of every model call in the run."""
     passthroughs: int = 0
     """Times the reviewer let work through without approval, because its rounds were used up."""
+    max_attempts: int = 1
+    """How many attempts the configuration allows. Runs with more of them do not compare with those that had one."""
 
 
 class Dropped(BaseModel):
@@ -113,8 +118,11 @@ def run_one(
             emit=tracer.emit,
         )
         if summary.paused:
-            raise RateLimited(summary.paused)
-        if task.kind == "code":
+            raise EvalStopped(summary.paused)
+        failure = summary.left_for_person.get(task.id, "")
+        if failure.startswith(CRASH):  # a crash is a failed run, not a skipped one
+            grade = Grade(False, failure)
+        elif task.kind == "code":
             grade = grade_code(suite, task, ws, runner)
         else:
             answer_file = ws / "research" / f"{task.id}.md"
@@ -123,9 +131,11 @@ def run_one(
                 if answer_file.exists()
                 else Grade(False, "no answer")
             )
-    except RateLimited:
-        raise  # the provider's limit, not the agent's failure: stop the eval instead of counting a failed run
-    except Exception as exc:  # a crash is a failed run, not a skipped one
+    except EvalStopped:
+        raise
+    except SandboxError as exc:
+        raise EvalStopped(str(exc)) from exc
+    except Exception as exc:  # and so is one of the harness itself
         grade = Grade(False, f"crash: {type(exc).__name__}: {exc}")
     records = read_trace(tracer.path) if tracer.path.exists() else []
     calls = [r for r in records if r["event"] == "model"]
@@ -133,7 +143,16 @@ def run_one(
     passthroughs = sum(r["event"] == "review_passthrough" for r in records)
     seconds = round(time.monotonic() - started, 1)
     return Outcome(
-        eval_config.name, task.id, task.kind, grade.passed, grade.detail, len(calls), seconds, tokens, passthroughs
+        eval_config.name,
+        task.id,
+        task.kind,
+        grade.passed,
+        grade.detail,
+        len(calls),
+        seconds,
+        tokens,
+        passthroughs,
+        eval_config.harness.max_attempts,
     )
 
 
@@ -175,8 +194,8 @@ def results_table(outcomes: list[Outcome], model_name: str, date: str | None = N
     lines = [
         f"### Results · {model_name}{f' via {provider}' if provider else ''} · {date}",
         "",
-        "| Harness | Passed | Code | Research | Avg steps | Avg time | Avg tokens | Pass-throughs |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Harness | Passed | Code | Research | Avg steps | Avg time | Avg tokens | Pass-throughs | Max attempts |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for name in configs:
         rows = [o for o in outcomes if o.config == name]
@@ -186,7 +205,8 @@ def results_table(outcomes: list[Outcome], model_name: str, date: str | None = N
             f"| {name} | **{passed}/{len(rows)}** ({passed / len(rows):.0%}) "
             f"| {_rate([o for o in rows if o.kind == 'code'])} | {_rate([o for o in rows if o.kind == 'research'])} "
             f"| {sum(o.steps for o in rows) / len(rows):.1f} | {minutes:.1f} min "
-            f"| {sum(o.tokens for o in rows) / len(rows):,.0f} | {sum(o.passthroughs for o in rows)} |"
+            f"| {sum(o.tokens for o in rows) / len(rows):,.0f} | {sum(o.passthroughs for o in rows)} "
+            f"| {rows[0].max_attempts} |"
         )
     lines += [
         "",

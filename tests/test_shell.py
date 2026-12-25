@@ -9,7 +9,7 @@ from conftest import call_tool
 
 from harness.config import SandboxConfig
 from harness.job import Job
-from harness.parts.tools import ToolError
+from harness.parts.tools import SandboxError
 from harness.task import TaskSpec
 from harness.tools.files import PROTECTED, Workspace
 from harness.tools.shell import (
@@ -162,7 +162,7 @@ def test_docker_mounts_the_absolute_workspace_path(
 
 def test_a_missing_docker_program_is_an_error_to_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(ToolError, match="needs the program 'docker'"):
+    with pytest.raises(SandboxError, match="needs the program 'docker'"):
         DockerRunner(SandboxConfig()).run(["ls"], tmp_path, 5)
 
 
@@ -197,7 +197,7 @@ def test_spellings_match_what_the_file_tools_refuse(name: str) -> None:
 def test_a_symlinked_protected_folder_is_refused(tmp_path: Path, docker_calls: list[list[str]]) -> None:
     (tmp_path / "elsewhere").mkdir()
     (tmp_path / ".git").symlink_to("elsewhere")
-    with pytest.raises(ToolError, match="symbolic link"):
+    with pytest.raises(SandboxError, match="symbolic link"):
         DockerRunner(SandboxConfig()).run(["ls"], tmp_path, 5)
 
 

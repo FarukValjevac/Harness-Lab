@@ -10,10 +10,10 @@ from scripted import ScriptedModel, call, say, used
 
 from harness.agent import RunResult, run_session
 from harness.config import Config, HarnessConfig, Part, SandboxConfig, load_config
-from harness.evals import EvalConfig, Outcome, load_configs, results_table, run_eval, write_results
+from harness.evals import EvalConfig, EvalStopped, Outcome, load_configs, results_table, run_eval, write_results
 from harness.grading import apply_edits, load_suite
 from harness.job import Job
-from harness.models import RateLimited
+from harness.parts.tools import SandboxError
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
@@ -40,7 +40,8 @@ DROPPED: dict[str, set[Part]] = {
 
 def test_configurations_differ_only_in_the_parts_they_drop() -> None:
     assert {c.name: set(BASE.parts) - set(c.harness.parts) for c in CONFIGS} == DROPPED
-    assert all(c.harness.model_copy(update={"parts": BASE.parts}) == BASE for c in CONFIGS)
+    one_attempt = BASE.model_copy(update={"max_attempts": 1})  # as in the first results
+    assert all(c.harness.model_copy(update={"parts": BASE.parts}) == one_attempt for c in CONFIGS)
     assert [c.name for c in load_configs(ROOT / "evals.toml", BASE, only=["bare"])] == ["bare"]
 
 
@@ -232,15 +233,43 @@ def test_eval_runs_grades_and_counts_crashes(tmp_path: Path) -> None:
     assert all(o.tokens == 0 for o in outcomes)
 
 
-def test_eval_stops_on_a_rate_limit_and_keeps_finished_runs(tmp_path: Path) -> None:
+def test_an_eval_says_how_many_attempts_it_allowed(tmp_path: Path) -> None:
+    sessions: list[str] = []
+
+    def crash(spec: Any, *args: Any, **kwargs: Any) -> RunResult:
+        sessions.append(spec.id)
+        raise RuntimeError("model went away")
+
+    twice = EvalConfig("twice", HarnessConfig(max_attempts=2))
+    config = Config(sandbox=SandboxConfig(kind="local"))
+    [outcome] = run_eval(
+        SUITE, [twice], config, ScriptedModel([]), tmp_path, ["chunk"], runner=LocalRunner(), session=crash
+    )
+    assert sessions == ["chunk", "chunk"]
+    assert outcome.max_attempts == 2 and outcome.detail == "crash: RuntimeError: model went away"
+    assert json.loads((tmp_path / "results.json").read_text())[0]["max_attempts"] == 2
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        RunResult("rate_limited", reason="rate limit: daily cap"),
+        RunResult("unavailable", reason="HTTP 401: bad key"),
+        SandboxError("could not build the sandbox image"),
+    ],
+    ids=["rate limit", "model", "sandbox"],
+)
+def test_eval_stops_on_what_no_run_causes_and_keeps_finished_runs(tmp_path: Path, stop: RunResult | Exception) -> None:
     def solve(spec: Any, ws: Workspace, *args: Any, **kwargs: Any) -> RunResult:
         if spec.id == "roman":
-            return RunResult("rate_limited", reason="rate limit: daily cap")
+            if isinstance(stop, Exception):
+                raise stop
+            return stop
         return RunResult("done", answer="done")
 
     config = Config(sandbox=SandboxConfig(kind="local"))
     configs = load_configs(ROOT / "evals.toml", config.harness, only=["bare"])
-    with pytest.raises(RateLimited, match="daily cap"):
+    with pytest.raises(EvalStopped, match=r"daily cap|bad key|could not build"):
         run_eval(
             SUITE,
             configs,
@@ -277,14 +306,14 @@ def test_results_table() -> None:
     outcomes = [
         Outcome("bare", "a", "code", False, "", 10, 60, 1000),
         Outcome("bare", "r", "research", False, "", 4, 60, 2000),
-        Outcome("full", "a", "code", True, "", 6, 120, 9000, 1),
-        Outcome("full", "r", "research", True, "", 8, 120, 12000, 2),
+        Outcome("full", "a", "code", True, "", 6, 120, 9000, 1, 2),
+        Outcome("full", "r", "research", True, "", 8, 120, 12000, 2, 2),
     ]
     table = results_table(outcomes, "qwen2.5-coder:3b", date="2026-11-29", provider="ollama")
     assert table.startswith("### Results · qwen2.5-coder:3b via ollama · 2026-11-29")
-    assert "| Avg tokens | Pass-throughs |" in table
-    assert "| bare | **0/2** (0%) | 0/1 | 0/1 | 7.0 | 1.0 min | 1,500 | 0 |" in table
-    assert "| full | **2/2** (100%) | 1/1 | 1/1 | 7.0 | 2.0 min | 10,500 | 3 |" in table
+    assert "| Avg tokens | Pass-throughs | Max attempts |" in table
+    assert "| bare | **0/2** (0%) | 0/1 | 0/1 | 7.0 | 1.0 min | 1,500 | 0 | 1 |" in table
+    assert "| full | **2/2** (100%) | 1/1 | 1/1 | 7.0 | 2.0 min | 10,500 | 3 | 2 |" in table
     assert "| a | ✗ | ✓ |" in table
 
 
