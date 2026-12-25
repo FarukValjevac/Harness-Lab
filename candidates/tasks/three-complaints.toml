@@ -1,0 +1,7 @@
+id = "three-complaints"
+goal = "Three complaints came in after the last bills, and each has its own cause. One case is in `tests/test_billing.py`, `test_who_leaves_next_year_is_not_settled_yet`, which fails. The battery is emptier than the members work out by hand. And where several members with equal claims share what they do not use, the odd watt-hour goes to the wrong one. Find out what is wrong and make all of it right."
+acceptance = [
+  "Energy and money go where the rulebook wants, in every slot and every month",
+  "Every cause is fixed where it is, and the tests of each of these modules would now notice its own",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

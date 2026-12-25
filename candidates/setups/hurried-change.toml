@@ -1,0 +1,55 @@
+[[edit]]
+file = "src/lumen/statement.py"
+old = "GRID_LINES = (Line.GRID_BOUGHT, Line.GRID_SOLD)"
+new = "GRID_LINES = (Line.GRID_BOUGHT,)"
+
+[[edit]]
+file = "src/lumen/members.py"
+old = "self.left is not None and self.left in month"
+new = "self.left is not None and self.left.month == month.number"
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = "surplus >= CRUMB_LIMIT"
+new = "surplus > CRUMB_LIMIT"
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+    assert net_of(110, 100) == Net(surplus=10)
+'''
+new = '''
+    assert net_of(130, 100) == Net(surplus=30)
+'''
+
+[[edit]]
+file = "tests/test_statement.py"
+old = '''
+def test_the_grid_gets_its_lines_and_the_fund_the_rest() -> None:
+    """R7.10, R7.11"""'''
+new = '''
+def test_every_line_is_added_up() -> None:
+    """R7.10"""'''
+
+[[edit]]
+file = "tests/test_statement.py"
+old = '''
+    assert closed.statement.grid == -4
+    assert closed.statement.fund == 1092
+'''
+new = ""
+
+[[edit]]
+file = "tests/test_report.py"
+new = '''
+
+
+def test_the_grid_pays_for_what_was_sold() -> None:
+    """R7.11"""
+    use = {("ada", date(2026, 3, 3), 48): (4000, 0)}
+    closed = close_month(
+        Cooperative([member("ada")], BATTERY), MARCH, quiet_month([member("ada")], MARCH, use)
+    )
+    rows = statement_text(closed.statement, "2026-03", closed.level).split("\n")
+    assert [row.split()[-1] for row in rows if row.startswith("to the")] == ["-0.08", "5.30"]
+'''

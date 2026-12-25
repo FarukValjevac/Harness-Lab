@@ -27,7 +27,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           mkdir -p runs
-          for id in half-cents silent-mornings; do
+          for id in three-complaints hurried-change; do
             find candidates -name "$id.*" | cpio -pdm --quiet runs
           done
           ls runs/candidates/tasks
@@ -68,5 +68,3 @@ jobs:
           PY
       - if: always()
         run: git add -A practice DATA.md && git diff --cached --stat && git diff --cached DATA.md practice/hard/splits.toml
-# again
-# and again
