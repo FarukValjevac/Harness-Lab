@@ -45,7 +45,7 @@ def chat_model(config: ModelConfig, env: Mapping[str, str] = os.environ) -> Base
     if config.provider == "anthropic":
         return PatientAnthropic(
             name=config.model,
-            endpoint=config.url(),
+            endpoint=config.endpoint(),
             key=SecretStr((key or "").strip()),
             max_wait_s=config.max_wait_s,
             max_retries=0,  # `Patient` retries
@@ -61,7 +61,7 @@ def chat_model(config: ModelConfig, env: Mapping[str, str] = os.environ) -> Base
         )
     return PatientOpenAI(
         name=config.model,
-        endpoint=config.url(),
+        endpoint=config.endpoint(),
         key=SecretStr((key or "").strip()),
         max_wait_s=config.max_wait_s,
         free=config.provider == "ollama",

@@ -43,6 +43,13 @@ def test_reviewer_sees_only_the_task_and_the_work() -> None:
     assert user["content"] == "# Task\nAdd slugify\n\n# Submitted work\n+def slugify(): ..."
 
 
+def test_the_rubric_can_be_replaced() -> None:
+    model = ScriptedModel([APPROVE])
+    reviewed(ScriptedModel([say("done")]), Reviewer(model, "task", work=diff(), rubric=["It is fast.", "It is short."]))
+    system = model.calls[0][0]["content"]
+    assert "rubric:\n1. It is fast.\n2. It is short.\n\n" in system and "covered by tests" not in system
+
+
 def test_the_answer_itself_is_reviewed_by_default() -> None:
     model = ScriptedModel([APPROVE])
     reviewed(ScriptedModel([say("Ada wrote it.")]), Reviewer(model, "Who wrote it?", kind="research"))

@@ -1,3 +1,4 @@
+import hashlib
 import signal
 import time
 from collections.abc import Callable
@@ -14,7 +15,7 @@ from pydantic import BaseModel
 from scripted import ScriptedModel, call, say, used
 
 from harness.agent import run_agent, run_session
-from harness.config import Config, HarnessConfig
+from harness.config import Config, HarnessConfig, Instructions
 from harness.cost import call_record
 from harness.job import Job
 from harness.models import RateLimited, Unavailable
@@ -515,3 +516,47 @@ def test_a_full_context_at_the_step_limit_still_hands_off(tmp_path: Path) -> Non
     config = Config(harness=HarnessConfig(parts=without("CheckGate", "Reviewer"), max_steps=1))
     result = run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner())
     assert (result.status, result.answer) == ("reset", "note")
+
+
+def told(ws: Path, kind: Any, instructions: Instructions) -> list[str]:
+    """The system prompts of the worker and of the reviewer, without the other parts."""
+    spec = TaskSpec(id="one", kind=kind, goal="Create the file one.py", acceptance=["the file exists"])
+    Job(ws).start([spec])
+    steps = [call("write_file", path="one.py", content="x = 1\n")] if kind == "code" else []
+    worker, reviewer = ScriptedModel([*steps, say("done")]), ScriptedModel([say('{"verdict": "approve"}')])
+    config = Config(harness=HarnessConfig(parts=["Reviewer"]), instructions=instructions)
+    assert run_session(spec, Workspace(ws), config, worker, reviewer=reviewer, runner=LocalRunner()).ok
+    return [model.calls[0][0]["content"] for model in (worker, reviewer)]
+
+
+@pytest.mark.parametrize(
+    ("kind", "hashes"),
+    [
+        (
+            "code",
+            [
+                "454b37ecf427db13dd0b9a9f8e8d77cb15247359d8d4174d62b8ba9a50218b51",
+                "59554aa276472de7db517a259ba721c191d1fbb7d4724c37c515d2631121fdc2",
+            ],
+        ),
+        (
+            "research",
+            [
+                "6d86192bd9c4aa8ecc34fdd9f8aac0ed970902964ca288ff19f126fa8e781dce",
+                "6006c757b216873d1e010c0541214bda3b72217407bbacb4f1137768141e2f44",
+            ],
+        ),
+    ],
+)
+def test_without_instructions_of_your_own_the_prompts_are_those_of_the_first_version(
+    tmp_path: Path, kind: str, hashes: list[str]
+) -> None:
+    prompts = told(tmp_path, kind, Instructions())
+    assert [hashlib.sha256(prompt.encode()).hexdigest() for prompt in prompts] == hashes
+
+
+@pytest.mark.parametrize("kind", ["code", "research"])
+def test_a_session_uses_the_instructions_in_the_settings(tmp_path: Path, kind: str) -> None:
+    mine = Instructions.model_validate({f"worker_{kind}": "You are quick.", f"reviewer_{kind}": ["It is quick."]})
+    worker, reviewer = told(tmp_path, kind, mine)
+    assert worker == "You are quick." and "rubric:\n1. It is quick.\n\n" in reviewer

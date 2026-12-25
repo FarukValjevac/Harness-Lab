@@ -27,6 +27,7 @@ from harness.repo import STATE_DIR, JobError, NotDiscardedError
 from harness.task import SpecError, load_task
 from harness.tools.shell import STOP_SIGNALS, stopped_once
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
+from harness.versions import all_versions, diff, version_in_use
 
 
 def at_least_one(value: str) -> int:
@@ -68,6 +69,8 @@ def build_parser() -> argparse.ArgumentParser:
     lessons.add_argument("runs", type=Path, nargs="?", default=Path("runs"), help="directory with traces")
     lessons.add_argument("--workspace", type=Path, help="workspace whose AGENTS.md may receive accepted rules")
     lessons.add_argument("--min-runs", type=int, default=2, help="propose a rule after this many failing runs")
+    versions = commands.add_parser("versions", help="list the harness's versions, or show what changed between two")
+    versions.add_argument("names", nargs="*", metavar="VERSION", help="two versions to compare, e.g. v001 v002")
     trace = commands.add_parser("trace", help="turn a run's trace into one HTML page")
     trace.add_argument("path", type=Path, help="a run directory or its trace.jsonl")
     return parser
@@ -202,7 +205,8 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
         except (SpecError, JobError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 2
-    tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model()))
+    meta = run_meta(config, version_in_use(config, job.root))
+    tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=meta)
     try:
         summary = run_job(job, config, model, reviewer=reviewer, screener=screener, emit=fan_out(console, tracer.emit))
     except (SandboxError, ToolError, JobError) as exc:  # not the agent's fault: no sandbox, or git or the disk refused
@@ -291,6 +295,7 @@ def evaluate(args: argparse.Namespace) -> int:
     if (models := chat_models(config, {part for c in configs for part in c.harness.parts})) is None:
         return 2
     model, reviewer, screener = models
+    meta = run_meta(config, version_in_use(config, suite.workspace))
     out = eval_dir(args.runs, config.model().model)
     print(f"{len(configs)} configs × {len(suite.tasks(split(args.tasks)))} tasks × {args.repeat} · traces in {out}")
 
@@ -301,9 +306,9 @@ def evaluate(args: argparse.Namespace) -> int:
     finished: list[Outcome] = []
 
     def report(ending: str = "", nothing_finished: int = 0) -> int:
-        worker, results = config.model(), None
+        results = None
         if finished or not ending:  # written before anything is printed: the terminal may be gone
-            results = write_results(finished, worker.model, args.results, worker.provider, args.workers)
+            results = write_results(finished, meta, args.results, args.workers)
         if ending:
             print(f"\n{ending}")
         if results is None:
@@ -327,6 +332,7 @@ def evaluate(args: argparse.Namespace) -> int:
                 progress=progress,
                 workers=args.workers,
                 outcomes=finished,
+                meta=meta,
             )
         except KeyboardInterrupt:
             ending = f"stopped after {len(finished)} runs"
@@ -375,6 +381,23 @@ def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
     return 0
 
 
+def show_versions(names: list[str]) -> int:
+    if not names:
+        for version in all_versions():
+            record = version.record
+            print(f"{version.name} · {record.when} · approved by {record.approved_by} · {record.changed}")
+        return 0
+    if len(names) != 2:
+        print("error: name two versions to compare, or none to list them all", file=sys.stderr)
+        return 2
+    try:
+        print(diff(*names) or "no difference")
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)  # show progress live, also when piped to a file
@@ -398,6 +421,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return evaluate(args)
     if args.command == "lessons":
         return learn(args.runs, args.workspace, args.min_runs)
+    if args.command == "versions":
+        return show_versions(args.names)
     if args.command == "trace":
         path = args.path / "trace.jsonl" if args.path.is_dir() else args.path
         if not path.is_file():

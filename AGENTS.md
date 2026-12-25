@@ -50,6 +50,8 @@ Read these before you plan or change anything; open the others when the work tou
   code is MIT.
 - `harness.toml`: settings and the list of `parts` in use. `evals.toml`: the configurations an eval compares, each
   with the parts it drops.
+- `versions/`: versions of the settings and of the worker's rules, each with what changed, why and who approved it; read by
+  `src/harness/versions.py`. `recipes/`: how the improver works, as text it follows.
 - `results/`: eval results, written by `harness eval`, with `results/README.md` explaining them. `runs/`: traces,
   ignored by git.
 - `docs/`: how the harness works (`HARNESS.md`), models (`MODELS.md`), v2 (`V2_SPEC.md`, `PLAN_V2.md`), code standards

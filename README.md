@@ -106,6 +106,7 @@ The first command in the sandbox builds a small Docker image with pytest, ruff a
 | `harness eval [--only bare,full] [--tasks …] [--repeat N] [--workers N]` | Runs the task suite for the configurations in [`evals.toml`](evals.toml) and writes a results table to `results/`. `--workers` runs several tasks at once, which [helps with a hosted model](docs/HARNESS.md#running-an-eval), hardly with a local one. |
 | `harness trace RUN_DIR` | Prints a one-line summary of a trace and turns it into one HTML page. |
 | `harness lessons [RUNS_DIR] [--workspace W]` | Writes `failures.md` and proposes rules for repeated failures. |
+| `harness versions [v001 v002]` | Lists the harness's [versions](docs/HARNESS.md#versions) with what changed and who approved it. With two names it shows the diff between them. |
 
 ## Models
 

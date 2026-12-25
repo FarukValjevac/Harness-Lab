@@ -3,7 +3,7 @@ from pathlib import Path
 from scripted import ScriptedModel, call, say
 
 from harness.agent import run_agent
-from harness.config import ModelConfig
+from harness.config import Config, ModelConfig
 from harness.tools.files import Workspace, file_tools
 from harness.trace import (
     Tracer,
@@ -87,14 +87,25 @@ def test_html_shows_a_crash_with_its_traceback() -> None:
 
 
 def test_trace_starts_with_what_produced_the_run(tmp_path: Path) -> None:
-    meta = run_meta(ModelConfig(provider="openrouter", model="some/model"))
+    worker = ModelConfig(provider="openrouter", model="some/model")
+    judge = ModelConfig(provider="anthropic", model="<judge>")
+    meta = run_meta(Config(models={"worker": worker, "judge": judge}), "v001")
     tracer = Tracer(tmp_path, secrets=[], meta=meta)
     record = read_trace(tracer.path)[0]
     assert record["event"] == "run"
     assert record["provider"] == "openrouter" and record["model"] == "some/model"
-    assert record["base_url"] == "https://openrouter.ai/api/v1" and record["harness"]
+    assert record["base_url"] == "https://openrouter.ai/api/v1" and record["harness"] == "v001"
+    same = {"provider": "openrouter", "model": "some/model", "base_url": "https://openrouter.ai/api/v1"}
+    other = {"provider": "anthropic", "model": "<judge>", "base_url": "https://api.anthropic.com/v1"}
+    assert record["roles"] == {"worker": same, "reviewer": same, "improver": same, "judge": other, "screener": same}
     page = write_html(tracer.path).read_text()
-    assert "run · openrouter · <b>some/model</b>" in page
+    assert "run · openrouter · <b>some/model</b>" in page and "harness v001" in page
+    assert "judge: anthropic · &lt;judge&gt; · https://api.anthropic.com/v1" in page
+
+
+def test_html_shows_the_start_of_an_older_trace() -> None:
+    old = {"event": "run", "provider": "ollama", "model": "m", "base_url": "http://x/v1", "harness": "1.0.0"}
+    assert "http://x/v1 · harness 1.0.0" in render_html([{**old, "elapsed_s": 0}], "t")
 
 
 def test_summarize_trace_matches_html_header() -> None:

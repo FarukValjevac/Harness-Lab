@@ -503,3 +503,9 @@ def test_used_up_credits_are_unavailable(ask: Ask, message: str) -> None:
 def test_effort_is_only_for_claude() -> None:
     with pytest.raises(ValueError, match="effort works only with"):
         ModelConfig(effort="low")
+
+
+def test_a_message_about_the_server_names_no_password() -> None:
+    model = chat_model(ModelConfig(provider="openai-compatible", model="m", base_url="http://me:s3cret@box/v1"), {})
+    assert isinstance(model, PatientOpenAI)
+    assert (model.endpoint, model.openai_api_base) == ("http://box/v1", "http://me:s3cret@box/v1")

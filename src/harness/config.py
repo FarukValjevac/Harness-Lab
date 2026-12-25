@@ -5,8 +5,12 @@ import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, get_args
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from harness.parts.reviewer import RUBRICS
+from harness.task import ROLES
 
 Provider = Literal["anthropic", "openrouter", "ollama", "openai-compatible"]
 Role = Literal["worker", "reviewer", "improver", "judge", "screener"]
@@ -74,6 +78,14 @@ class ModelConfig(Strict):
         if self.provider in PRESETS:
             return PRESETS[self.provider][0]
         raise ValueError("provider 'openai-compatible' needs base_url")
+
+    def endpoint(self) -> str:
+        """The URL for traces, results and messages: without the parts that can hold a password or a key.
+
+        Empty if `base_url` is missing, which matters only once the role is used.
+        """
+        url = urlsplit(self.base_url or PRESETS.get(self.provider, ("", None))[0])
+        return url._replace(netloc=url.netloc.rpartition("@")[2], query="", fragment="").geturl().rstrip("/")
 
     def key_env(self) -> str | None:
         """The environment variable that holds this model's API key, if it needs one."""
@@ -205,6 +217,15 @@ class HarnessConfig(Strict):
         return self
 
 
+class Instructions(Strict):
+    """What the worker is told and what the reviewer judges by, for code and for research tasks."""
+
+    worker_code: str = ROLES["code"]
+    worker_research: str = ROLES["research"]
+    reviewer_code: list[str] = RUBRICS["code"]
+    reviewer_research: list[str] = RUBRICS["research"]
+
+
 class Config(Strict):
     models: dict[Role, ModelConfig] = {"worker": ModelConfig()}
     """One model per role. A role left out uses the worker's model."""
@@ -212,6 +233,7 @@ class Config(Strict):
     """Per model id, for providers that do not report what a call cost."""
     sandbox: SandboxConfig = SandboxConfig()
     harness: HarnessConfig = HarnessConfig()
+    instructions: Instructions = Instructions()
 
     def model(self, role: Role = "worker") -> ModelConfig:
         return self.models.get(role) or self.models.get("worker") or ModelConfig()

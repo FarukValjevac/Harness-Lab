@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from harness.config import PRESETS, Config, HarnessConfig, ModelConfig, Part, load_config
+from harness.config import PRESETS, Config, HarnessConfig, Instructions, ModelConfig, Part, load_config
 from harness.parts.tools import problems
 
 
@@ -153,3 +153,25 @@ def test_a_dollar_limit_needs_the_part_that_keeps_it(tmp_path: Path) -> None:
     assert harness_table(tmp_path, 'parts = ["Budget"]\nmax_dollars = 1').harness.max_dollars == 1
     with pytest.raises(ValidationError, match='max_dollars needs "Budget" in `parts`'):
         harness_table(tmp_path, 'parts = ["Guides"]\nmax_dollars = 1')
+
+
+@pytest.mark.parametrize(
+    ("base_url", "endpoint"),
+    [
+        ("https://me:s3cret@box:1234/v1/", "https://box:1234/v1"),
+        ("https://s3cret@box/v1", "https://box/v1"),
+        ("https://box/v1?key=s3cret#s3cret", "https://box/v1"),
+        (None, ""),
+    ],
+)
+def test_the_endpoint_to_record_carries_no_credentials(base_url: str | None, endpoint: str) -> None:
+    assert ModelConfig(provider="openai-compatible", base_url=base_url).endpoint() == endpoint
+
+
+def test_instructions_can_be_replaced_one_by_one(tmp_path: Path) -> None:
+    path = tmp_path / "harness.toml"
+    path.write_text('[instructions]\nworker_code = "Write code."\n')
+    assert load_config(path, env={}).instructions == Instructions(worker_code="Write code.")
+    path.write_text('[instructions]\njudge = "Be kind."\n')
+    with pytest.raises(ValidationError, match="judge"):
+        load_config(path, env={})

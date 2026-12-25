@@ -25,7 +25,7 @@ from harness.job import Job, run_job
 from harness.parts.tools import SandboxError, problems
 from harness.task import TaskSpec
 from harness.tools.shell import Runner, StoppableRunner, make_runner
-from harness.trace import Tracer, read_trace, run_meta
+from harness.trace import Tracer, read_trace, redact, secret_values
 
 
 class EvalStopped(Exception):
@@ -104,12 +104,13 @@ def run_one(
     model: BaseChatModel,
     run_dir: Path,
     runner: Runner,
+    meta: dict[str, Any],
     session: Callable[..., RunResult] = run_session,
     reviewer: BaseChatModel | None = None,
     screener: BaseChatModel | None = None,
 ) -> Outcome:
     started = time.monotonic()
-    tracer = Tracer(run_dir, meta=run_meta(config.model()))
+    tracer = Tracer(run_dir, meta=meta)
     try:
         ws = fresh_copy(suite, run_dir / "workspace")
         job = Job(ws)
@@ -179,11 +180,14 @@ def run_eval(
     progress: Callable[[Outcome], None] = lambda _: None,
     workers: int = 1,
     outcomes: list[Outcome] | None = None,
+    *,
+    meta: dict[str, Any],
 ) -> list[Outcome]:
     """Every task under every configuration, `workers` runs at once.
 
     The outcomes are in the order of the runs, whichever finishes first. `outcomes` receives them while the eval goes
-    on, so a caller still has them when it is stopped. `progress` hears of one run at a time, as they finish.
+    on, so a caller still has them when it is stopped. `progress` hears of one run at a time, as they finish. `meta`
+    (see `run_meta`) starts every trace.
 
     With several workers, Ctrl-C raises once every command has ended and nothing is recorded any more. Threads may still
     wait for a model then, and go on with their run after it answers: end the process. A second Ctrl-C would disturb
@@ -201,7 +205,9 @@ def run_eval(
         # LangChain changes a model on its first call, which fails while another thread uses the same one
         own = model.model_copy()
         own_reviewer, own_screener = (role and role.model_copy() for role in (reviewer, screener))
-        outcome = run_one(suite, task, eval_config, config, own, run_dir, runner, session, own_reviewer, own_screener)
+        outcome = run_one(
+            suite, task, eval_config, config, own, run_dir, runner, meta, session, own_reviewer, own_screener
+        )
         with saving:
             if stopped:  # what the stop did to the end of a run is not its result
                 return
@@ -225,15 +231,20 @@ def _rate(items: list[Outcome]) -> str:
     return f"{sum(o.passed for o in items)}/{len(items)}" if items else "–"
 
 
-def results_table(
-    outcomes: list[Outcome], model_name: str, date: str | None = None, provider: str = "", workers: int = 1
-) -> str:
+def results_table(outcomes: list[Outcome], meta: dict[str, Any], date: str | None = None, workers: int = 1) -> str:
+    """`meta` says what produced the outcomes, as in their traces (see `run_meta`)."""
     date = date or datetime.now().strftime("%Y-%m-%d")
     configs = list(dict.fromkeys(o.config for o in outcomes))
     tasks = list(dict.fromkeys(o.task for o in outcomes))
     lines = [
-        f"### Results · {model_name}{f' via {provider}' if provider else ''} · {date}"
+        f"### Results · {meta['model']} via {meta['provider']} · {date}"
         + (f" · {workers} runs at once" if workers > 1 else ""),
+        "",
+        f"Harness version: {meta['harness']}",
+        "",
+        "| Role | Provider | Model | Endpoint |",
+        "|---|---|---|---|",
+        *(f"| {role} | {m['provider']} | {m['model']} | {m['base_url']} |" for role, m in meta["roles"].items()),
         "",
         "| Harness | Passed | Code | Research | Avg steps | Avg time | Avg tokens | Pass-throughs | Max attempts |",
         "|---|---|---|---|---|---|---|---|---|",
@@ -282,12 +293,10 @@ def results_path(outcomes: list[Outcome], model_name: str, results_dir: Path) ->
     return path
 
 
-def write_results(
-    outcomes: list[Outcome], model_name: str, results_dir: Path, provider: str = "", workers: int = 1
-) -> Path:
+def write_results(outcomes: list[Outcome], meta: dict[str, Any], results_dir: Path, workers: int = 1) -> Path:
     results_dir.mkdir(exist_ok=True)
-    path = results_path(outcomes, model_name, results_dir)
-    path.write_text(results_table(outcomes, model_name, provider=provider, workers=workers))
+    path = results_path(outcomes, meta["model"], results_dir)
+    path.write_text(redact(results_table(outcomes, meta, workers=workers), secret_values()))
     return path
 
 
