@@ -69,6 +69,8 @@ def classify(record: dict[str, Any]) -> tuple[str, str] | None:
         return "review-reject", "; ".join(record["reasons"])[:200]
     if event == "stuck":
         return "stuck", f"repeated a failing call {record['repeats']} times"
+    if event == "crash":
+        return "crash", record["error"]  # a bug, which no rule for the agent can fix
     if event == "stop" and record["status"] == "max_dollars" and record["reason"].endswith(UNKNOWN_COST):
         return "unknown-cost", record["reason"]  # a price is missing, which no rule for the agent can fix
     if event == "stop" and record["status"] in ("max_steps", "timeout", "max_dollars"):
@@ -76,13 +78,23 @@ def classify(record: dict[str, Any]) -> tuple[str, str] | None:
     return None
 
 
+def unfinished(records: Iterable[dict[str, Any]]) -> bool:
+    """Whether the last session of any feature ended without finishing: a job goes on after a feature that failed."""
+    feature, endings = "", {}
+    for record in records:
+        if record["event"] == "feature":
+            feature = record["id"]
+        elif record["event"] in ("stop", "crash"):
+            endings[feature] = record.get("status", "crash")
+    return any(status != "done" for status in endings.values())
+
+
 def analyse(traces: Iterable[Path]) -> Report:
     report = Report()
     for path in traces:
         records = read_trace(path)
         report.runs += 1
-        stops = [r for r in records if r["event"] == "stop"]
-        if stops and stops[-1]["status"] != "done":
+        if unfinished(records):
             report.failed_runs += 1
         seen: set[str] = set()
         for record in records:
