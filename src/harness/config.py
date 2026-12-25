@@ -152,7 +152,7 @@ DEFAULT_ALLOW = [
 class SandboxConfig(Strict):
     kind: Literal["docker", "local"] = "docker"
     # "local" runs commands directly on this machine without isolation: only for trusted models.
-    image: str = "harness-sandbox:1"
+    image: str = "harness-sandbox:2"
     allow: list[str] = DEFAULT_ALLOW
     timeout_s: float = 120.0
     memory: str = "1g"

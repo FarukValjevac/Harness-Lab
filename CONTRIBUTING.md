@@ -63,13 +63,15 @@ fails when any file in it is changed, added or removed.
 New tasks belong to the hard tier, on the larger project in `practice/hard/workspace/`. There are none yet; the issues of
 [US-14](https://github.com/FarukValjevac/Harness-Lab/issues/100) plan them. The project has its own environment: run its
 checks from its folder (`uv run ruff check`, `uv run ruff format --check`, `uv run mypy .`, `uv run pytest`).
-[DATA.md](DATA.md) says how the data was made.
+[DATA.md](DATA.md) says how the data was made. `uv run harness gen-tasks --kind K --seed N` lets a model write a candidate;
+it needs a strong one, with `max_tokens` high enough for a whole task (16,000 or more).
 
 A task needs no harness code. The easy tasks show the format:
 
 - **A code task** is three files with the same id: `tasks/<id>.toml` (`id`, `goal`, `acceptance`),
   `graders/<id>.py` (hidden pytest tests the agent never sees) and `solutions/<id>.toml` (`[[edit]]` entries that
-  solve it). `roman` is an example.
+  solve it). `roman` is an example. A hard task may also have `setups/<id>.toml`: edits made before the agent starts,
+  such as a planted bug.
 - **A research task** is `tasks/<id>.toml` with `kind = "research"` and `graders/<id>.toml` with the `facts` the
   answer must contain. `research-python` is an example.
 - `tests/test_grading.py` checks the easy code tasks, and every code task has to meet the same rule: its reference

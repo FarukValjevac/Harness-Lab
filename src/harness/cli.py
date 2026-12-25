@@ -8,16 +8,19 @@ import sys
 import traceback
 from collections.abc import Collection, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
+from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import tool
 from pydantic import ValidationError
 
 from harness import __version__
-from harness.config import CONFIG_FILE, Config, Part, load_config
+from harness.config import CONFIG_FILE, Config, Part, Role, load_config
+from harness.cost import Spending
 from harness.evals import EvalStopped, Outcome, eval_dir, load_configs, run_eval, write_results
-from harness.grading import load_suite
+from harness.gen import KINDS, GeneratedKind, NoCandidateError, NoProjectError, generate
+from harness.grading import Suite, load_suite
 from harness.job import Job, run_job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
 from harness.models import MissingKeyError, role_model, session_models
@@ -25,7 +28,7 @@ from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import SandboxError, ToolError, problems
 from harness.repo import STATE_DIR, JobError, NotDiscardedError
 from harness.task import SpecError, load_task
-from harness.tools.shell import STOP_SIGNALS, stopped_once
+from harness.tools.shell import STOP_SIGNALS, make_runner, stopped_once
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
 from harness.versions import FIRST, diff, load_version, version_in_use, version_names
 
@@ -65,6 +68,14 @@ def build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--workers", type=at_least_one, default=1, help="runs at the same time (default: 1)")
     ev.add_argument("--runs", type=Path, default=Path("runs"))
     ev.add_argument("--results", type=Path, default=Path("results"))
+    gen = commands.add_parser("gen-tasks", help="let a model write a candidate for a hard task")
+    gen.add_argument("--kind", choices=KINDS, required=True, help="the kind of task, each testing one harness part")
+    gen.add_argument("--seed", type=int, required=True, help="picks which rules of the project the task is about")
+    gen.add_argument(
+        "--generator", choices=get_args(Role), default="worker", help="whose model writes it (default: worker)"
+    )
+    gen.add_argument("--project", type=Path, default=Path("practice/hard/workspace"), help="the practice project")
+    gen.add_argument("--out", type=Path, default=Path("runs/candidates"), help="where the candidate is written")
     lessons = commands.add_parser("lessons", help="summarise failures in traces and propose rules for AGENTS.md")
     lessons.add_argument("runs", type=Path, nargs="?", default=Path("runs"), help="directory with traces")
     lessons.add_argument("--workspace", type=Path, help="workspace whose AGENTS.md may receive accepted rules")
@@ -351,6 +362,36 @@ def evaluate(args: argparse.Namespace) -> int:
         return report()
 
 
+def gen_task(kind: GeneratedKind, seed: int, role: Role, project: Path, out: Path) -> int:
+    if (config := settings()) is None or in_a_job(project) or in_a_job(out):
+        return 2
+    spending = Spending(config.prices)
+    try:
+        model = role_model(config, role)
+        candidate = generate(
+            kind,
+            seed,
+            model,
+            Suite(out, project),
+            make_runner(config.sandbox),
+            record=lambda reply: spending.record(model, reply),
+        )
+    except (MissingKeyError, NoProjectError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except (NoCandidateError, ModelError, SandboxError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if spending.dollars is None:
+            print("cost: not known (is the model in [prices] of harness.toml?)")
+        elif spending.dollars:
+            print(f"cost: ${spending.dollars:.2f}")
+    print(f"{candidate.task.id}: {candidate.task.goal}")
+    print(f"written to {out} on try {candidate.tries}")
+    return 0
+
+
 def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
     if in_a_job(runs) or (workspace and led_out_of_a_job(workspace)):
         return 2
@@ -427,6 +468,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 130
     if args.command == "eval":
         return evaluate(args)
+    if args.command == "gen-tasks":
+        return gen_task(args.kind, args.seed, args.generator, args.project, args.out)
     if args.command == "lessons":
         return learn(args.runs, args.workspace, args.min_runs)
     if args.command == "versions":

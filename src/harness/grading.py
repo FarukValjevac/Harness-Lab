@@ -10,21 +10,27 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from harness.checks import CommandCheck, standard_checks
 from harness.parts.citations import SOURCE_LINE, check_citations, clean_url
 from harness.task import TaskSpec, load_task
+from harness.tools.files import SKIP_DIRS, Workspace
 from harness.tools.shell import Runner
 from harness.tools.web import PageCache, web_tools
 
 HIDDEN_TEST = "tests/test_zz_hidden_grader.py"
+NO_TESTS_RAN = 5
+"""pytest's exit code for a file without tests, or where all are skipped."""
 
 
 @dataclass(frozen=True)
 class Suite:
     root: Path
+    project: Path | None = None
+    """The practice project, for tasks that are not next to it. None: the suite's own `workspace/`."""
 
     @property
     def workspace(self) -> Path:
-        return self.root / "workspace"
+        return self.project or self.root / "workspace"
 
     def tasks(self, only: list[str] | None = None) -> list[TaskSpec]:
         specs = [load_task(p) for p in sorted((self.root / "tasks").glob("*.toml"))]
@@ -36,24 +42,47 @@ class Suite:
     def solution(self, task_id: str) -> Path:
         return self.root / "solutions" / f"{task_id}.toml"
 
+    def setup(self, task_id: str) -> Path:
+        """What a task changes in the project before the agent starts, such as a planted bug. Most have none."""
+        return self.root / "setups" / f"{task_id}.toml"
+
+    def origin(self, task_id: str) -> Path:
+        """The kind of a hard task and how it was made."""
+        return self.root / "origins" / f"{task_id}.toml"
+
 
 @dataclass(frozen=True)
 class Grade:
     passed: bool
     detail: str = ""
+    output: str = ""
+    """What the hidden tests printed. For whoever writes or studies tasks, never for the agent."""
+    no_tests: bool = False
+    """No test ran. Such hidden tests cannot fail anybody."""
 
 
-def fresh_copy(suite: Suite, target: Path) -> Path:
+def fresh_copy(suite: Suite, target: Path, task: TaskSpec | None = None) -> Path:
+    """The practice project as the agent finds it, with the task's setup if it has one."""
     if target.exists():
         shutil.rmtree(target)
-    shutil.copytree(suite.workspace, target)
+    shutil.copytree(suite.workspace, target, ignore=shutil.ignore_patterns(*SKIP_DIRS))
+    if task and suite.setup(task.id).exists():
+        apply_edits(target, suite.setup(task.id))
     return target
 
 
 def apply_edits(workspace: Path, edits_file: Path) -> None:
-    """Apply a solution: `[[edit]]` entries with file, old (optional) and new. No old = append."""
+    """Apply a solution or a setup: `[[edit]]` entries with file, old (optional) and new.
+
+    No old = append, or create the file.
+    """
+    ws = Workspace(workspace)
     for edit in tomllib.loads(edits_file.read_text())["edit"]:
-        path = workspace / edit["file"]
+        path = ws.resolve(edit["file"])
+        if not path.exists() and "old" not in edit:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(edit["new"])
+            continue
         text = path.read_text()
         if "old" in edit:
             if text.count(edit["old"]) != 1:
@@ -73,12 +102,14 @@ def clear_hidden_test(workspace: Path) -> Path:
     return hidden
 
 
-def grade_code(suite: Suite, task: TaskSpec, workspace: Path, runner: Runner) -> Grade:
+def grade_code(suite: Suite, task: TaskSpec, workspace: Path, runner: Runner, *, hidden_only: bool = False) -> Grade:
+    """Run the hidden tests with the workspace's own, or alone."""
+    only = [HIDDEN_TEST] if hidden_only else []
     test = suite.grader(task.id, ".py").read_bytes()
     try:
         clear_hidden_test(workspace).write_bytes(test)
         try:
-            outcome = runner.run(["pytest", "-q", "--no-header", "-p", "no:cacheprovider"], workspace, 300)
+            outcome = runner.run(["pytest", "-q", "--no-header", "-p", "no:cacheprovider", *only], workspace, 300)
         finally:
             clear_hidden_test(workspace)
     except OSError as exc:
@@ -86,7 +117,27 @@ def grade_code(suite: Suite, task: TaskSpec, workspace: Path, runner: Runner) ->
     if outcome.timed_out:
         return Grade(False, "tests timed out")
     summary = outcome.output.strip().splitlines()[-1:] or ["no output"]
-    return Grade(outcome.exit_code == 0, summary[0])
+    return Grade(outcome.exit_code == 0, summary[0], outcome.output, outcome.exit_code == NO_TESTS_RAN)
+
+
+def broken_rule(suite: Suite, task: TaskSpec, runner: Runner, scratch: Path) -> str:
+    """How a code task breaks the rule for the hard ones, or "": the reference solution passes the hidden tests and the
+    project's checks, its format check among them, and the untouched project fails the hidden tests, whatever its own
+    tests say. The easy tasks are not formatted; `tests/test_grading.py` has the rule for them."""
+    untouched = grade_code(suite, task, fresh_copy(suite, scratch / "untouched", task), runner, hidden_only=True)
+    if untouched.passed or untouched.no_tests:
+        return "the hidden tests pass without the solution"
+    solved = fresh_copy(suite, scratch / "solved", task)
+    apply_edits(solved, suite.solution(task.id))
+    for hidden_only in (False, True):  # alone too, because a conftest.py can leave the file out of the whole suite
+        grade = grade_code(suite, task, solved, runner, hidden_only=hidden_only)
+        if not grade.passed:
+            tests = "the hidden tests" if hidden_only else "the hidden tests or the project's own"
+            return f"the reference solution fails {tests}: {grade.detail}\n{grade.output}"
+    ws = Workspace(solved)
+    formatted = CommandCheck("ruff format", ["ruff", "format", "--diff", "."], ws, runner)
+    results = [check.run() for check in [*standard_checks(["ruff", "mypy", "imports"], ws, runner), formatted]]
+    return "\n".join(f"the reference solution fails {r.name}: {r.report}" for r in results if not r.ok)
 
 
 def grade_research(suite: Suite, task: TaskSpec, answer: str, fetch: PageCache | None = None) -> Grade:
@@ -110,4 +161,14 @@ def load_suite(path: Path) -> Suite:
     return Suite(path)
 
 
-__all__ = ["Grade", "Suite", "apply_edits", "fresh_copy", "grade_code", "grade_research", "load_suite", "load_task"]
+__all__ = [
+    "Grade",
+    "Suite",
+    "apply_edits",
+    "broken_rule",
+    "fresh_copy",
+    "grade_code",
+    "grade_research",
+    "load_suite",
+    "load_task",
+]
