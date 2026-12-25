@@ -29,7 +29,10 @@ from harness.parts.tools import SandboxError, problems
 from harness.results import UNGRADED, Outcome
 from harness.task import TaskSpec
 from harness.tools.shell import Runner, StoppableRunner, make_runner
-from harness.trace import Tracer, read_trace, summarize_trace
+from harness.trace import Tracer, read_trace, redact, secret_values, summarize_trace
+
+GRADER_OUTPUT = "grader.txt"
+"""What the hidden tests printed in a failed run, in its folder. For whoever studies failures."""
 
 
 class EvalStopped(Exception):
@@ -136,6 +139,8 @@ def run_one(
     except Exception as exc:  # and so is one of the harness itself
         finished = False
         grade = Grade(False, f"crash: {type(exc).__name__}: {exc}")
+    if grade.output and not grade.passed:  # next to the workspace, where the agent never sees it
+        (run_dir / GRADER_OUTPUT).write_text(redact(grade.output, secret_values()))
     records = read_trace(tracer.path) if tracer.path.exists() else []
     spent = summarize_trace(records)
     outcome = Outcome(
