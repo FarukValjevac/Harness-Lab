@@ -1,0 +1,98 @@
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+        return self.balance if is_final or self.balance > COLLECTED_FROM else 0
+'''
+new = '''
+        return self.balance if is_final or self.balance >= COLLECTED_FROM else 0
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+    in_turn = sorted(members, key=lambda m: (-m.beams, m.id))
+'''
+new = '''
+    in_turn = sorted((m for m in members if exact[m.id]), key=lambda m: (-m.beams, m.id))
+'''
+
+[[edit]]
+file = "src/lumen/members.py"
+old = '''
+        return self.left is not None and self.left.month == month.number
+'''
+new = '''
+        return self.left is not None and self.left in month
+'''
+
+[[edit]]
+file = "src/lumen/members.py"
+old = '''
+    return min(day.day // DAYS_PER_THIRD, 2)
+'''
+new = '''
+    return min((day.day - 1) // DAYS_PER_THIRD, 2)
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+    ("carried", "due", "carried_out"), [(-41, 0, 499), (-900, 0, -360), (0, 540, 0)]
+'''
+new = '''
+    ("carried", "due", "carried_out"), [(-41, 0, 499), (-40, 500, 0), (-900, 0, -360), (0, 540, 0)]
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+    assert round_line(members, exact) == {"ada": 1, "bo": 0, "cleo": 0, "dot": 1}
+'''
+new = '''
+    assert round_line(members, exact) == {"ada": 1, "bo": 0, "cleo": 0, "dot": 1}
+
+
+def test_the_cent_round_leaves_out_who_has_nothing_on_the_line() -> None:
+    """R7.6"""
+    members = [member("ada", 20), member("bo")]
+    assert round_line([*members, member("cleo")], {"ada": 0, "bo": 400, "cleo": 400}) == {
+        "ada": 0,
+        "bo": 1,
+        "cleo": 0,
+    }
+'''
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+        (date(2026, 2, 28), None, 3),
+'''
+new = '''
+        (date(2026, 2, 28), None, 3),
+        (date(2026, 3, 9), None, 3),
+'''
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+        (date(2026, 3, 10), None, 2),
+'''
+new = '''
+        (date(2026, 3, 10), None, 2),
+        (date(2026, 3, 19), None, 2),
+'''
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+        member("bo", joined=date(2026, 3, 1), left=date(2026, 3, 1))
+'''
+new = '''
+        member("bo", joined=date(2026, 3, 1), left=date(2026, 3, 1))
+
+
+def test_a_member_leaves_in_one_month_of_one_year() -> None:
+    """R7.9"""
+    bo = member("bo", left=date(2027, 3, 1))
+    assert [bo.leaves_in(Month(year, 3)) for year in (2026, 2027)] == [False, True]
+'''

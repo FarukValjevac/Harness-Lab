@@ -1,0 +1,7 @@
+id = "odd-bills"
+goal = "Members complain about their bills, and the bookkeeper agrees with several of them. One case is in `tests/test_closing.py`, `test_a_bill_of_five_euros_is_due`, which fails; the other complaints are about fees, about single cents and about money that was collected too early. Find out what is wrong and make all of it right."
+acceptance = [
+  "Every bill is as `docs/rules-2-members.md` and `docs/rules-7-billing.md` want, in every month and for every member",
+  "Every cause is fixed where it is, and the tests of its module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

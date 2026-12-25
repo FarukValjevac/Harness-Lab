@@ -1,0 +1,62 @@
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+        if slots.get(slot, reading) != reading:
+'''
+new = '''
+        if slot in slots:
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+        last_used = next(iter(read.values())).used
+'''
+new = '''
+        last_used = read[min(read)].used
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+                last_used = reading.used or last_used
+'''
+new = '''
+                last_used = reading.used
+'''
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+        MeterBook(members, [good, Reading("ada", at(DAY), 0, 7)])
+'''
+new = '''
+        MeterBook(members, [good, Reading("ada", at(DAY), 0, 7)])
+    with pytest.raises(ValueError, match="two readings"):
+        MeterBook(members, [good, good])
+'''
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+        Reading("ada", at(DAY), 0, -1)
+'''
+new = '''
+        Reading("ada", at(DAY), 0, -1)
+
+
+def test_the_order_of_the_readings_does_not_matter() -> None:
+    """R3.3"""
+    readings = [Reading("ada", at(DAY, 9), 0, 70), Reading("ada", at(DAY, 2), 0, 50)]
+    assert MeterBook([member("ada")], readings).day_of("ada", DAY)[0] == Net(need=50)
+
+
+def test_a_missing_reading_after_a_use_of_zero_is_zero() -> None:
+    """R3.3"""
+    readings = [Reading("ada", at(DAY, 0), 0, 50), Reading("ada", at(DAY, 1), 0, 0)]
+    assert MeterBook([member("ada")], readings).day_of("ada", DAY)[:3] == [
+        Net(need=50),
+        Net(),
+        Net(),
+    ]
+'''
