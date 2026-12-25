@@ -1,6 +1,25 @@
 # Results
 
-Results are written by `harness eval` to this folder. Each table names the model and provider and shows the average tokens per run, and every trace starts with the provider, model and endpoint that produced it, so results from hosted models stay comparable when a model name later points elsewhere. The latest run ([`2026-11-29-harness-coder-bare+full.md`](2026-11-29-harness-coder-bare+full.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
+Results are written by `harness eval` to this folder. Each table names the model and provider and shows the average tokens per run, and every trace starts with the provider, model and endpoint that produced it, so results from hosted models stay comparable when a model name later points elsewhere.
+
+## Three runs of all 12 tasks, on slower machines
+
+[`2026-12-25-harness-coder-bare+full.md`](2026-12-25-harness-coder-bare+full.md): the same model, all 12 tasks, three runs each, on GitHub's free Linux runners without a GPU. It checked that v2's agent loop, now on LangChain, does as well as v1's, so v1's loop ran the same tasks on the same kind of machine ([`2026-12-25-harness-coder-bare+full-v1-loop.md`](2026-12-25-harness-coder-bare+full-v1-loop.md)). Runs that passed:
+
+| Harness | v2's loop | v1's loop |
+|---|---|---|
+| bare | 0 of 36 | 0 of 36 |
+| full | 2 of 36 | 0 of 36 |
+
+**What it shows.**
+
+- *The new loop is no worse.* Both passes are fix-word-count. A difference of two runs is within noise.
+- *The 4 of 4 below does not hold on a slow machine.* On the four tasks of that run, the full harness passed 2 of 12 with v2's loop and 0 of 12 with v1's. So the change of loop is not the reason. 22 of the 36 full runs with v2's loop ended at the limit of 8 minutes per session, and 12 at the limit of 25 steps. The run below averaged 7.9 minutes on a faster machine, so it was close to that limit too. How much is the machine and how much is luck, one run per task cannot tell.
+- *The harness does not say "done" too early.* The bare model declared 34 of 36 runs done, and every one was wrong. With the full harness, 2 runs ended as done, and the hidden graders passed both.
+
+## One run of four tasks
+
+The run on a faster machine ([`2026-11-29-harness-coder-bare+full.md`](2026-11-29-harness-coder-bare+full.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
 
 | Harness | Passed | Code | Research | Avg steps | Avg time |
 |---|---|---|---|---|---|
