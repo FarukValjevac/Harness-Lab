@@ -1,7 +1,32 @@
 # Practice data
 
 How the data in `practice/` was made and checked. All of it was made for harness-lab; nothing is copied from other
-projects, courses or real organisations.
+projects, courses or real organisations. It is licensed under [CC-BY-4.0](practice/LICENSE).
+
+## The easy tasks (`practice/easy/`)
+
+v1's suite: textkit, a small text library, with 8 code tasks and 4 research tasks, their hidden graders, and reference
+solutions for the code tasks.
+
+| | |
+|---|---|
+| Made | Added on 29 November 2026, in one commit (`4220762`, #40) |
+| How | Not recorded: neither whether they were written by hand or with a language model, nor which model or prompt |
+| Seed | None recorded, and there is no generator for them in the repository |
+| Calibration | None recorded |
+| Changed since | Never. They were moved from `practice/` to `practice/easy/` unchanged and are frozen as v1 had them |
+
+How they are checked:
+
+- **Code tasks**: since the commit that added them, a test checks that each reference solution passes its hidden grader
+  and that the untouched project fails it.
+- **Research tasks**: a test tries the grader of one, `research-python`, on a made-up page. How the expected facts of
+  the four were chosen and checked is not recorded.
+- **Review**: no review of the single tasks is recorded.
+
+They are classic exercises that a strong model may know from its training, so they cannot measure strong models. The
+harness was also fixed on the problems that four of them exposed in the first eval run: see
+[results/README.md](results/README.md).
 
 ## Lumen Collective (`practice/hard/workspace/`)
 
@@ -29,3 +54,8 @@ How it was checked:
 There are no planted bugs in it. A task that needs one brings it along.
 
 The maintainer still reads the project through by hand before the first task is built on it.
+
+## The hard tasks
+
+Not made yet. This file will say how each set was made, with which generator, model and seed, how it was calibrated and
+who reviewed it.

@@ -44,7 +44,8 @@ Read these before you plan or change anything; open the others when the work tou
 - `practice/easy/`: the eval suite, v1's tasks: `workspace/` project, `tasks/`, hidden `graders/`, reference
   `solutions/`. Frozen byte for byte: never edit, add or remove a file there.
 - `practice/hard/workspace/`: Lumen Collective, the project for v2's hard tasks: an environment and checks of its own.
-- `DATA.md`: how the practice data was made and checked.
+- `DATA.md`: how the practice data was made and checked. `practice/LICENSE`: CC-BY-4.0 for all of `practice/`; the
+  code is MIT.
 - `harness.toml`: settings and the list of `parts` in use. `evals.toml`: the configurations an eval compares, each
   with the parts it drops.
 - `results/`: eval results, written by `harness eval`, with `results/README.md` explaining them. `runs/`: traces,

@@ -80,6 +80,12 @@ Rules for every task: the acceptance criteria say what the graders check, withou
 task has facts that are stable and on a public page. A hard task is one that a strong model without the harness fails
 in most runs.
 
+Everything in `practice/` is licensed under [CC-BY-4.0](practice/LICENSE), the code outside it under [MIT](LICENSE). By
+contributing a task you agree to publish it under CC-BY-4.0: anyone may use and change it, also commercially, if they
+give credit. So contribute only what was made for harness-lab and is yours to license, nothing copied from other
+projects, courses or benchmarks, and say in the pull request how it was made (by hand, or with which model and prompt)
+for [DATA.md](DATA.md).
+
 ## Eval results
 
 Results are files in `results/`, written by `harness eval`. A pull request that adds results:
