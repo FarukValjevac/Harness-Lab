@@ -1,5 +1,6 @@
 import json
 import shutil
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
@@ -399,6 +400,36 @@ def test_run_pauses_when_the_model_is_not_available(ws: Path, monkeypatch: pytes
     assert main(["run", "ws", "--task", "task.toml"]) == 1
     out = capsys.readouterr().out
     assert "paused: HTTP 401: bad key; check the API key\nresume later: harness run ws --resume" in out
+
+
+def test_run_stopped_with_ctrl_c_says_how_to_resume(ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    class CtrlC(LocalRunner):
+        def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+            signal.raise_signal(signal.SIGINT)
+            return super().run(argv, cwd, timeout)
+
+    config = Config(harness=HarnessConfig(parts=["Budget"]))
+    ping_with(monkeypatch, call("run_command", command="ls"), say("did it"))
+    monkeypatch.setattr("harness.cli.load_config", lambda: config)
+    monkeypatch.setattr("harness.agent.make_runner", lambda _: CtrlC())
+    monkeypatch.setattr("harness.cli.run_job", run_job)
+    assert main(["run", "ws", "--task", "task.toml"]) == 130
+    assert capsys.readouterr().err == "\nstopped; resume later: harness run ws --resume\n"
+
+    assert main(["run", "ws", "--resume"]) == 0
+    assert "one: passed after 1 attempt" in capsys.readouterr().out
+
+
+def test_run_stopped_before_there_is_a_job_does_not_offer_to_resume(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    def stopped(path: Path) -> None:
+        raise KeyboardInterrupt
+
+    ping_with(monkeypatch)
+    monkeypatch.setattr("harness.cli.load_task", stopped)
+    assert main(["run", "ws", "--task", "task.toml"]) == 130
+    assert capsys.readouterr().err == "\nstopped\n"
 
 
 def test_run_lists_the_features_left_for_a_person_and_why(

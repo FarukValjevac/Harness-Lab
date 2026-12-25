@@ -28,6 +28,7 @@ RULE_FILES = (":(glob)**/.gitignore", ":(glob)**/.gitattributes", ALL_BUT_STATE[
 """The files that change how git treats others: which it ignores and how it writes them."""
 RULES_DIR = f"{STATE_DIR}/rules"
 """See `keep_rules`."""
+NOT_COMMITTED = "the finished work was not committed"
 
 
 class JobError(Exception):
@@ -124,14 +125,35 @@ def ensure_repo(root: Path) -> None:
         or_refuse(git(root, "commit", "-q", "--allow-empty", "-m", "chore: starting point for the harness"))
 
 
-def commit(root: Path, message: str) -> str:
-    """The commit that holds all work but the job state: a new one, or the last one if nothing has changed since."""
+def _stage_work(root: Path) -> None:
+    """Stage all work, or raise: the next failed attempt would discard what is missing from the commit."""
     if not owns_repo(root):
         raise RuntimeError(f"refusing to commit in {root}: it is not the top of its own git repository")
-    problem = "the finished work was not committed"
-    stage_all(root, problem)
+    stage_all(root, NOT_COMMITTED)
+
+
+def commit(root: Path, message: str) -> str:
+    """The commit that holds all work but the job state: a new one, or the last one if nothing has changed since."""
+    _stage_work(root)
     if git(root, "diff", "--cached", "--quiet").returncode != 0:
-        or_refuse(git(root, "commit", "-q", "-m", message), problem)
+        or_refuse(git(root, "commit", "-q", "-m", message), NOT_COMMITTED)
+    return last_commit(root)
+
+
+def work_tree(root: Path) -> str:
+    """The git tree the next commit would hold. Stages the work, as `commit` does; git may delete the tree in time."""
+    _stage_work(root)
+    return or_refuse(git(root, "write-tree"), NOT_COMMITTED).stdout.strip()
+
+
+def changed_paths(root: Path, old: str, new: str) -> set[str] | None:
+    """What differs between two commits or trees, a renamed file under both names. None: git does not have both."""
+    options = ("-r", "--no-renames", "--name-only", "-z", KEEP_OUT_OF_NESTED)
+    listed = git(root, "diff-tree", *options, "--end-of-options", old, new, "--", *ALL_BUT_STATE)
+    return set(listed.stdout.split("\0")) - {""} if listed.returncode == 0 else None
+
+
+def last_commit(root: Path) -> str:
     return git(root, "rev-parse", "HEAD").stdout.strip()
 
 

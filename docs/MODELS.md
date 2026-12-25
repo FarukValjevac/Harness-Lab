@@ -110,7 +110,8 @@ less for reading its prompt cache and more for writing it. The provider's bill i
 The part `Budget` keeps it, so that has to be in `parts`.
 
 - **Every model call counts:** the worker's, the reviewer's, the screener's and those for handoff notes, over all
-  attempts and sessions of the feature. The next feature starts at $0, and so does one that continues with `--resume`.
+  attempts and sessions of the feature, also after `--resume`. The next feature starts at $0. Only the calls of a
+  session that ends because the harness is killed or the computer goes down are not counted.
 - **The harness looks before each call of the worker.** Once the limit is reached the feature stops as `max_dollars`
   and its changes are discarded, as with `max_steps`, but it gets no second attempt. A call's cost is only known
   afterwards, so the last one can go over the limit, and so can what directly follows it: a review, or the screener's

@@ -118,6 +118,7 @@ def run_one(
             session=session,
             runner=runner,
             emit=tracer.emit,
+            resumable=False,  # a stopped eval starts its runs anew
         )
         if summary.paused:
             raise EvalStopped(summary.paused)
