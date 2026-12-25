@@ -16,7 +16,7 @@ flowchart LR
     C -- fail: report --> L
     C -- pass --> R{"Reviewer<br/>rubric, no tools"}
     R -- reject: reasons --> L
-    R -- approve --> J["Job<br/>mark passed · commit · progress note"]
+    R -- approve --> J["Job<br/>commit · mark passed · progress note"]
     L -- context full --> H[Handoff note] --> S
     L -. every event .-> Tr[Trace] --> E[Evals · lessons]
 ```
@@ -29,19 +29,44 @@ flowchart LR
 | **Checks** | ruff, mypy, pytest and architecture rules run when the agent says it is done; failures go back as a short report. Fast checks also run after every edit. | [`parts/check_gate.py`](../src/harness/parts/check_gate.py), [`checks.py`](../src/harness/checks.py) |
 | **Citations** | Research answers must cite fetched sources, and quotes must really be on the page. | [`parts/citations.py`](../src/harness/parts/citations.py) |
 | **Reviewer** | A second agent with a fixed rubric sees only the task and the diff and can send the work back. When its rounds are used up the work passes without approval, and the trace records it. | [`parts/reviewer.py`](../src/harness/parts/reviewer.py) |
-| **Memory** | A feature list only the harness can mark as passed, progress notes, one commit per feature, resumable jobs. | [`job.py`](../src/harness/job.py), [`repo.py`](../src/harness/repo.py) |
+| **Memory** | A feature list only the harness can mark as passed, progress notes, one commit per feature, resumable jobs. See [Jobs](#jobs). | [`job.py`](../src/harness/job.py), [`repo.py`](../src/harness/repo.py) |
 | **Context reset** | Before the context window overflows, the agent writes a handoff note and a fresh session continues. | [`parts/context_reset.py`](../src/harness/parts/context_reset.py), [`job.py`](../src/harness/job.py) |
 | **Traces** | Every event as JSON lines, secrets removed, viewable as one HTML page. `harness run` keeps them, and its settings, outside the workspace. | [`trace.py`](../src/harness/trace.py) |
 | **Evals** | A practice project with 8 coding and 4 research tasks, hidden graders, and a runner that compares harness configurations. | [`evals.py`](../src/harness/evals.py), [`grading.py`](../src/harness/grading.py), [`practice/`](../practice) |
 | **Lessons** | Classifies failures across traces and proposes `AGENTS.md` rules for repeated ones; a human accepts them. | [`lessons.py`](../src/harness/lessons.py) |
+
+## Jobs
+
+A job is a LangGraph graph in [`job.py`](../src/harness/job.py). The order of its steps is code; a model only works
+inside `work`.
+
+```mermaid
+flowchart LR
+    pick -- open feature --> work
+    pick -- none --> E((end))
+    work -- done --> finish --> pick
+    work -- context full --> hand_off --> work
+    work -- failed or crashed --> fail --> pick
+    work -- rate limit --> pause --> E
+```
+
+- **`work`** gives the feature to a fresh worker: a new session that sees the task, the notes and the recent commits.
+- **`finish`** commits the work and then marks the feature passed.
+- **`fail`** discards the changes and counts the attempt. A feature gets `max_attempts` (2 by default) and is then left
+  for a person, while the job goes on with the next one. One that used up `max_dollars` gets no second attempt.
+- **What became of a feature** is written from the job's record in `.harness/features.json`, never from what the worker
+  says.
+
+These stop the job without counting an attempt: a rate limit, a sandbox that does not build, and finished work that
+cannot be saved or committed, which then stays in the workspace. `--resume` continues.
 
 ## Choosing the parts
 
 `parts` in the `[harness]` table of [`harness.toml`](../harness.toml) lists the middleware a session uses, by class
 name. Leave a name out to switch that part off. The order of the list changes nothing: the code runs the parts in a
 fixed order, because some orders are wrong. The other settings there tune a part (`checks`, `review_rounds`,
-`max_steps`) or the job (`memory`, `max_resets`), and do nothing when their part is left out. `checks` may not be empty:
-leave out `CheckGate` instead.
+`max_steps`) or the job (`memory`, `max_attempts`, `max_resets`), and do nothing when their part is left out.
+`checks` may not be empty: leave out `CheckGate` instead.
 
 | Left out | What happens |
 |---|---|

@@ -36,7 +36,7 @@ Read these before you plan or change anything; open the others when the work tou
   from harness-lab.
 - `src/harness/tools/`: file tools (workspace only), `shell.py` (allowlist, Docker sandbox), `web.py` (public addresses only).
 - `src/harness/task.py`, `checks.py`: task specs and prompts, the checks run in the workspace.
-- `src/harness/job.py`, `repo.py`: the job loop with its state and notes, and the harness's own git.
+- `src/harness/job.py`, `repo.py`: the job as a LangGraph graph with its record and notes, and the harness's own git.
 - `src/harness/trace.py`, `evals.py`, `grading.py`, `lessons.py`: traces, eval runner, hidden graders, lessons.
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,
   a chat model per role, the providers' clients, what each call cost, commands.
