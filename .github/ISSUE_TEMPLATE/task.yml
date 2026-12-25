@@ -1,5 +1,5 @@
 name: New practice task
-description: A coding or research task for the eval suite.
+description: A coding or research task for the hard tier, on the project in practice/hard/workspace.
 labels: [enhancement]
 body:
   - type: dropdown

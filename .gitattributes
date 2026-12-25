@@ -1,0 +1,2 @@
+# v1's tasks are frozen byte for byte: no line ending conversion on Windows.
+practice/easy/** -text

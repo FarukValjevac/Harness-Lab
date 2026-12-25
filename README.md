@@ -89,8 +89,8 @@ uv run harness ping                   # checks the model answers and can call to
 Run the agent on a copy of the practice project:
 
 ```sh
-cp -r practice/workspace /tmp/textkit
-uv run harness run /tmp/textkit --task practice/tasks/slugify.toml
+cp -r practice/easy/workspace /tmp/textkit
+uv run harness run /tmp/textkit --task practice/easy/tasks/slugify.toml
 uv run harness trace runs/<the new run>   # open the printed HTML file in a browser
 ```
 
@@ -186,4 +186,4 @@ Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tes
 
 ## License
 
-[MIT](LICENSE)
+The code is under [MIT](LICENSE); the practice data, everything in `practice/`, is under [CC-BY-4.0](practice/LICENSE) (credit: Faruk Valjevac, harness-lab).
