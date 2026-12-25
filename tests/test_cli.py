@@ -15,7 +15,7 @@ from langchain_core.messages.tool import invalid_tool_call
 from scripted import ScriptedModel, Step, call, say
 
 from harness import __version__
-from harness.cli import main
+from harness.cli import console, main
 from harness.config import Config, HarnessConfig
 from harness.evals import EvalStopped
 from harness.grading import Suite
@@ -219,6 +219,7 @@ def test_a_missing_key_is_named_before_anything_starts(
 
 
 REVIEWER = '[models.reviewer]\nprovider = "anthropic"\nmodel = "claude-x"\n'
+SCREENER = '[models.screener]\nprovider = "anthropic"\nmodel = "claude-y"\n'
 
 
 @pytest.mark.parametrize(
@@ -226,20 +227,27 @@ REVIEWER = '[models.reviewer]\nprovider = "anthropic"\nmodel = "claude-x"\n'
     [(["run", "ws", "--task", "task.toml"], "run_job"), ([*EVAL, "--only", "bare,full"], "run_eval")],
     ids=["run", "eval"],
 )
-def test_the_reviewers_table_names_its_model(
+def test_the_tables_of_the_reviewer_and_the_screener_name_their_models(
     ws: Path, monkeypatch: pytest.MonkeyPatch, command: list[str], runs: str
 ) -> None:
     class Started(Exception):
         pass
 
-    def start(*_: Any, reviewer: ScriptedModel, **__: Any) -> None:
-        raise Started(reviewer.name)
+    def start(*_: Any, reviewer: ScriptedModel, screener: ScriptedModel, **__: Any) -> None:
+        raise Started(reviewer.name, screener.name)
 
-    (ws.parent / "harness.toml").write_text(REVIEWER)
+    parts = '[harness]\nparts = ["Budget", "Reviewer", "Screener"]\n'
+    (ws.parent / "harness.toml").write_text(REVIEWER + SCREENER + parts)
     monkeypatch.setattr("harness.models.chat_model", lambda config, _: ScriptedModel([], name=config.model))
     monkeypatch.setattr(f"harness.cli.{runs}", start)
-    with pytest.raises(Started, match="claude-x"):
+    with pytest.raises(Started, match=r"claude-x.*claude-y"):
         main(command)
+
+
+def test_the_console_names_what_the_screener_did_not_pass(capsys: pytest.CaptureFixture[str]) -> None:
+    for verdict in ("clean", "flagged", "not screened"):
+        console("screen", {"tool": "read_file", "verdict": verdict, "detail": "", "call": None})
+    assert capsys.readouterr().out == "  screen: read_file flagged\n  screen: read_file not screened\n"
 
 
 def test_eval_runs_the_easy_tasks_by_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -254,13 +262,13 @@ def test_eval_runs_the_easy_tasks_by_default(monkeypatch: pytest.MonkeyPatch, tm
 
 
 @pytest.mark.parametrize("command", [["run", "ws", "--task", "task.toml"], [*EVAL, "--only", "bare"]])
-def test_a_reviewer_that_is_off_needs_no_key(ws: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]) -> None:
+def test_a_part_that_is_off_needs_no_key(ws: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]) -> None:
     def rate_limited(*_: Any, **__: Any) -> None:
         raise EvalStopped("started")
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr("harness.cli.run_eval", rate_limited)
-    (ws.parent / "harness.toml").write_text(f'{REVIEWER}\n[harness]\nparts = ["Budget"]\n')
+    (ws.parent / "harness.toml").write_text(f'{REVIEWER}{SCREENER}\n[harness]\nparts = ["Budget"]\n')
     assert main(command) == (0 if command[0] == "run" else 1)
 
 

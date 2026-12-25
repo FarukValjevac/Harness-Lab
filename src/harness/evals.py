@@ -101,6 +101,7 @@ def run_one(
     runner: Runner,
     session: Callable[..., RunResult] = run_session,
     reviewer: BaseChatModel | None = None,
+    screener: BaseChatModel | None = None,
 ) -> Outcome:
     started = time.monotonic()
     tracer = Tracer(run_dir, meta=run_meta(config.model()))
@@ -113,6 +114,7 @@ def run_one(
             config.model_copy(update={"harness": eval_config.harness}),
             model,
             reviewer=reviewer,
+            screener=screener,
             session=session,
             runner=runner,
             emit=tracer.emit,
@@ -168,6 +170,7 @@ def run_eval(
     runner: Runner | None = None,
     session: Callable[..., RunResult] = run_session,
     reviewer: BaseChatModel | None = None,
+    screener: BaseChatModel | None = None,
     progress: Callable[[Outcome], None] = lambda _: None,
 ) -> list[Outcome]:
     runner = runner or make_runner(config.sandbox)
@@ -176,7 +179,7 @@ def run_eval(
         for task in suite.tasks(tasks):
             for n in range(1, repeat + 1):
                 run_dir = out / eval_config.name / (task.id if repeat == 1 else f"{task.id}-{n}")
-                outcome = run_one(suite, task, eval_config, config, model, run_dir, runner, session, reviewer)
+                outcome = run_one(suite, task, eval_config, config, model, run_dir, runner, session, reviewer, screener)
                 outcomes.append(outcome)
                 # saved after every run, so stopping the eval keeps everything finished so far
                 (out / "results.json").write_text(json.dumps([asdict(o) for o in outcomes], indent=1))

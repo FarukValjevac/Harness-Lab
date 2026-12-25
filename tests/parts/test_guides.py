@@ -10,6 +10,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from scripted import ScriptedModel, call, say
 
 from harness.parts import Guides
+from harness.parts.tools import MAX_OUTPUT_CHARS
 from harness.tools.files import Workspace
 
 
@@ -75,6 +76,16 @@ def test_read_doc(root: Path) -> None:
     script = call("read_doc", name="architecture"), call("read_doc", name="../AGENTS"), say("done")
     results = [m["content"] for m in run(Guides(root), *script).calls[-1] if m["role"] == "tool"]
     assert results == ["Long architecture notes", "error: no document '../AGENTS'. Available: architecture"]
+
+
+def test_the_texts_of_the_documents_are_what_read_doc_answers(root: Path) -> None:
+    docs = root / "docs"
+    (docs / "long.md").write_text("long " * MAX_OUTPUT_CHARS)
+    (docs / "latin.md").write_bytes(b"caf\xe9")
+    (docs / "folder.md").mkdir()
+    guides = Guides(root)
+    answers = {call_tool(guides.tools, "read_doc", name=name) for name in ("architecture", "long")}
+    assert guides.doc_texts() == answers  # the other two cannot be read
 
 
 def test_documents_are_listed_by_name(root: Path) -> None:

@@ -1,7 +1,8 @@
 # Models
 
 Each role has its own model, set in [`harness.toml`](../harness.toml): the `worker` writes the code and the research
-answers, the `reviewer` reviews them, and later phases add the `judge`, the `screener` and the `improver`. A role
+answers, the `reviewer` reviews them, the `screener` looks for planted instructions in what tools return (off by
+default, see [HARNESS.md](HARNESS.md#untrusted-text)), and later phases add the `judge` and the `improver`. A role
 without its own `[models.<role>]` table uses the worker's. Local Ollama is the default and costs nothing.
 
 ```toml
@@ -108,12 +109,13 @@ less for reading its prompt cache and more for writing it. The provider's bill i
 `max_dollars` in the `[harness]` table of `harness.toml` limits what one feature may cost. It is off by default.
 The part `Budget` keeps it, so that has to be in `parts`.
 
-- **Every model call counts:** the worker's, the reviewer's and those for handoff notes, over all attempts and
-  sessions of the feature, also after `--resume`. The next feature starts at $0. Only the calls of a session that ends
-  because the harness is killed or the computer goes down are not counted.
+- **Every model call counts:** the worker's, the reviewer's, the screener's and those for handoff notes, over all
+  attempts and sessions of the feature, also after `--resume`. The next feature starts at $0. Only the calls of a
+  session that ends because the harness is killed or the computer goes down are not counted.
 - **The harness looks before each call of the worker.** Once the limit is reached the feature stops as `max_dollars`
   and its changes are discarded, as with `max_steps`, but it gets no second attempt. A call's cost is only known
-  afterwards, so the last one can go over the limit, and so can a review that directly follows it. Finished work that
+  afterwards, so the last one can go over the limit, and so can what directly follows it: a review, or the screener's
+  calls for the results of all the tools that this last reply asked for, one per 6,000 bytes. Finished work that
   passes that review still counts as done. No handoff note is asked for once the limit is reached.
 - **A call of unknown cost stops the feature too,** before the worker's next call: a limit cannot be kept without
   knowing the costs. Add the model to `[prices]` first. A call that fails brings no reply and so no cost to count.

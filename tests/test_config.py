@@ -76,6 +76,11 @@ def harness_table(tmp_path: Path, text: str) -> Config:
     return load_config(path, env={})
 
 
+def test_the_screener_is_off_until_it_is_listed(tmp_path: Path) -> None:
+    assert "Screener" not in load_config(tmp_path / "missing.toml", env={}).harness.parts
+    assert harness_table(tmp_path, 'parts = ["Screener"]').harness.parts == ["Screener"]
+
+
 def test_an_unknown_part_is_rejected_with_the_known_ones(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match=r"'Guides', 'CheckGate', 'CitationGuard', .* or 'ToolRepair'"):
         harness_table(tmp_path, 'parts = ["Guide"]')

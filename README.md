@@ -6,7 +6,7 @@
 
 A small, readable agent harness that makes a free local model do real work, and measures how much each part of the harness helps.
 
-**The result so far (WIP, work in progress):** the same free 3B model passes **0 of 4** tasks on its own and **4 of 4** inside the harness ([results](#results)).
+**The result so far (WIP, work in progress):** in an early, small run, the same free 3B model passed **0 of 4** tasks on its own and **4 of 4** inside the harness. Later runs don't confirm this yet, and tests with harder tasks are under way ([results](#results)).
 
 > **Agent = model + harness.** The model writes the code. The harness decides what the model sees, what it may do, how its work is checked, and what happens when it goes wrong. This repository is about the harness.
 
@@ -121,9 +121,15 @@ Providers, roles, context windows and rate limits: [docs/MODELS.md](docs/MODELS.
 
 ## Results
 
-**WIP (work in progress):** the final results are still to come.
+**WIP (work in progress):** the final results are still to come. The table below is from an early, small run, and later
+runs don't confirm it yet:
 
-qwen2.5-coder 3B with an 8,192-token context window, one run per task
+- The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness. Most runs
+  with the harness ended at the time or step limit.
+- Stronger models pass almost all of these tasks without the harness too, so the tasks are too easy to show what it adds
+  for them. Tests with harder tasks are under way.
+
+The early run: qwen2.5-coder 3B with an 8,192-token context window, one run per task
 ([results file](results/2026-11-29-harness-coder-bare+full.md)):
 
 | Harness | Passed | Code | Research | Avg steps | Avg time |
@@ -131,8 +137,9 @@ qwen2.5-coder 3B with an 8,192-token context window, one run per task
 | bare | **0/4** (0%) | 0/3 | 0/1 | 5.2 | 1.4 min |
 | full | **4/4** (100%) | 3/3 | 1/1 | 18.0 | 7.9 min |
 
-The bare model stops after about five steps and declares the work done before it is made or tested. With the full
-harness it can't finish until ruff, mypy, pytest and the reviewer agree, and the hidden graders confirm the work.
+In this run the bare model stopped after about five steps and declared the work done before it was made or tested. With
+the full harness it couldn't finish until ruff, mypy, pytest and the reviewer agreed, and the hidden graders confirmed
+the work.
 
 The ablations (one part switched off at a time), what the runs show and what they don't show yet:
 [results/README.md](results/README.md).
@@ -144,6 +151,7 @@ The ablations (one part switched off at a time), what the runs show and what the
 - Settings and traces stay out of the agent's reach: `harness run` stops when the `harness.toml` it would read or the traces folder (`--runs`, by default `runs/` in the current folder) is inside the workspace. No command uses a `harness.toml`, or a task suite or a folder for traces or results, that is in or below a folder where a job has run (one with `.harness/features.json`), or is reached through one: `run`, `ping`, `eval`, `lessons` and `trace` stop with an error. A workspace named through a link in such a folder must not lead out of it. Run them from a folder outside the workspace; if no job is open there any more, check what is in it, links included, and delete `.harness`.
 - Web tools only fetch public http(s) addresses, and check every redirect again, so the agent cannot reach your machine or local network.
 - Every workspace gets its own git repository; the harness never commits to or resets a repository it does not own. Its automatic commits do not run your git hooks, and it does not look inside repositories nested in the workspace.
+- Files and pages can contain instructions planted for the agent. The optional part `Screener` has a second model read tool results first and warns the agent; it can miss some ([how it works](docs/HARNESS.md#untrusted-text)).
 - Traces never contain tokens or keys.
 - LangChain uploads every run to LangSmith, including the task and the workspace text the agent reads, when LangSmith tracing is switched on in the environment (such as `LANGSMITH_TRACING=true`). The harness's removal of tokens and keys covers only its own traces, not these uploads. Leave those variables unset to keep runs on your machine.
 - With a hosted provider, everything the agent sends leaves your machine: the task, the files it reads and command output. Some free tiers may use that data to train their models. Use hosted providers only for code you are allowed to share, and check the provider's terms.

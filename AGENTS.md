@@ -33,8 +33,8 @@ Read these before you plan or change anything; open the others when the work tou
 
 - `src/harness/agent.py`: one session: the agent on `create_agent` with the configured parts as its middleware.
 - `src/harness/parts/`: middleware for any LangChain agent, one module per part: guides, check gate, reviewer,
-  citations, loop breaker, context reset, budget, tool repair, tool errors, history trimming. Imports nothing else
-  from harness-lab.
+  screener, citations, loop breaker, context reset, budget, tool repair, tool errors, history trimming. Imports
+  nothing else from harness-lab.
 - `src/harness/tools/`: file tools (workspace only), `shell.py` (allowlist, Docker sandbox), `web.py` (public addresses only).
 - `src/harness/task.py`, `checks.py`: task specs and prompts, the checks run in the workspace.
 - `src/harness/job.py`, `checkpoint.py`, `repo.py`: the job as a LangGraph graph with its record and notes, the file that
@@ -69,7 +69,7 @@ Read these before you plan or change anything; open the others when the work tou
 
 - Ruff (line length 120) and mypy strict; every function typed.
 - Tests never call a real model or the network; Docker tests are marked `docker`.
-- Every harness part is a name in the `parts` list of `harness.toml`, so an eval can drop it. A new part also needs a
+- Every harness part is a name for the `parts` list of `harness.toml`, so an eval can drop or add it. A new part also needs a
   probe in `tests/test_evals.py` that shows its effect.
 - A practice task needs a task, a hidden grader and a reference solution; `tests/test_grading.py` checks the easy ones.
 - Results in `results/` and the README come only from real runs; never edit or invent numbers.

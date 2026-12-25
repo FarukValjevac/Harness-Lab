@@ -30,6 +30,15 @@ RULES: dict[str, str] = {
     "step-limit": "Work in small steps: read only the files you need and run the tests early.",
 }
 
+TOOL_ERRORS = {
+    "was not found in": "edit-miss",
+    "is not allowed": "refused-command",
+    "invalid arguments": "invalid-arguments",
+    "unknown tool": "invalid-arguments",
+    "not valid JSON": "invalid-arguments",
+}
+"""The category of a failed tool call, by the words in its error."""
+
 
 @dataclass
 class Failure:
@@ -52,13 +61,10 @@ def classify(record: dict[str, Any]) -> tuple[str, str] | None:
     """(category, example) for a trace event that shows a problem, else None."""
     event = record["event"]
     if event == "tool" and not record["ok"]:
-        output = record["output"]
-        if "was not found in" in output:
-            return "edit-miss", f"{record['name']}: {output.splitlines()[0]}"
-        if "is not allowed" in output:
-            return "refused-command", output.splitlines()[0]
-        if "invalid arguments" in output or "unknown tool" in output or "not valid JSON" in output:
-            return "invalid-arguments", output.splitlines()[0]
+        for words, category in TOOL_ERRORS.items():
+            # not simply the first line: a warning may stand in front of the error
+            if line := next((line for line in record["output"].splitlines() if words in line), None):
+                return category, f"{record['name']}: {line}" if category == "edit-miss" else line
         return None
     if event == "checks":
         failed = [r for r in record["results"] if not r["ok"]]

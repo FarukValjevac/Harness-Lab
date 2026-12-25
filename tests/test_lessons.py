@@ -9,6 +9,7 @@ import pytest
 from harness.cli import main
 from harness.lessons import accept_lessons, add_lessons, analyse, failures_markdown, proposals
 from harness.parts import Budget
+from harness.parts.screener import WARNINGS
 from harness.parts.tools import ToolError
 from harness.trace import Tracer
 
@@ -67,6 +68,28 @@ def test_failures_are_classified_once_per_run(tmp_path: Path) -> None:
         "| edit-miss | 2 | edit_file: error: the text to replace was not found in a.py. ([trace](one/trace.html)) |"
         in page
     )
+
+
+@pytest.mark.parametrize(
+    ("error", "category", "example"),
+    [
+        (
+            "error: the text was not found in a.py.\nx = 1",
+            "edit-miss",
+            "a_tool: error: the text was not found in a.py.",
+        ),
+        ("error: 'rm' is not allowed.", "refused-command", "error: 'rm' is not allowed."),
+        ("error: unknown tool 'a_tool'.", "invalid-arguments", "error: unknown tool 'a_tool'."),
+    ],
+)
+def test_the_example_is_the_error_and_not_the_warning_before_it(
+    tmp_path: Path, error: str, category: str, example: str
+) -> None:
+    output = f"{WARNINGS['flagged']}\n\n{error}"
+    [failure] = analyse(
+        [trace(tmp_path, "one", [("tool", {"name": "a_tool", "ok": False, "output": output})])]
+    ).failures
+    assert (failure.category, failure.example) == (category, example)
 
 
 @pytest.mark.parametrize("ending", [("stop", {"status": "reset", "reason": "full"}), ("crash", {"error": "a bug"})])

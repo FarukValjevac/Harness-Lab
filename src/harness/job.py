@@ -399,6 +399,7 @@ def run_job(
     model: BaseChatModel,
     *,
     reviewer: BaseChatModel | None = None,
+    screener: BaseChatModel | None = None,
     session: Callable[..., RunResult] = run_session,
     runner: Runner | None = None,
     emit: Emit = lambda *_: None,
@@ -407,11 +408,13 @@ def run_job(
     """Work through the open features, each with a fresh worker.
 
     A job that was stopped goes on from its last saved step, see `go_on`. One that is not `resumable` saves none.
-    A feature that keeps failing is left for a person. The reviewer uses the worker's model unless `reviewer` is given.
+    A feature that keeps failing is left for a person. The reviewer and the screener use the worker's model
+    unless their own is given.
     """
     if not (job.root / RULES_DIR).exists():  # a job from before they were kept
         keep_rules(job.root)
-    worker = partial(session, ws=Workspace(job.root), config=config, model=model, reviewer=reviewer, runner=runner)
+    models = {"model": model, "reviewer": reviewer, "screener": screener}
+    worker = partial(session, ws=Workspace(job.root), config=config, runner=runner, **models)
     # not a stream with a mode that needs a waiter, see `PartEvents`: the steps would run where Ctrl-C can't stop them
     steps = Steps(job, config, worker, emit)
     if resumable:
