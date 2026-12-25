@@ -74,6 +74,7 @@ NEED_ANSWERS = (
     "tests/test_grading.py::test_any_edit_of_the_easy_tasks_is_noticed",
     "tests/test_grading.py::test_every_hard_code_task_keeps_the_rule",
     "tests/test_grading.py::test_every_hard_research_task_has_a_right_answer",
+    "tests/test_grading.py::test_every_hard_task_is_in_one_split_and_held_out_answers_are_apart",
     "tests/test_grading.py::test_hidden_test_replaces_a_link_at_its_path",
     "tests/test_grading.py::test_reference_solution_passes_and_untouched_workspace_fails",
     "tests/test_grading.py::test_research_grading",
