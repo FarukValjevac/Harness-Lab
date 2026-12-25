@@ -172,7 +172,11 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
             print(f"error: {exc}", file=sys.stderr)
             return 2
     tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model()))
-    summary = run_job(job, config, model, reviewer=reviewer, emit=fan_out(console, tracer.emit))
+    try:
+        summary = run_job(job, config, model, reviewer=reviewer, emit=fan_out(console, tracer.emit))
+    except ToolError as exc:  # not the agent's fault, such as a sandbox image that does not build: nothing is lost
+        print(f"error: {exc}\nresume later: harness run {workspace} --resume", file=sys.stderr)
+        return 1
     print(f"trace: {write_html(tracer.path)}")
     print(f"\npassed: {summary.passed or '-'}  failed: {summary.failed or '-'}  remaining: {summary.remaining or '-'}")
     if summary.paused:

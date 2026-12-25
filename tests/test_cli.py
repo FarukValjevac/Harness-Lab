@@ -17,7 +17,9 @@ from harness.cli import main
 from harness.config import Config
 from harness.job import Job, JobSummary
 from harness.models import RateLimited
+from harness.parts.tools import ToolError
 from harness.task import load_task
+from harness.tools.shell import LocalRunner, Outcome
 
 ROOT = Path(__file__).parent.parent
 EVAL = ["eval", "--suite", str(ROOT / "practice"), "--configs", str(ROOT / "evals.toml")]
@@ -271,6 +273,25 @@ def test_run_replaces_an_unfinished_job_only_when_asked(
 
     assert main([*command, "--start-over"]) == 0
     assert Job(workspace).features()[0].id == "second"
+
+
+def test_run_explains_that_the_checks_cannot_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Broken(LocalRunner):
+        def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+            raise ToolError("could not build the sandbox image")
+
+    ping_with(monkeypatch, call("write_file", path="one.py", content="x = 1\n"), say("done"))
+    monkeypatch.setattr("harness.agent.make_runner", lambda _: Broken())
+    workspace, task = tmp_path / "ws", tmp_path / "task.toml"
+    workspace.mkdir()
+    task.write_text('id = "one"\ngoal = "Create the file one.py"\nacceptance = ["it exists"]\n')
+    assert main(["run", str(workspace), "--task", str(task), "--runs", str(tmp_path / "runs")]) == 1
+    error = capsys.readouterr().err
+    assert error == f"error: could not build the sandbox image\nresume later: harness run {workspace} --resume\n"
+    feature = Job(workspace).next_open()
+    assert feature is not None and feature.attempts == 0 and (workspace / "one.py").exists()
 
 
 def test_run_rejects_start_over_with_resume(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
