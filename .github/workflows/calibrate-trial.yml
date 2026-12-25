@@ -32,7 +32,7 @@ jobs:
           from harness.calibrate import write_splits
           from harness.grading import Suite
           hard = Suite(Path("practice/hard"))
-          ids = "bookkeepers-sums redirect-count longest-url smallest-packet".split()
+          ids = "redirect-count redirect-post connection-count".split()
           for root in (hard.root, hard.root / "held-out"):
               for path in sorted(root.glob("*/*.*")):
                   if path.name.split(".")[0] in ids and "workspace" not in path.parts:

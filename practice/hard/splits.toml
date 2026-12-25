@@ -12,7 +12,7 @@ eval = [
   "saved-carbon",
   "solidarity",
   "reading-gaps",
-  "smallest-packet",
+  "connection-count",
   "battery-log",
 ]
 held-out = [
@@ -25,7 +25,7 @@ held-out = [
   "silent-meters",
   "several-months",
   "redirect-count",
-  "longest-url",
+  "redirect-post",
   "sun-forecast",
   "inspection-list",
 ]

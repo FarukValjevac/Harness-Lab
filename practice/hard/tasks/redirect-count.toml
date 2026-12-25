@@ -1,6 +1,6 @@
 id = "redirect-count"
 kind = "research"
-goal = "How many times in a row may a browser follow a redirect by itself? Compare what RFC 2068 (1997), RFC 2616 (1999), RFC 7231 (2014) and RFC 9110 (2022) say. https://www.rfc-editor.org/info/rfc2068, https://www.rfc-editor.org/info/rfc2616, https://www.rfc-editor.org/info/rfc7231 and https://www.rfc-editor.org/info/rfc9110 are the pages about them"
+goal = "How many times in a row may a browser follow a redirect by itself? Compare what RFC 2068 (1997), RFC 2616 (1999), RFC 7231 (2014) and RFC 9110 (2022) say. https://www.rfc-editor.org/info/rfc2068, https://www.rfc-editor.org/info/rfc2616 and https://www.rfc-editor.org/info/rfc7231 are the pages about the first three, https://www.rfc-editor.org/rfc/rfc9110.txt is the last one"
 acceptance = [
   "one paragraph for each of the documents, the oldest first, with its deciding sentence quoted word for word, the section it stands in, such as `Section 4.2`, and a citation",
   "a last paragraph says plainly where they disagree, and which of them holds today and why",

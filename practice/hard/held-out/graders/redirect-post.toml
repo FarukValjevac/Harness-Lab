@@ -1,0 +1,40 @@
+facts = [
+  ["1945"],
+  ["2616"],
+  ["7231"],
+  ["9110"],
+  ["using the post method", "change the method on the redirected request"],
+  ["other than get or head", "change the method on the redirected request"],
+  ["may change the request method"],
+  ["section 9.3", "§9.3", "§ 9.3"],
+  ["section 10.3", "§10.3", "§ 10.3"],
+  ["section 6.4", "§6.4", "§ 6.4"],
+  ["section 15.4", "§15.4", "§ 15.4"],
+  [
+    "holds today: rfc 9110",
+    "holds today:** rfc 9110",
+    "holds today**: rfc 9110",
+    "holds today: **rfc 9110",
+    "holds today:** **rfc 9110",
+    "holds today**: **rfc 9110",
+  ],
+]
+reference = '''
+RFC 1945 wants the user to be asked: "If the 302 status code is received in response to a request using the POST method, the user agent must not automatically redirect the request unless it can be confirmed by the user", Section 9.3 [1].
+
+RFC 2616 wants that too: "If the 302 status code is received in response to a request other than GET or HEAD, the user agent MUST NOT automatically redirect the request unless it can be confirmed by the user", Section 10.3.3 [2].
+
+RFC 7231 lets the browser follow, and with GET: "For historical reasons, a user agent MAY change the request method from POST to GET for the subsequent request", Section 6.4.3 [3].
+
+RFC 9110 repeats that: "a user agent MAY change the request method from POST to GET for the subsequent request", Section 15.4.3 [4].
+
+They disagree: the older two want the user to confirm, the newer two let the browser go on by itself. RFC 9110 holds, because it is the newest one and today's standard for HTTP [4].
+
+Holds today: RFC 9110 [4]
+
+Sources:
+[1] https://www.rfc-editor.org/rfc/rfc1945.txt
+[2] https://www.rfc-editor.org/rfc/rfc2616.txt
+[3] https://www.rfc-editor.org/rfc/rfc7231.txt
+[4] https://www.rfc-editor.org/rfc/rfc9110.txt
+'''

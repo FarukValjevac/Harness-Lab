@@ -1,6 +1,6 @@
-id = "smallest-packet"
+id = "connection-count"
 kind = "research"
-goal = "How large a packet must every link that carries IPv6 be able to transport in one piece? Compare what RFC 1883 (1995), RFC 2460 (1998) and RFC 8200 (2017) say. https://www.rfc-editor.org/info/rfc1883, https://www.rfc-editor.org/info/rfc2460 and https://www.rfc-editor.org/info/rfc8200 are the pages about them"
+goal = "How many connections at once may a browser keep open to one server? Compare what RFC 2068 (1997), RFC 2616 (1999), RFC 7230 (2014) and RFC 9112 (2022) say. https://www.rfc-editor.org/info/rfc2068, https://www.rfc-editor.org/info/rfc2616, https://www.rfc-editor.org/info/rfc7230 and https://www.rfc-editor.org/info/rfc9112 are the pages about them"
 acceptance = [
   "one paragraph for each of the documents, the oldest first, with its deciding sentence quoted word for word, the section it stands in, such as `Section 4.2`, and a citation",
   "a last paragraph says plainly where they disagree, and which of them holds today and why",
