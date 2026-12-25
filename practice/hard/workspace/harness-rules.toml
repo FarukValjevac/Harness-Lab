@@ -1,0 +1,222 @@
+# Architecture rules, checked by the harness. docs/architecture.md explains them.
+
+# The domain types know nothing of the layers above them.
+[[imports]]
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+    "lumen.clock",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+    "lumen.flows",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+# Energy comes before money: these three never see a price.
+[[imports]]
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.metering",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+# The tariff says what things cost. It never knows how a month was settled or how a bill looks.
+[[imports]]
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+# Money is built on the settled energy, never on readings or the battery directly.
+[[imports]]
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+# Closing a month joins the layers, without files or text.
+[[imports]]
+module = "lumen.closing"
+must_not_import = [
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+# Reading files and writing text stay apart; only the command line joins them.
+[[imports]]
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.report",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.report"
+must_not_import = [
+    "lumen.sharing",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.cli",
+]
