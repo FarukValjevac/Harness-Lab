@@ -137,6 +137,11 @@ def clear_hidden_test(workspace: Path) -> Path:
     if hidden.parent.is_symlink():
         raise OSError(f"{hidden.parent.name} is a link")
     hidden.unlink(missing_ok=True)
+    # Python takes a file of the same size, written in the same second, for the one it has compiled
+    compiled = hidden.parent / "__pycache__"
+    if not compiled.is_symlink():
+        for old in compiled.glob(f"{hidden.stem}.*"):
+            old.unlink()
     return hidden
 
 

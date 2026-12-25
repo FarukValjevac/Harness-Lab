@@ -1,0 +1,57 @@
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+        last_used = read[min(read)].used
+'''
+new = '''
+        last_used = 0
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = "surplus >= CRUMB_LIMIT"
+new = "surplus > CRUMB_LIMIT"
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+    assert net_of(110, 100) == Net(surplus=10)
+'''
+new = '''
+    assert net_of(130, 100) == Net(surplus=30)
+'''
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+    assert nets[:7] == [
+        Net(need=50),  # before the first reading: the nearest later one
+        Net(need=50),
+        Net(need=50),'''
+new = '''
+    assert nets[2:7] == [
+        Net(need=50),'''
+
+[[edit]]
+file = "tests/test_closing.py"
+new = '''
+
+
+def test_a_silent_night_is_filled_from_the_morning() -> None:
+    """R3.3"""
+    ada, day = member("ada"), date(2026, 3, 3)
+    readings = [
+        reading
+        for reading in quiet_month([ada], MARCH, {("ada", day, 30): (0, 100)})
+        if reading.interval.day != day or reading.interval.slot >= 30
+    ]
+    [bill] = close_month(Cooperative([ada], BATTERY), MARCH, readings).bills
+    assert bill.energy[Line.GRID_BOUGHT] == 3100
+'''
+
+[[edit]]
+file = "tests/test_closing.py"
+old = "from lumen.closing import"
+new = '''
+from lumen.billing import Line
+from lumen.closing import'''

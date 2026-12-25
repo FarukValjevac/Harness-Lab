@@ -10,6 +10,7 @@ from harness.grading import (
     Suite,
     apply_edits,
     broken_rule,
+    clear_hidden_test,
     fresh_copy,
     grade_code,
     grade_research,
@@ -192,6 +193,16 @@ def test_a_job_passes_when_the_hidden_tests_of_every_feature_do(job: tuple[Suite
     assert grade_code(suite, task, ws, LocalRunner()).passed
     (ws / "broken.txt").touch()
     assert not grade_code(suite, task, ws, LocalRunner()).passed
+
+
+def test_hidden_tests_of_the_same_size_and_second_are_told_apart(job: tuple[Suite, TaskSpec], tmp_path: Path) -> None:
+    suite, _ = job
+    ws = fresh_copy(suite, tmp_path / "ws")
+    old = ws / "tests/__pycache__/test_zz_hidden_grader.cpython-312-pytest-9.0.0.pyc"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old.touch()
+    clear_hidden_test(ws)
+    assert not old.exists()
 
 
 def test_every_feature_of_a_job_needs_hidden_tests_that_can_fail(job: tuple[Suite, TaskSpec], tmp_path: Path) -> None:

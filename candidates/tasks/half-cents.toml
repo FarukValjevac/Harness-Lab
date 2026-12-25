@@ -1,0 +1,7 @@
+id = "half-cents"
+goal = "Single cents on the bills are wrong. One case is in `tests/test_billing.py`, `test_a_charge_of_half_a_cent_is_rounded_down`, which fails; members with a few beams found others when they compared their bills. Find out what is wrong and make all of it right."
+acceptance = [
+  "Every cent goes where the rulebook wants, on every line",
+  "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

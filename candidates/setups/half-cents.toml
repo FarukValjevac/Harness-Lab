@@ -1,0 +1,64 @@
+[[edit]]
+file = "src/lumen/units.py"
+old = "    return -((500 - amount) // 1000)"
+new = "    return (amount + 500) // 1000"
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = "key=lambda m: (-m.beams, m.id))"
+new = "key=lambda m: m.id)"
+
+[[edit]]
+file = "tests/test_units.py"
+old = "[(0, 0), (12_499, 12), (12_500, 12), (12_501, 13), (-12_499, -12), (-12_500, -13), (500, 0)]"
+new = "[(0, 0), (12_499, 12), (12_501, 13), (-12_499, -12)]"
+
+[[edit]]
+file = "tests/test_units.py"
+old = "def test_half_a_cent_goes_in_the_members_favour"
+new = "def test_an_amount_goes_to_the_nearest_cent"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "[member(\"ada\", 1), member(\"bo\", 2), member(\"cleo\", 2)]"
+new = "[member(\"ada\", 2), member(\"bo\", 2), member(\"cleo\", 2)]"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+        "ada": 0,
+        "bo": 1,
+        "cleo": 0,
+    }'''
+new = '''
+        "ada": 1,
+        "bo": 0,
+        "cleo": 0,
+    }'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "def test_the_cent_round_adds_missing_cents_by_beams"
+new = "def test_the_cent_round_adds_missing_cents"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "[member(\"ada\", 1), member(\"bo\", 2), member(\"cleo\", 2), member(\"dot\", 1)]"
+new = "[member(\"ada\"), member(\"bo\"), member(\"cleo\"), member(\"dot\")]"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "{\"ada\": 1, \"bo\": 0, \"cleo\": 0, \"dot\": 1}"
+new = "{\"ada\": 0, \"bo\": 0, \"cleo\": 1, \"dot\": 1}"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "def test_the_cent_round_leaves_out"
+new = '''
+def test_a_charge_of_half_a_cent_is_rounded_down() -> None:
+    """R7.5"""
+    use = {("ada", date(2026, 3, 3), 50): (0, 500)}  # 13.5 cents
+    assert bills_of([member("ada")], use)["ada"].lines[Line.GRID_BOUGHT] == 13
+
+
+def test_the_cent_round_leaves_out'''

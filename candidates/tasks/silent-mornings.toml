@@ -1,0 +1,7 @@
+id = "silent-mornings"
+goal = "Members whose meter missed some readings get wrong bills. One case is in `tests/test_closing.py`, `test_a_silent_night_is_filled_from_the_morning`, which fails; others who sold a little energy on such days found more. Find out what is wrong and make all of it right."
+acceptance = [
+  "Readings that are there and readings that are missing are treated as the rulebook wants",
+  "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
