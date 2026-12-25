@@ -44,6 +44,17 @@ def job(tmp_path: Path) -> Job:
     return job
 
 
+@pytest.mark.parametrize("rules", ["", ".harness/\n"])
+def test_a_job_starts_where_a_sandbox_command_ran_before(tmp_path: Path, rules: str) -> None:
+    (tmp_path / ".harness").mkdir()  # the sandbox makes it, to mount it read-only
+    (tmp_path / "kept.py").write_text("x = 1\n")
+    if rules:
+        (tmp_path / ".gitignore").write_text(rules)
+    Job(tmp_path).start([spec("one")])
+    files = git(tmp_path, "ls-files").stdout.split()
+    assert files == ([".gitignore"] if rules else []) + ["kept.py"]
+
+
 def log(job: Job) -> list[str]:
     return git(job.root, "log", "--format=%s").stdout.split("\n")[:-1]
 

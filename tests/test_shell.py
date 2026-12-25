@@ -10,7 +10,7 @@ from conftest import call_tool
 from harness.config import SandboxConfig
 from harness.job import Job
 from harness.parts.tools import SandboxError
-from harness.repo import discard_changes
+from harness.repo import commit, discard_changes
 from harness.task import TaskSpec
 from harness.tools.files import PROTECTED, Workspace
 from harness.tools.shell import (
@@ -136,7 +136,9 @@ def test_git_metadata_and_job_state_are_read_only_in_the_sandbox(tmp_path: Path,
         assert result.exit_code == 0, result.output
     for name in (".git", ".harness"):
         assert (tmp_path / name).stat().st_uid == os.getuid()
-    job.start(specs)
+    if started:
+        commit(tmp_path, "feat: work from the sandbox")
+    job.start(specs, start_over=started)
     assert (tmp_path / ".git" / "HEAD").is_file() and job.next_open() is not None
 
 
