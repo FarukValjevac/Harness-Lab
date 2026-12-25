@@ -250,6 +250,13 @@ def test_no_handoff_note_is_bought_once_the_dollar_limit_is_reached(tmp_path: Pa
     assert stops == [("max_dollars", "dollar limit of $1 reached ($1.0000 spent)")]
 
 
+def test_no_handoff_note_is_bought_after_a_call_of_unknown_cost(tmp_path: Path) -> None:
+    worker = ScriptedModel([used(write("one"), 500_000), say("never asked")], name="no price")
+    summary, stops = limited_job(tmp_path, worker, ScriptedModel([]))
+    assert summary.failed == ["one"] and len(worker.calls) == 1
+    assert stops == [("max_dollars", "dollar limit of $1: a call has an unknown cost")]
+
+
 def test_every_feature_gets_the_whole_dollar_limit(tmp_path: Path) -> None:
     script = [used(m, 200, 45_000) for i in ("one", "two") for m in (write(i), say("done"))]  # $0.9 per feature
     reviewer = ScriptedModel([used(APPROVE, 1)] * 2, name="judge")
