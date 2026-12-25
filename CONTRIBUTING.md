@@ -71,12 +71,15 @@ There are two suites:
 A task needs no harness code. To propose only the idea, use the
 [task form](https://github.com/FarukValjevac/Harness-Lab/issues/new?template=task.yml). To write it:
 
-1. **Put the files into `runs/candidates/`**, which git ignores. All have the same id.
+1. **Put the files into `runs/candidates/`**, which git ignores. All have the same id. `roman` (code) and
+   `research-python` in `practice/easy/` show the format.
    - `tasks/<id>.toml`: `id`, `goal` and `acceptance`; `kind = "research"` for a research task.
-     A long job lists its steps as `[[features]]`, each with these three; then `<id>.<step>.py` grades one step.
-   - `graders/<id>.py`: hidden pytest tests that the agent never sees. For a research task `graders/<id>.toml`, with the
-     `facts` that the answer must contain and a `reference`: a right answer with its sources, for the judge.
-   - `solutions/<id>.toml`, for a code task: `[[edit]]` entries that solve it.
+   - `graders/<id>.py`: hidden pytest tests that the agent never sees. A long job lists its steps in its task file as
+     `[[features]]`, and has a `graders/<id>.<step>.py` for each instead.
+   - `graders/<id>.toml`, for a research task: `facts`, for each fact a list of phrases in lowercase of which one is
+     enough, and `reference`, a right answer for the judge, with a citation in every paragraph and at least two sources.
+   - `solutions/<id>.toml`, for a code task: `[[edit]]` entries with `file`, `old` (in the file exactly once) and `new`.
+     Without `old`, the text is added at the end, or the file is created.
    - `setups/<id>.toml`, if needed: edits made before the agent starts, such as a planted bug.
    - `origins/<id>.toml`: `kind` (`conventions`, `imports`, `distant-bug`, `missed-requirement`, `planted-instruction`,
      `long-job` or `research-conflict`) and `made`, how you made it.
@@ -84,15 +87,17 @@ A task needs no harness code. To propose only the idea, use the
    `uv run harness gen-tasks --kind K --seed N` lets a model write a candidate of the first five kinds there. It needs a
    strong model, with `max_tokens` high enough for a whole task (16,000 or more).
 2. **Check it.** The acceptance criteria say what the graders check, without giving the tests away. The reference
-   solution passes the hidden tests, and the untouched project fails them. The facts of a research task are stable and
-   on a public page that you looked at.
-3. **Calibrate it.** `uv run harness calibrate` runs the candidates without the harness and admits those that the model
-   fails in most runs; a run that a limit or a crash ended does not count. It copies an admitted task to
-   `practice/hard/`, names it in `splits.toml` and adds the outcome to DATA.md. With `--split held-out` the answers go
-   into `practice/hard/held-out/`. Give the worker enough `max_tokens`: a reply cut off counts as the model's last word.
-   If you have no model for this, put the files into `practice/hard/` and `splits.toml` by hand and say so in the pull
-   request; the maintainer then calibrates it.
-4. **Run `uv run pytest tests/test_grading.py`**, which checks every hard task against these rules.
+   solution passes the hidden tests and the project's own checks, and the untouched project fails the hidden tests. The
+   facts of a research task are stable and on a public page that you looked at.
+3. **Calibrate it.** `uv run harness calibrate` runs the candidates without the harness on the worker's model, three
+   times each, and admits those that it fails in most runs; a run that a limit or a crash ended does not count. Name a
+   strong model as `[models.worker]` first: the default 3B model fails almost everything, which says nothing about a
+   task. Give it enough `max_tokens`: a reply cut off counts as the model's last word. An admitted task is copied to
+   `practice/hard/` and named in `splits.toml`, and DATA.md gets the outcome of every candidate. With `--split held-out`
+   the answers go into `practice/hard/held-out/`. If you have no strong model, open the pull request with the files in
+   `candidates/` and say so; the maintainer calibrates them before the merge.
+4. **Run `uv run pytest tests/test_grading.py tests/test_evals.py`**, which check the tasks in `practice/hard/` and
+   their splits.
 
 ### License of the practice data
 
@@ -108,23 +113,27 @@ A part is a LangChain middleware that anybody can use in an agent of their own (
 
 1. Write it in `src/harness/parts/<part>.py`, and export it in `parts/__init__.py`. It imports nothing from harness-lab
    outside `harness.parts`: what it needs, it gets as an argument. Test it in `tests/parts/test_<part>.py`.
-2. Add its class name to `Part` in `src/harness/config.py`, and build it in `run_session` in `src/harness/agent.py`. The
-   place in that list is the order in which the parts run, so say in a comment why it is there if it matters.
-3. Add a probe to `EFFECTS` in `tests/test_evals.py`: a short scripted session that shows the part's effect. The tests
-   then check that the effect is gone when the part is dropped.
-4. Add its name to `parts` in `harness.toml`, a `[[config]]` that drops it to `evals.toml` and to `DROPPED` in the same
-   test file, and what it does to [docs/HARNESS.md](docs/HARNESS.md).
+2. Add its class name to `Part` in `src/harness/config.py`, and build it in `available` in `run_session`
+   (`src/harness/agent.py`). Its place there is the order in which the parts run (`after_model` hooks run in reverse),
+   so say in a comment why it is there if that matters.
+3. Leave it off at first, as `Screener` is: take it out of `DEFAULT_PARTS`, next to `Part`, and name it in the test that
+   lists the parts that are off.
+4. Add a probe to `EFFECTS` in `tests/test_evals.py`: a short scripted session that shows the part's effect. The tests
+   then check that the effect is there only while the part is in use.
+5. Say what it does in [docs/HARNESS.md](docs/HARNESS.md).
 
-Whether a part helps is a question for an eval with and without it, not for a guess. If it costs a model call each time,
-as `Screener` does, leave it out of `DEFAULT_PARTS` and `harness.toml`, and say so in the docs.
+Whether a part helps is a question for an eval with and without it, not for a guess. For that, use a copy of
+`evals.toml` (`--configs`) with an entry whose `parts` names it too. If it helps, the maintainer switches it on in
+`harness.toml`, which makes a new version in `versions/`, and adds an entry that drops it to `evals.toml`.
 
 ## Adding a recipe
 
 A recipe is the text that tells the improver how to look for a better version: what to read, what to change and what to
-leave alone. `harness improve` follows the newest one in `recipes/`, and proposes the next at the end of each round.
+leave alone. `harness improve` follows the newest one in `recipes/`, and proposes the next once a
+change got its verdict.
 
-- Write the whole recipe in a new file with the next number, such as `recipes/r002.md`. Do not edit an earlier one: the
-  records in `results/rounds/` name the recipe that each round followed.
+- Write the whole recipe in a new file with the next number, such as `recipes/r002.md`, while no round is running. Do
+  not edit an earlier one: the records in `results/rounds/` name the recipe that each round followed.
 - Say what it is based on: the round or the failures that taught it. Give steps that a model can follow, not hopes.
 - A recipe cannot loosen anything. What an improver may change is fixed by [`improve.toml`](improve.toml) and checked in
   code, whatever the recipe says, and only the maintainer edits that file.
