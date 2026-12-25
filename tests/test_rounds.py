@@ -79,8 +79,9 @@ class FakeBench:
 def lab(tmp_path: Path) -> Lab:
     """A checkout with what a round needs, and one task in each split."""
     lab = Lab(tmp_path / "harness-lab")
-    for folder in ("versions", "recipes"):
-        shutil.copytree(ROOT / folder, lab.root / folder)
+    shutil.copytree(ROOT / "versions/v001", lab.root / "versions/v001")  # as if there had been no round yet
+    (lab.root / "recipes").mkdir()
+    shutil.copyfile(ROOT / "recipes/r001.md", lab.root / "recipes/r001.md")
     shutil.copytree(ROOT / "practice/easy/workspace", lab.suite.workspace)
     for file in ("harness.toml", "improve.toml"):
         shutil.copyfile(ROOT / file, lab.root / file)

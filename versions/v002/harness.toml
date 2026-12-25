@@ -1,0 +1,76 @@
+# harness-lab configuration. Every value can also be set with an environment variable.
+
+# One model per role. A role without its own table uses [models.worker].
+# provider: "ollama" (local, default), "anthropic" (ANTHROPIC_API_KEY), "openrouter" (OPENROUTER_API_KEY),
+# or "openai-compatible" (any other server: set base_url, and api_key_env if it needs a key).
+# Hosted providers receive the workspace code the agent reads; see Safety in the README.
+[models.worker]                # writes the code and the research answers
+provider = "anthropic"
+effort = "low"
+max_tokens = 16000
+model = "claude-haiku-5-5"
+# base_url = "http://localhost:1234/v1"   # HARNESS_BASE_URL
+temperature = 0.2
+# Free hosted tiers: space requests out, and pause the job when a limit needs a longer wait (see docs/MODELS.md).
+# requests_per_minute = 20
+# max_wait_s = 120
+# Claude models: set max_tokens and context_tokens too (see docs/MODELS.md).
+# effort = "medium"            # low, medium, high, xhigh or max: how much the model thinks
+
+# [models.reviewer]            # reviews a diff or an answer against the rubric
+# provider = "anthropic"
+# model = "<model id>"
+# [models.judge]               # grades research answers against a reference
+# [models.screener]            # reads untrusted input before the worker does; needs "Screener" in `parts`
+# provider = "anthropic"
+# model = "<model id>"
+# timeout_s = 60               # short, as the worker waits for the screener (see docs/HARNESS.md)
+# max_wait_s = 20
+# [models.improver]            # proposes new versions and recipes
+
+# Dollars per million tokens, for providers that do not report what a call cost (see docs/MODELS.md).
+# [prices."<model id>"]        # the same id as in the model's table
+# input = <dollars>            # fill in the provider's current prices
+# output = <dollars>
+# cache_read = <dollars>       # optional, as is cache_write: without them, cached input counts at the full price
+
+[sandbox]
+# "docker": every command runs in a throwaway container without network (default).
+# "local": runs directly on this machine without isolation. Only for trusted models.
+kind = "docker"
+timeout_s = 120
+
+[harness]
+# The parts of the harness. Leave one out to switch it off: that is how the evals measure what each part adds.
+# The order here changes nothing. The code runs the parts in a fixed order, because some orders are wrong: the
+# reviewer, for example, must not judge work before the cheaper checks have passed.
+parts = [
+    "Guides",            # AGENTS.md map + docs on request
+    "CheckGate",         # code: the agent finishes only when the checks below pass
+    "CitationGuard",     # research: the agent finishes only when its citations hold
+    "Reviewer",          # a second model reviews the finished work and can send it back
+    # "Screener",        # a second model reads tool results first and warns of planted instructions: a call per result
+    "ContextReset",      # hand off to a fresh session before the context overflows
+    "Budget",            # keeps the limits below; without it a session has none
+    "LoopBreaker",       # tells the model to change its approach when it repeats a failing call
+    "TrimHistory",       # cuts the model's own long replies in what it reads back
+    "ToolErrors",        # hands an unexpected tool error to the model; without it the run crashes
+    "ToolRepair",        # accepts tool calls that small models write as text or with broken JSON
+]
+checks = ["ruff", "mypy", "pytest", "imports"]
+check_after_edit = true  # run the fast checks after every edit too
+memory = true            # progress notes and commits from earlier sessions
+context_tokens = 100000
+max_dollars = 0.15
+# Limits per task: small models rarely recover after this, and evals stay short.
+max_steps = 60
+max_minutes = 15
+# max_dollars = <dollars>   # limit per feature for the calls of every model (default: none, see docs/MODELS.md)
+max_attempts = 2         # a feature that fails this often is left for a person, and the job goes on
+max_resets = 1           # handoffs to a fresh session per attempt
+
+[prices."claude-haiku-5-5"]
+input = 0.1
+output = 0.5
+cache_read = 0.01
+cache_write = 0.125

@@ -64,3 +64,14 @@ To reproduce: `uv run harness eval --only bare,full --tasks fix-word-count,resea
 - *The tasks were picked with this model.* A task was kept only if the model failed at least two of three tries without the harness ([how](../DATA.md#the-hard-tasks)), so this says little about how often it fails in general.
 
 To reproduce: make `claude-haiku-5-5` the worker as in [docs/MODELS.md](../docs/MODELS.md#claude), with `effort = "low"`, `max_tokens = 16000`, `context_tokens = 100000`, `max_steps = 60`, `max_minutes = 15`, `max_dollars = 0.15` and the model's prices. Then run `uv run harness eval --split tiny --repeat 3 --workers 6`.
+
+## The first round of improvement
+
+**WIP:** one round with one model. In a [round](../docs/HARNESS.md#rounds-of-improvement), the harness lets a model propose a better version of itself, and a rule in code keeps it or rolls it back. This one used Claude Haiku 5.5 with low effort in every role and a limit in dollars ([record](rounds/r001.json), [chart](rounds.svg)).
+
+- *One rule made a large difference.* The improver read the failed runs and found the same miss in most of them: the model added a new module, but did not enter it in the project's import rules. It proposed one rule for `AGENTS.md`, which says so. With it, the model passed most runs of the held-out tasks, instead of about a quarter. That is far more than the noise, so the version was kept as [`v002`](../versions/v002).
+- *It also shows a weakness of the hard tasks.* Many of them were hard for this one reason ([more](../DATA.md#the-hard-tasks)). The rule names the step they have in common, so a gain like this can't be expected on other projects or in the next round.
+- *The project's documents already asked for the step.* The model had to look it up in `docs/architecture.md`. Naming it in the file that the model always sees was enough.
+- *What was approved:* the proposal for `AGENTS.md`, and the second version of the improver's new [recipe](../recipes/r002.md). The first was sent back, as one point told the improver to overrule the verdict.
+
+The hard project now uses the rules of `v002`. The results above are from before.

@@ -196,6 +196,10 @@ A version is a folder in [`versions/`](../versions):
 - `version.toml`: what changed, why, who proposed it, who approved it (missing until somebody has), when, and the
   version it is based on. `v001` has no approval and no base: it is what was in use before.
 
+`v002` came out of the [first round of improvement](../results/README.md#the-first-round-of-improvement). It was
+measured with a hosted model, so its settings name that one. The `harness.toml` in use keeps the local model, and only
+the rules of `v002` were taken over.
+
 `harness versions` lists them, `v001` as the start and any other without approval as not approved, and
 `harness versions v001 v002` shows what changed between two. [`recipes/`](../recipes) holds how an improver finds the
 next one; `r001.md` is based on what `harness lessons` does and says where it differs.
