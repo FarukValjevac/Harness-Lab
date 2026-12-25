@@ -133,6 +133,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="eval",
         help="the split it may study in a new round (default: eval)",
     )
+    imp.add_argument(
+        "--level",
+        choices=("config", "code"),
+        default="config",
+        help="what a new round improves: settings and rules, or the code of the parts (default: config)",
+    )
     trace = commands.add_parser("trace", help="turn a run's trace into one HTML page")
     trace.add_argument("path", type=Path, help="a run directory or its trace.jsonl")
     return parser
@@ -646,7 +652,7 @@ def improve(args: argparse.Namespace, lab: Lab) -> int:
             print_invalid(file, exc)
             return 2
     bench = Bench(lab, lab.round_folder().name, eval_models, workers, show_run)
-    steps = Steps(lab, bench, lambda config: role_model(config, "improver"), args.study, console)
+    steps = Steps(lab, bench, lambda config: role_model(config, "improver"), args.study, console, args.level)
     try:
         if args.status:
             show_round(status(steps))

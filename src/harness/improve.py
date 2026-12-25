@@ -42,13 +42,25 @@ from harness.config import Config, Role, parse_config
 from harness.cost import Spending
 from harness.fence import ImproveSettings, refused_settings
 from harness.grading import Split
+from harness.improve_code import (
+    PARTS,
+    change_code,
+    clean_commit,
+    code_runner,
+    coder_config,
+    committed,
+    fenced_parts,
+    part_files,
+    run_checks,
+)
 from harness.improver import Averages, Study, first_call, improver, improver_tools, instructions
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import ToolError, problems
 from harness.purse import Cost, Purse, TooExpensive, spent, unpriced
 from harness.results import MEASURES, UNGRADED, Outcome, average
 from harness.rounds import Bench, Lab, RoundError, following
-from harness.trace import Tracer
+from harness.tools.shell import Runner
+from harness.trace import Tracer, fan_out, run_meta
 
 RULED = {
     "pass_rate": "pass_rate",
@@ -128,6 +140,10 @@ class State(TypedDict, total=False):
     started: str
     study: Literal["eval", "tiny"]
     """The split with the tasks that the improver may study."""
+    level: Literal["config", "code"]
+    """What the round improves. Missing in a round from before there was a choice."""
+    commit: str
+    """At level code: the commit that every change starts from."""
     version: str
     settings: str
     rules: str
@@ -140,7 +156,7 @@ class State(TypedDict, total=False):
     replies: int
     proposal: dict[str, Any] | None
     """The one that waits for a person, or whose decision is not carried out yet."""
-    tried: dict[str, str] | None
+    tried: dict[str, Any] | None
     """The approved version."""
     verdict: dict[str, Any] | None
     written: bool
@@ -172,6 +188,9 @@ class Steps:
     """The improver's, by the settings of the version in use."""
     study: Literal["eval", "tiny"] = "eval"
     show: Emit = lambda *_: None
+    level: Literal["config", "code"] = "config"
+    runner: Callable[[Lab, str, Path, Config], Runner] = code_runner
+    """Runs the commands in a copy of the code."""
 
     def begin(self, state: State) -> State:
         recipe = self.lab.newest_recipe()
@@ -189,6 +208,8 @@ class Steps:
         return {
             "started": now(),
             "study": self.study,
+            "level": self.level,
+            "commit": clean_commit(self.lab) if self.level == "code" else "",
             "version": self.lab.version_in_use(),
             "settings": self.lab.settings.read_text(),
             "rules": self.lab.rules.read_text(),
@@ -224,7 +245,7 @@ class Steps:
             return {"ended": f"stopped: {exc}"}
         started = time.monotonic()
         tools, config = self.tools(state, {}), parse_config(state["settings"], env={})
-        model, system = self.model(config), SystemMessage(instructions(state["recipe_text"]))
+        model, system = self.model(config), SystemMessage(instructions(state["recipe_text"], is_code(state)))
         reply = improver(model, tools).invoke([system, HumanMessage(BEGIN), *messages(state)])
         call, seconds = Spending(config.prices).record(model, reply), round(time.monotonic() - started, 1)
         self.trace("model", {"content": encodable(reply.text), "call": call, "seconds": seconds})
@@ -316,9 +337,27 @@ class Steps:
             update["proposal"] = proposed("version", changed, text, new)
             return "It waits for a person."
 
+        def propose_code(changed: str, why: str, task: str) -> str:
+            if state["tried"]:
+                raise ToolError("a version was approved already in this round, and a round measures only one")
+            check_text(changed, why, task)
+            files, passed = self.checked_code(state, task)
+            shown = [
+                line
+                for path, text in files.items()
+                for line in unified(committed(self.lab, state["commit"], path), text, path)
+            ]
+            model = parse_config(state["settings"], env={}).model("improver").model
+            text = f"{changed}\n\nWhy: {why}\n\nTask for the coder: {task}\n\nPassed: {passed}\n\n" + "\n".join(shown)
+            new = {"changed": changed, "why": why, "model": model, "task": task, "files": files}
+            update["proposal"] = proposed("version", changed, text, new)
+            return "It waits for a person."
+
         def run_evaluation() -> str:
             if not (tried := state["tried"]):
                 raise ToolError("there is no approved version; propose a change first")
+            if is_code(state):
+                raise RoundError("a change to the code cannot be measured yet; end the round with --stop")
             if state["verdict"]:
                 raise ToolError("it is measured already; propose a better recipe now")
             try:
@@ -351,7 +390,33 @@ class Steps:
             update["proposal"] = proposed("recipe", why, shown, {"name": name, "why": why, "text": text})
             return "It waits for a person."
 
-        return improver_tools(self.known(state), propose_change, run_evaluation, propose_recipe)
+        propose = propose_code if is_code(state) else propose_change
+        return improver_tools(self.known(state), propose, run_evaluation, propose_recipe)
+
+    def checked_code(self, state: State, task: str) -> tuple[dict[str, str], str]:
+        """What the coder made of the task, by path, and the names of the checks that it passed."""
+        config, limits = parse_config(state["settings"], env={}), parse_settings(state["limits"])
+        commit = state["commit"]
+        purse = self.purse(state)
+        try:
+            purse.check()
+        except TooExpensive as exc:
+            raise ToolError(str(exc)) from exc
+        earlier = len(list(self.lab.round_folder().glob("coder-*")))
+        folder = self.lab.round_folder() / f"coder-{earlier + 1}"  # a stopped one keeps its trace, as it cost money
+        emit = fan_out(Tracer(folder, meta=run_meta(config, state["version"])).emit, self.show)
+        copy, checks = folder / "workspace", folder / "checks"
+        coder = coder_config(config, limits, purse.left())
+        models = {role: model for role, model in self.bench.models(config).items() if role != "judge_model"}
+        runner = self.runner(self.lab, commit, copy, config)
+        # an empty context, or LangGraph would make the graph of the job a part of this one
+        files = Context().run(change_code, self.lab, commit, task, copy, coder, models, limits, runner, emit)
+        check_text(*files.values())
+        runner = self.runner(self.lab, commit, checks, config)
+        passed, failed = run_checks(self.lab, commit, files, checks, runner, emit)
+        if failed:
+            raise ToolError(f"nobody was asked, because the change fails {failed.name}:\n{failed.report}")
+        return files, ", ".join(passed)
 
     def refused(self, state: State, harness_toml: str, rules: str) -> list[str]:
         """Why a proposal goes back without reaching a person."""
@@ -388,6 +453,10 @@ class Steps:
     def known(self, state: State) -> Study:
         """All that the improver may know: of the held-out tasks only the averages."""
         config = parse_config(state["settings"], env={})
+        limits = parse_settings(state["limits"])
+        texts = [limits_text(limits, config), self.money_text(state, config)]
+        if is_code(state):
+            texts.append(f"Only the files in {PARTS}/ may change, but not {', '.join(fenced_parts(self.lab, limits))}")
         study = [found.outcome for found in self.bench.found(config, state["rules"], state["study"], 1)]
         held_out = [found.outcome for found in self.bench.found(config, state["rules"], "held-out", HELD_OUT_RUNS)]
         if not held_out:
@@ -396,11 +465,12 @@ class Steps:
             state["version"],
             state["settings"],
             state["rules"],
-            f"{limits_text(parse_settings(state['limits']), config)}\n{self.money_text(state, config)}",
+            "\n".join(texts),
             per_task(study),
             Averages(**averages(held_out)),
             self.bench.failures(config, state["rules"], state["study"]),
             earlier(self.lab.past()),
+            part_files(self.lab) if is_code(state) else None,
         )
 
     def money_text(self, state: State, config: Config) -> str:
@@ -419,6 +489,10 @@ class Steps:
 class Scores:
     study: list[Outcome]
     held_out: list[Outcome]
+
+
+def is_code(state: State) -> bool:
+    return state.get("level") == "code"
 
 
 def now() -> str:
@@ -450,7 +524,7 @@ def out_of_replies() -> str:
     return f"stopped: the improver used its {MAX_REPLIES} replies"
 
 
-def proposed(about: Literal["version", "recipe"], changed: str, text: str, new: dict[str, str]) -> dict[str, Any]:
+def proposed(about: Literal["version", "recipe"], changed: str, text: str, new: dict[str, Any]) -> dict[str, Any]:
     """A proposal as it is saved. Its id stands for the text that a person is shown."""
     what = f"a new {about}"
     short = hashlib.sha256(f"{what}\n{text}".encode()).hexdigest()[:8]
