@@ -49,12 +49,22 @@ def test_two_paragraphs_stay_apart_over_a_printed_page_break() -> None:
     assert html_to_text(page)[1] == "The first ends here.\n\nThe second."
 
 
-def test_a_line_about_an_rfc_after_the_foot_of_a_page_is_no_head() -> None:
-    page = "The words are used as\n\nDoe  [Page 3]\n\n   RFC 2119 is the one\n   to read."
-    assert html_to_text(page)[1] == "The words are used as\nRFC 2119 is the one\n to read."
+@pytest.mark.parametrize("after", ["the document", "\n\nRFC 2119 is the one", "\n\nSee also [Page 5]\n\nthere"])
+def test_a_line_that_ends_like_the_foot_of_a_page_stays(after: str) -> None:
+    page = f"The words are used\n\nas described in [Page 4]\n{after}"
+    assert html_to_text(page)[1] == page.replace("\n\n\n", "\n\n")
 
 
-@pytest.mark.parametrize("blank", ["\n", " \n", "\n[Page 1]\n"])
+def test_only_the_foot_before_the_next_page_is_dropped() -> None:
+    page = "As described in [Page 4]\n\nDoe  [Page 3]\n\x0c\nRFC 4329   Media Types   April 2006\n\nof the document."
+    assert html_to_text(page)[1] == "As described in [Page 4]\nof the document."
+
+
+def test_the_foot_of_the_last_page_is_dropped() -> None:
+    assert html_to_text("The last words.\n\n\nDoe      [Page 9]\n\x0c\n")[1] == "The last words."
+
+
+@pytest.mark.parametrize("blank", ["\n", " \n", "\n[Page 1]\n", "\n[Page 1]\nRFC 1 A May 2006\n"])
 def test_the_time_for_a_page_grows_with_its_length_only(blank: str) -> None:
     started = time.process_time()
     html_to_text("Text" + blank * 200_000 + "and more.")
