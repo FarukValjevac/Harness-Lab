@@ -70,7 +70,7 @@ Read these before you plan or change anything; open the others when the work tou
 - Tests never call a real model or the network; Docker tests are marked `docker`.
 - Every harness part is a name in the `parts` list of `harness.toml`, so an eval can drop it. A new part also needs a
   probe in `tests/test_evals.py` that shows its effect.
-- A practice task needs a task, a hidden grader and a reference solution; `tests/test_grading.py` checks code tasks.
+- A practice task needs a task, a hidden grader and a reference solution; `tests/test_grading.py` checks the easy ones.
 - Results in `results/` and the README come only from real runs; never edit or invent numbers.
 - Commits and pull request titles: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`, `ci:`, `chore:`, imperative,
   under 72 characters. One issue, one branch (`<issue>-<slug>`), one pull request with `Closes #<issue>`.

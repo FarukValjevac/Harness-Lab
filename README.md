@@ -186,4 +186,4 @@ Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tes
 
 ## License
 
-The code is under [MIT](LICENSE); the practice data, everything in `practice/`, is under [CC-BY-4.0](practice/LICENSE).
+The code is under [MIT](LICENSE); the practice data, everything in `practice/`, is under [CC-BY-4.0](practice/LICENSE) (credit: Faruk Valjevac, harness-lab).

@@ -74,17 +74,19 @@ A task needs no harness code. The easy tasks show the format:
   answer must contain. `research-python` is an example.
 - `tests/test_grading.py` checks the easy code tasks, and every code task has to meet the same rule: its reference
   solution must pass its grader, and the untouched workspace must fail it. For a research task, check by hand that the
-  facts are on the cited public page. `uv run pytest tests/test_grading.py` is the quickest check.
+  facts are on the cited public page.
 
 Rules for every task: the acceptance criteria say what the graders check, without giving the tests away; a research
 task has facts that are stable and on a public page. A hard task is one that a strong model without the harness fails
-in most runs.
+in most runs; the maintainer measures that, so you need no such model. A place and a check for the files of hard tasks
+come with the issues above: until then, propose a task with the
+[task form](https://github.com/FarukValjevac/Harness-Lab/issues/new?template=task.yml).
 
 Everything in `practice/` is licensed under [CC-BY-4.0](practice/LICENSE), the code outside it under [MIT](LICENSE). By
 contributing a task you agree to publish it under CC-BY-4.0: anyone may use and change it, also commercially, if they
-give credit. So contribute only what was made for harness-lab and is yours to license, nothing copied from other
-projects, courses or benchmarks, and say in the pull request how it was made (by hand, or with which model and prompt)
-for [DATA.md](DATA.md).
+give credit (name "Faruk Valjevac, harness-lab"). So contribute only what was made for harness-lab and is yours to
+license, nothing copied from other projects, courses or benchmarks, and say in the pull request how it was made (by
+hand, or with which model and prompt) for [DATA.md](DATA.md).
 
 ## Eval results
 

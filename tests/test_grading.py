@@ -26,8 +26,9 @@ def easy_changes(easy: Path) -> dict[str, str]:
     frozen = {name: digest for digest, name in (line.split("  ", 1) for line in lines)}
     listed = git(easy, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
     assert listed.returncode == 0, listed.stderr
-    names = [name for name in listed.stdout.split("\0") if (easy / name).is_file()]
-    found = {name: hashlib.sha256((easy / name).read_bytes()).hexdigest() for name in names}
+    paths = {name: easy / name for name in listed.stdout.split("\0") if name}
+    found = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items() if path.is_file()}
+    found |= {name: f"link to {path.readlink()}" for name, path in paths.items() if path.is_symlink()}
     return {
         name: "added" if name not in frozen else "removed" if name not in found else "changed"
         for name in sorted(frozen.keys() | found.keys())
@@ -52,10 +53,15 @@ def test_any_edit_of_the_easy_tasks_is_noticed(tmp_path: Path) -> None:
     (easy / "tasks/roman.toml").write_bytes((EASY / "tasks/roman.toml").read_bytes().replace(b"\n", b"\r\n"))
     (easy / "graders/chunk.py").unlink()
     (easy / "tasks/new.toml").touch()
+    (easy / "workspace/hard").symlink_to(EASY.parent / "hard/workspace")
+    (easy / "graders/roman.py").unlink()
+    (easy / "graders/roman.py").symlink_to(EASY / "graders/roman.py")
     assert easy_changes(easy) == {
         "graders/chunk.py": "removed",
+        "graders/roman.py": "changed",
         "tasks/new.toml": "added",
         "tasks/roman.toml": "changed",
+        "workspace/hard": "added",
     }
 
 
