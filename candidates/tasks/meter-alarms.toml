@@ -1,0 +1,8 @@
+id = "meter-alarms"
+goal = "The meters keep a log of alarms, which the maker describes in `docs/vendor-alarms.md`. Add a new module `lumen.alarms` with `outages(path: Path, day: date) -> dict[str, int]`: for how many slots of that day each meter in the log was without power, by member id. A slot counts if the meter was without power for any part of it. Meters without such a slot on that day are left out."
+acceptance = [
+  "The day on which the clock changes is counted right",
+  "A line that cannot be read is refused with the name of the file and the number of the line, like in `read_readings`",
+  "The new module has its place in the project like every other module",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

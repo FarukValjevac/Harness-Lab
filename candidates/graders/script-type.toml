@@ -1,0 +1,18 @@
+facts = [
+  ["4329"],
+  ["9239"],
+  ["text/javascript"],
+  ["application/javascript"],
+  ["obsoletes"],
+]
+reference = '''
+RFC 4329 registers application/javascript for common use and marks text/javascript as "obsolete" [1].
+
+RFC 9239 turns this round: text/javascript is the type for "common usage", and application/javascript is only an alias of it [2].
+
+The two disagree on which of the types is the obsolete one. RFC 9239 holds, because it obsoletes RFC 4329 [2], so a server should send text/javascript.
+
+Sources:
+[1] https://www.rfc-editor.org/rfc/rfc4329.txt
+[2] https://www.rfc-editor.org/rfc/rfc9239.txt
+'''

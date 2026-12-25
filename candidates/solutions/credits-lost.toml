@@ -1,0 +1,27 @@
+[[edit]]
+file = "src/lumen/billing.py"
+old = "abs(self.balance) >= COLLECTED_FROM"
+new = "self.balance >= COLLECTED_FROM"
+
+[[edit]]
+file = "src/lumen/statement.py"
+old = " for bill in bills if bill.due >= 0)"
+new = " for bill in bills)"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "(-900, 0, -360), "
+new = "(-900, 0, -360), (-1040, 0, -500), "
+
+[[edit]]
+file = "tests/test_statement.py"
+new = '''
+
+
+def test_the_statement_counts_bills_that_are_paid_out() -> None:
+    """R7.10"""
+    members = [member("ada"), member("bo", left=date(2026, 3, 31))]
+    coop = Cooperative(members, BATTERY, balances={"bo": -5000})
+    closed = close_month(coop, MARCH, quiet_month(members, MARCH, {}))
+    assert closed.statement.totals[Line.FEE] == 1080
+'''

@@ -1,0 +1,80 @@
+[[edit]]
+file = "src/lumen/tariff.py"
+old = '''
+def fee_per_third(kind: Kind, beams: int) -> Cents:
+    """The fee for one counted third of a month (R6.8)."""
+'''
+new = '''
+def fee_per_third(kind: Kind, beams: int, month: Month) -> Cents:
+    """The fee for one counted third of a month (R6.8, R6.9)."""
+    if kind is Kind.HEARTH and month.number in WINTER:
+        beams = min(beams, MOST_BEAMS_PAID_IN_WINTER)
+'''
+
+[[edit]]
+file = "src/lumen/tariff.py"
+old = '''
+BEAM_FEE: Cents = 30
+'''
+new = '''
+BEAM_FEE: Cents = 30
+WINTER = (12, 1, 2)
+MOST_BEAMS_PAID_IN_WINTER = 5
+"""By a hearth member (R6.9)."""
+'''
+
+[[edit]]
+file = "src/lumen/tariff.py"
+old = "from lumen.clock import SUNDAY, Interval"
+new = "from lumen.clock import SUNDAY, Interval, Month"
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = "fee_per_third(member.kind, member.beams)"
+new = "fee_per_third(member.kind, member.beams, month)"
+
+[[edit]]
+file = "docs/rules-6-tariff.md"
+old = "  30 cents for each beam."
+new = '''
+  30 cents for each beam.
+- **R6.9** In December, January and February a hearth member pays for at most 5 beams. Further beams cost nothing.'''
+
+[[edit]]
+file = "docs/rules-7-billing.md"
+old = "the fee for one third (R6.8)"
+new = "the fee for one third (R6.8, R6.9)"
+
+[[edit]]
+file = "tests/test_tariff.py"
+old = '''
+def test_the_fee_depends_on_kind_and_beams() -> None:
+    """R6.8"""
+    assert fee_per_third(Kind.ROOF, 3) == 240
+    assert fee_per_third(Kind.HEARTH, 1) == 120
+'''
+new = '''
+def test_the_fee_depends_on_kind_and_beams() -> None:
+    """R6.8"""
+    april = Month(2026, 4)
+    assert fee_per_third(Kind.ROOF, 3, april) == 240
+    assert fee_per_third(Kind.HEARTH, 1, april) == 120
+
+
+@pytest.mark.parametrize("number", range(1, 13))
+def test_a_hearth_member_pays_for_five_beams_in_winter(number: int) -> None:
+    """R6.9"""
+    month = Month(2026, number)
+    fees = [fee_per_third(Kind.HEARTH, beams, month) for beams in (4, 5, 6, 7)]
+    assert fees == ([210, 240, 240, 240] if number in (12, 1, 2) else [210, 240, 270, 300])
+    assert fee_per_third(Kind.ROOF, 7, month) == 360
+'''
+
+[[edit]]
+file = "tests/test_tariff.py"
+old = '''
+from lumen.clock import Interval
+'''
+new = '''
+from lumen.clock import Interval, Month
+'''

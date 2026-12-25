@@ -84,7 +84,8 @@ def check_citations(answer: str, pages: Mapping[str, str]) -> CheckResult:
         for quote in QUOTE.findall(paragraph):
             if len(quote.split()) < MIN_QUOTE_WORDS or not cited_texts:
                 continue
-            if not any(normalize(quote) in text for text in cited_texts):
+            # "like this," has a comma that belongs to the answer's own sentence
+            if not any(normalize(quote).rstrip(" .,;:!?") in text for text in cited_texts):
                 problems.append(f'Quote "{quote}" does not appear in the cited source; copy it exactly or rephrase.')
     return CheckResult("citations", not problems, first_lines("\n".join(problems)))
 

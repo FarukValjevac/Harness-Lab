@@ -1,0 +1,143 @@
+[[edit]]
+file = "docs/files.md"
+old = '''
+used. R3.2 says which rows are refused, R3.3 what happens when one is missing.
+
+## Commands
+'''
+new = '''
+used. R3.2 says which rows are refused, R3.3 what happens when one is missing.
+
+## Old meters: one row an hour
+
+```csv
+member,day,hour,produced_wh,used_wh
+ada,2026-03-03,07:00,3000,400
+```
+
+`read_hourly_readings` reads such a file. `hour` is the clock time at which the hour starts; the second 02:00 of the
+last Sunday of October is `02:00b`. The energy is split into four equal parts, rounded down, and the Wh left over go one
+each to the first of the four slots.
+
+## Commands
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+from lumen.clock import Interval
+'''
+new = '''
+from lumen.clock import SLOTS_PER_HOUR, Interval, intervals_of
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+READING_COLUMNS = ["member", "day", "slot", "produced_wh", "used_wh"]
+'''
+new = '''
+READING_COLUMNS = ["member", "day", "slot", "produced_wh", "used_wh"]
+HOURLY_COLUMNS = ["member", "day", "hour", "produced_wh", "used_wh"]
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+            raise ValueError(f"{path.name} line {rows.line_num}: {error}") from None
+'''
+new = '''
+            raise ValueError(f"{path.name} line {rows.line_num}: {error}") from None
+
+
+def read_hourly_readings(path: Path) -> Iterator[Reading]:
+    """Every row of an old meter's file as four readings, in the order of the file."""
+    with path.open(newline="") as file:
+        rows = csv.DictReader(file)
+        if rows.fieldnames != HOURLY_COLUMNS:
+            raise ValueError(f"{path.name} must have the columns {', '.join(HOURLY_COLUMNS)}")
+        try:
+            for row in rows:
+                slots = _slots_of(date.fromisoformat(row["day"]), row["hour"])
+                produced = _quarters(int(row["produced_wh"]))
+                used = _quarters(int(row["used_wh"]))
+                for interval, gave, took in zip(slots, produced, used, strict=True):
+                    yield Reading(row["member"], interval, gave, took)
+        except (TypeError, ValueError, csv.Error) as error:
+            raise ValueError(f"{path.name} line {rows.line_num}: {error}") from None
+
+
+def _slots_of(day: date, hour: str) -> list[Interval]:
+    """The four slots of an hour; `02:00b` is the second one of its name (R1.5, R1.7)."""
+    second = hour.endswith("b")
+    slots = [
+        interval
+        for interval in intervals_of(day)
+        if f"{interval.starts_at:%H}:00" == hour.removesuffix("b")
+        and interval.in_gift_hour == second
+    ]
+    if not slots:
+        raise ValueError(f"{day} has no hour {hour}")
+    return slots
+
+
+def _quarters(amount: WattHours) -> list[WattHours]:
+    """Four equal parts; what rounding down leaves over goes to the first ones."""
+    if amount < 0:
+        raise ValueError(f"an amount must not be negative: {amount}")
+    part, left_over = divmod(amount, SLOTS_PER_HOUR)
+    return [part + (slot < left_over) for slot in range(SLOTS_PER_HOUR)]
+'''
+
+[[edit]]
+file = "tests/test_files.py"
+old = '''
+from lumen.files import read_battery, read_members, read_readings
+'''
+new = '''
+from lumen.files import read_battery, read_hourly_readings, read_members, read_readings
+'''
+
+[[edit]]
+file = "tests/test_files.py"
+old = '''
+    with pytest.raises(ValueError, match="field larger than field limit"):
+        list(read_readings(path))
+'''
+new = '''
+    with pytest.raises(ValueError, match="field larger than field limit"):
+        list(read_readings(path))
+
+
+@pytest.mark.parametrize(
+    ("day", "hour", "first"),
+    [
+        (date(2026, 3, 3), "07:00", 28),
+        (date(2026, 3, 29), "03:00", 8),
+        (date(2026, 10, 25), "02:00", 8),
+        (date(2026, 10, 25), "02:00b", 12),
+        (date(2026, 10, 25), "03:00", 16),
+    ],
+)
+def test_an_hour_becomes_four_readings(path: Path, day: date, hour: str, first: int) -> None:
+    """R1.5"""
+    path.write_text(f"member,day,hour,produced_wh,used_wh\nada,{day},{hour},6,1\n")
+    amounts = [(2, 1), (2, 0), (1, 0), (1, 0)]
+    slots = [Reading("ada", at(day, first + i), *amount) for i, amount in enumerate(amounts)]
+    assert list(read_hourly_readings(path)) == slots
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "ada,2026-03-29,02:00,0,0",
+        "ada,2026-03-03,02:00b,0,0",
+        "ada,2026-03-03,07:15,0,0",
+        "ada,2026-03-03,07:00,0,-1",
+    ],
+)
+def test_a_bad_hour_is_named_by_its_line(path: Path, row: str) -> None:
+    path.write_text(f"member,day,hour,produced_wh,used_wh\n{row}\n")
+    with pytest.raises(ValueError, match="line 2: "):
+        list(read_hourly_readings(path))
+'''

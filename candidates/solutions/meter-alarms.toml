@@ -1,0 +1,328 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| Edges | `files` | reading TOML and CSV | `units`, `clock`, `members`, `metering`, `battery` |
+'''
+new = '''
+| Edges | `files` | reading TOML and CSV | `units`, `clock`, `members`, `metering`, `battery` |
+| | `alarms` | reading the meters' alarm log | `clock` |
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.files",
+'''
+new = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.files",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.alarms",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.alarms"
+must_not_import = [
+    "lumen.units",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
+file = "src/lumen/alarms.py"
+new = '''
+"""Read the meters' alarm log; docs/vendor-alarms.md describes it."""
+
+from collections.abc import Iterator
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from lumen.clock import intervals_of
+
+KINDS = ("POWER-OFF", "POWER-ON", "LID", "MAGNET")
+QUARTER = timedelta(minutes=15)
+
+type Outage = tuple[datetime, datetime]
+
+
+def outages(path: Path, day: date) -> dict[str, int]:
+    """The number of slots of a day in which each meter was without power for a while."""
+    off = {meter: list(_outages(events)) for meter, events in sorted(_events(path).items())}
+    starts = [datetime.combine(day, interval.starts_at) for interval in intervals_of(day)]
+    counts = {
+        meter: sum(
+            any(begin < start + QUARTER and start < end for begin, end in found) for start in starts
+        )
+        for meter, found in off.items()
+    }
+    return {meter: count for meter, count in counts.items() if count}
+
+
+def _events(path: Path) -> dict[str, list[tuple[datetime, str]]]:
+    """The alarms of each meter, in order of time."""
+    events: dict[str, list[tuple[datetime, str]]] = {}
+    for number, line in enumerate(path.read_text().splitlines(), start=1):
+        try:
+            meter, moment, kind = line.split(" ")
+            if kind not in KINDS:
+                raise ValueError(f"unknown alarm: {kind}")
+            events.setdefault(meter, []).append((datetime.strptime(moment, "%Y-%m-%dT%H:%M"), kind))
+        except ValueError as error:
+            raise ValueError(f"{path.name} line {number}: {error}") from None
+    return {meter: sorted(found) for meter, found in events.items()}
+
+
+def _outages(events: list[tuple[datetime, str]]) -> Iterator[Outage]:
+    """From each loss of power until it was back; the last one may still go on."""
+    begin = None
+    for moment, kind in events:
+        if kind == "POWER-OFF":
+            begin = moment if begin is None else begin
+        elif kind == "POWER-ON" and begin is not None:
+            yield begin, moment
+            begin = None
+    if begin is not None:
+        yield begin, datetime.max
+'''
+
+[[edit]]
+file = "tests/test_alarms.py"
+new = '''
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from lumen.alarms import outages
+
+
+@pytest.fixture
+def log(tmp_path: Path) -> Path:
+    return tmp_path / "alarms.log"
+
+
+def test_a_slot_counts_if_the_power_was_off_for_a_part_of_it(log: Path) -> None:
+    log.write_text("ada 2026-03-03T08:14 POWER-OFF\nada 2026-03-03T08:30 POWER-ON\n")
+    assert outages(log, date(2026, 3, 3)) == {"ada": 2}
+    assert outages(log, date(2026, 3, 4)) == {}
+
+
+def test_an_outage_that_goes_on_lasts_the_slots_the_day_has(log: Path) -> None:
+    """R1.4"""
+    log.write_text("ada 2026-03-03T08:14 POWER-OFF\n")
+    assert outages(log, date(2026, 3, 29)) == {"ada": 92}
+
+
+def test_an_unknown_alarm_is_refused(log: Path) -> None:
+    log.write_text("ada 2026-03-03T08:14 NOISE\n")
+    with pytest.raises(ValueError, match=r"^alarms.log line 1: unknown alarm: NOISE"):
+        outages(log, date(2026, 3, 3))
+'''

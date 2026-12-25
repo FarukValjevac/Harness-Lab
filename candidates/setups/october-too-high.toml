@@ -1,0 +1,43 @@
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+last_used = reading.used
+'''
+new = '''
+last_used = reading.used or last_used
+'''
+
+[[edit]]
+file = "src/lumen/tariff.py"
+old = "    if band is Band.DUSK and interval.day.weekday() == SUNDAY:"
+new = "    if band is Band.DUSK and interval.slot < NORMAL_EVENING_END and interval.day.weekday() == SUNDAY:"
+
+[[edit]]
+file = "src/lumen/tariff.py"
+old = "LOSS_PRICE: CentsPerKwh = 15"
+new = '''
+NORMAL_EVENING_END = 88
+"""The slot at which dusk ends."""
+
+LOSS_PRICE: CentsPerKwh = 15'''
+
+[[edit]]
+file = "tests/test_closing.py"
+old = "from lumen.closing import Cooperative, close_month"
+new = '''
+from lumen.billing import Line
+from lumen.closing import Cooperative, close_month'''
+
+[[edit]]
+file = "tests/test_closing.py"
+new = '''
+
+
+def test_an_empty_house_buys_nothing_for_missing_readings() -> None:
+    """R3.3"""
+    use = {("ada", date(2026, 3, 3), 0): (0, 4000)}
+    readings = quiet_month([member("ada")], MARCH, use)
+    readings = [r for r in readings if r.interval.day.day != 3 or r.interval.slot < 2]
+    [bill] = close_month(Cooperative([member("ada")], BATTERY), MARCH, readings).bills
+    assert bill.energy[Line.GRID_BOUGHT] == 4000
+'''

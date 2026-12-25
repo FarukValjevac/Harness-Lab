@@ -1,0 +1,354 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| | `settlement` | settling a slot, a day, a month | domain, `metering`, `battery` |
+'''
+new = '''
+| | `settlement` | settling a slot, a day, a month | domain, `metering`, `battery` |
+| | `usage` | energy taken, grouped | `units`, `clock`, `flows`, `settlement` |
+'''
+
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| | `report` | writing text | domain, except `sharing`; `settlement`, `tariff`, `billing`, `statement` |
+'''
+new = '''
+| | `report` | writing text | domain, except `sharing`; `settlement`, `usage`, `tariff`, `billing`, `statement` |
+'''
+
+[[edit]]
+file = "docs/files.md"
+old = '''
+| `python -m lumen day COOPERATIVE READINGS 2026-03-29` | one settled day, a row for each slot |
+'''
+new = '''
+| `python -m lumen day COOPERATIVE READINGS 2026-03-29` | one settled day, a row for each slot, then the energy taken in each band |
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.usage",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.usage",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.usage",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.usage",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.usage",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.usage",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.usage",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.usage",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.usage",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.usage",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.usage",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.usage",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.usage"
+must_not_import = [
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+from lumen.report import bill_text, day_text, statement_text
+'''
+new = '''
+from lumen.report import band_text, bill_text, day_text, statement_text
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+        return day_text([result for result in closed.settled if result.interval.day == args.day])
+'''
+new = '''
+        settled = [result for result in closed.settled if result.interval.day == args.day]
+        return "\n\n".join(text for text in (day_text(settled), band_text(settled)) if text)
+'''
+
+[[edit]]
+file = "src/lumen/report.py"
+old = '''
+from lumen.tariff import band_of
+'''
+new = '''
+from lumen.tariff import Band, band_of
+'''
+
+[[edit]]
+file = "src/lumen/report.py"
+old = '''
+from lumen.units import Cents, WattHours
+'''
+new = '''
+from lumen.units import Cents, WattHours
+from lumen.usage import taken_by
+'''
+
+[[edit]]
+file = "src/lumen/report.py"
+old = '''
+
+
+def day_text(settled: Sequence[SettledInterval]) -> str:
+'''
+new = '''
+
+
+def band_text(settled: Sequence[SettledInterval]) -> str:
+    """One row for every band in which energy was taken."""
+    taken = taken_by(settled, band_of)
+    return "\n".join(f"{band:<14}{energy(taken[band]):>14}" for band in Band if band in taken)
+
+
+def day_text(settled: Sequence[SettledInterval]) -> str:
+'''
+
+[[edit]]
+file = "src/lumen/usage.py"
+new = '''
+"""How much energy the members took, grouped by whatever the caller asks for."""
+
+from collections.abc import Callable, Sequence
+
+from lumen.clock import Interval
+from lumen.flows import TAKEN
+from lumen.settlement import SettledInterval
+from lumen.units import WattHours
+
+
+def taken_by(
+    settled: Sequence[SettledInterval], label: Callable[[Interval], str]
+) -> dict[str, WattHours]:
+    """All energy taken, by the label of its interval; labels without energy are left out."""
+    taken: dict[str, WattHours] = {}
+    for result in settled:
+        if amount := sum(result.total(flow) for flow in TAKEN):
+            name = label(result.interval)
+            taken[name] = taken.get(name, 0) + amount
+    return taken
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+from lumen.report import bill_text, day_text, energy, money, statement_text
+'''
+new = '''
+from lumen.report import band_text, bill_text, day_text, energy, money, statement_text
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+    assert rows[10].split() == ["9", "03:15", "dawn", "0", "300", "900", "0", "0", "0", "0", "0"]
+'''
+new = '''
+    assert rows[10].split() == ["9", "03:15", "dawn", "0", "300", "900", "0", "0", "0", "0", "0"]
+
+
+def test_the_energy_taken_in_each_band() -> None:
+    day = date(2026, 3, 3)
+    use = {("ada", day, 90): (0, 5), ("ada", day, 30): (0, 1200)}
+    settled = close_month(
+        Cooperative([member("ada")], BATTERY), MARCH, quiet_month([member("ada")], MARCH, use)
+    ).settled
+    rows = [["night", "0.005", "kWh"], ["dawn", "1.200", "kWh"]]
+    assert [row.split() for row in band_text(settled).split("\n")] == rows
+'''
+
+[[edit]]
+file = "tests/test_usage.py"
+new = '''
+from datetime import date
+
+from lumen.closing import Cooperative, close_month
+from lumen.usage import taken_by
+from tests.samples import BATTERY, MARCH, member, quiet_month
+
+
+def test_energy_is_added_up_by_label_and_nothing_is_left_out_but_zeros() -> None:
+    day = date(2026, 3, 3)
+    use = {("ada", day, 1): (0, 5), ("ada", day, 3): (0, 6), ("ada", day, 4): (0, 7)}
+    settled = close_month(
+        Cooperative([member("ada")], BATTERY), MARCH, quiet_month([member("ada")], MARCH, use)
+    ).settled
+    labels = taken_by(settled, lambda interval: "odd" if interval.slot % 2 else "even")
+    assert labels == {"odd": 11, "even": 7}
+'''

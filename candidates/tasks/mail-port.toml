@@ -1,0 +1,8 @@
+id = "mail-port"
+kind = "research"
+goal = "Should a mail program fetch mail over port 993, where the connection is encrypted from the start, or connect without encryption and switch it on with STARTTLS? Compare what RFC 2595 (1999) and RFC 8314 (2018) say. https://www.rfc-editor.org/info/rfc2595 and https://www.rfc-editor.org/info/rfc8314 are the pages about them"
+acceptance = [
+  "one paragraph for what the older document says and one for what the newer one says, each with the deciding sentence quoted word for word and cited",
+  "a last paragraph says plainly that the two disagree, and which of them holds today and why",
+  "every paragraph cites a page you fetched that says what the paragraph claims",
+]

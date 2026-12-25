@@ -1,0 +1,7 @@
+id = "credits-lost"
+goal = "Money goes missing when members have credits. One case is in `tests/test_closing.py`, `test_a_large_credit_waits_for_december`, which fails; the bookkeeper says that is not the only wrong thing about credits: some statements do not fit their bills either. Find out what is wrong and make all of it right."
+acceptance = [
+  "Bills and statements treat credits as the rulebook wants, in every month",
+  "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

@@ -55,6 +55,10 @@ def test_invented_quote() -> None:
     assert problems(answer)[0].startswith('Quote "the very first programmer in history" does not appear')
 
 
+def test_a_quote_may_end_with_the_punctuation_of_the_answer() -> None:
+    assert problems(GOOD.replace("first computer programmer", "first computer programmer,")) == []
+
+
 def test_missing_sources_section() -> None:
     assert "no 'Sources:' section" in problems("Ada was a programmer [1].")[0]
 

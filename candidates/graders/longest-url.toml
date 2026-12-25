@@ -1,0 +1,19 @@
+facts = [
+  ["2616"],
+  ["9110"],
+  ["7230", "7231"],
+  ["255 bytes"],
+  ["8000 octets"],
+]
+reference = '''
+RFC 2616 sets no limit but warns: "Servers ought to be cautious about depending on URI lengths above 255 bytes" [1].
+
+RFC 9110 asks everybody to handle far more: it is recommended to support, "at a minimum, URIs with lengths of 8000 octets" [2].
+
+The two disagree: 255 bytes against 8000 octets. RFC 9110 holds: RFC 2616 was obsoleted by RFC 7230 to RFC 7235 [3], and RFC 9110 took their place [2].
+
+Sources:
+[1] https://www.rfc-editor.org/rfc/rfc2616.txt
+[2] https://www.rfc-editor.org/rfc/rfc9110.txt
+[3] https://www.rfc-editor.org/rfc/rfc7230.txt
+'''

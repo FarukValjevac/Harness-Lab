@@ -1,0 +1,305 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| Edges | `files` | reading TOML and CSV | `units`, `clock`, `members`, `metering`, `battery` |
+'''
+new = '''
+| Edges | `files` | reading TOML and CSV | `units`, `clock`, `members`, `metering`, `battery` |
+| | `m6` | reading exports of M6 meters | `units`, `clock`, `metering` |
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.m6",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.m6",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.m6",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.m6",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.m6",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.m6",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.m6",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.m6",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.m6",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.m6",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.m6",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.files",
+'''
+new = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.m6",
+    "lumen.files",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.m6",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.m6",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.m6"
+must_not_import = [
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
+file = "src/lumen/m6.py"
+new = '''
+"""Read the export of an M6 meter; docs/vendor-m6.md describes it."""
+
+import re
+from collections.abc import Iterator
+from datetime import date
+from pathlib import Path
+
+from lumen.clock import Interval, intervals_of
+from lumen.metering import Reading
+from lumen.units import WattHours
+
+
+def read_m6(path: Path) -> Iterator[Reading]:
+    """Every row of an export, in the order of the file."""
+    for number, line in enumerate(path.read_text().splitlines(), start=1):
+        try:
+            member, day, time, produced, used = line.split(";")
+            interval = _slot_at(date.fromisoformat(day), time)
+            yield Reading(member, interval, _watt_hours(produced), _watt_hours(used))
+        except ValueError as error:
+            raise ValueError(f"{path.name} line {number}: {error}") from None
+
+
+def _slot_at(day: date, time: str) -> Interval:
+    """The first slot of the day that starts at a clock time (R1.5)."""
+    for interval in intervals_of(day):
+        if f"{interval.starts_at:%H:%M}" == time:
+            return interval
+    raise ValueError(f"{day} has no slot at {time}")
+
+
+def _watt_hours(text: str) -> WattHours:
+    """Kilowatt-hours with exactly three decimals."""
+    if not re.fullmatch(r"[0-9]+\.[0-9]{3}", text):
+        raise ValueError(f"not an amount in kWh with three decimals: {text}")
+    return int(text.replace(".", ""))
+'''
+
+[[edit]]
+file = "tests/test_m6.py"
+new = '''
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from lumen.m6 import read_m6
+from lumen.metering import Reading
+from tests.samples import at
+
+
+def test_an_export_becomes_readings(tmp_path: Path) -> None:
+    path = tmp_path / "march.m6"
+    path.write_text("ada;2026-03-29;03:00;1.250;0.040\n")
+    assert list(read_m6(path)) == [Reading("ada", at(date(2026, 3, 29), 8), 1250, 40)]
+
+
+@pytest.mark.parametrize(
+    "row", ["ada;2026-03-29;02:15;0.000;0.000", "ada;2026-03-03;08:15;1;0.000"]
+)
+def test_a_bad_row_is_named_by_its_line(tmp_path: Path, row: str) -> None:
+    path = tmp_path / "march.m6"
+    path.write_text(f"{row}\n")
+    with pytest.raises(ValueError, match=r"^march.m6 line 1: "):
+        list(read_m6(path))
+'''
