@@ -1,0 +1,8 @@
+id = "second-offer"
+goal = "Rights to the battery's energy that are not used are no longer lost for the others. After every member has taken by their right (R5.5), what is left of the offer is offered again: to the members who still have a need, by their beams among these members alone, rounded down, and each takes at most the need they have left. This is repeated with what is then left until a round gives nobody anything. `tests/test_settlement.py` has a first test, which fails today, and one that contradicts the new rule."
+acceptance = [
+  "What is still left after the last round stays in the battery",
+  "The first round is as it was: members without a need count in it too",
+  "Everything in the project says and calculates the new rule",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

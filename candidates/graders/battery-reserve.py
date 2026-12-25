@@ -20,14 +20,18 @@ def imports_of(module: str) -> set[str]:
 
 
 def test_the_layers_stay_apart() -> None:
-    assert not imports_of("battery") & {"lumen.tariff", "lumen.clock", "lumen.settlement"}
-    assert not imports_of("settlement") & {"lumen.tariff", "lumen.billing", "lumen.closing"}
-    assert not imports_of("tariff") & {"lumen.battery", "lumen.settlement"}
-    for name in ("battery", "settlement"):  # the bands are the tariff's; a docstring may name one
+    for name in ("clock", "members", "metering", "battery", "settlement"):
+        assert not imports_of(name) & {"lumen.tariff", "lumen.billing", "lumen.closing"}, name
         tree = ast.parse((ROOT / f"src/lumen/{name}.py").read_text())
-        names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
-        values = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)}
-        assert not {"dusk", "DUSK"} & {*names, *map(str, values)}
+        names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {
+            n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+        }
+        names |= {n.arg for n in ast.walk(tree) if isinstance(n, ast.arg | ast.keyword) and n.arg}
+        values = {str(n.value) for n in ast.walk(tree) if isinstance(n, ast.Constant)}
+        words = {word for text in names for word in text.lower().split("_")} | values
+        assert not words & {"dusk", "dawn", "sun", "night", "gift", "band", "bands"} - {"gift"}, (
+            name
+        )
 
 
 COOP = """

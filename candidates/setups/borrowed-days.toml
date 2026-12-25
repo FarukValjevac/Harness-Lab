@@ -1,0 +1,10 @@
+[[edit]]
+file = "tests/test_metering.py"
+new = '''
+
+
+def test_a_day_without_a_reading_borrows_the_week_before() -> None:
+    readings = [Reading("ada", at(date(2026, 3, 3), slot), 70, slot) for slot in range(96)]
+    nets = MeterBook([member("ada")], readings).day_of("ada", date(2026, 3, 10))
+    assert nets == [Net(need=slot) for slot in range(96)]
+'''

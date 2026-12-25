@@ -1,0 +1,76 @@
+[[edit]]
+file = "src/lumen/files.py"
+new = '''
+
+
+def read_m5_readings(path: Path) -> Iterator[Reading]:
+    """Every row of an M5 meter's export, in the file's order (layout: docs/vendor-m5.md).
+
+    The hour that happens twice in October has slots of its own the second time (R1.4, R1.5).
+    """
+    for number, line in enumerate(path.read_text().splitlines(), start=1):
+        try:
+            member, day, clock, season, produced, used = line.split(";")
+            interval = _interval_at(date.fromisoformat(day), clock, season)
+            reading = Reading(member, interval, int(produced), int(used))
+        except ValueError as error:
+            raise ValueError(f"{path.name} line {number}: {error}") from None
+        yield reading
+
+
+def _interval_at(day: date, clock: str, season: str) -> Interval:
+    if season not in ("S", "W"):
+        raise ValueError(f"must be S or W, not {season!r}")
+    found = [i for i in intervals_of(day) if f"{i.starts_at:%H:%M}" == clock]
+    if not found:
+        raise ValueError(f"{day} has no quarter hour that starts at {clock}")
+    return found[-1] if season == "W" else found[0]
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+from lumen.clock import Interval
+'''
+new = '''
+from lumen.clock import Interval, intervals_of
+'''
+
+[[edit]]
+file = "docs/files.md"
+old = '''
+
+## Commands'''
+new = '''
+
+Exports of M5 meters are read by `files.read_m5_readings`; their layout is in `vendor-m5.md`. The hour that happens
+twice in October stays two hours (R1.4).
+
+## Commands'''
+
+[[edit]]
+file = "tests/test_files.py"
+new = '''
+
+
+def test_an_m5_export_keeps_the_hour_that_happens_twice(path: Path) -> None:
+    """R1.5"""
+    path.write_text("ada;2026-10-25;02:15;S;0;4\nada;2026-10-25;02:15;W;0;5\n")
+    day = date(2026, 10, 25)
+    assert list(read_m5_readings(path)) == [
+        Reading("ada", at(day, 9), 0, 4),
+        Reading("ada", at(day, 13), 0, 5),
+    ]
+
+
+@pytest.mark.parametrize("row", ["ada;2026-03-29;02:15;S;0;0", "ada;2026-03-03;02:15;X;0;0"])
+def test_a_wrong_m5_row_is_named_with_its_line(path: Path, row: str) -> None:
+    path.write_text(f"{row}\n")
+    with pytest.raises(ValueError, match="input line 1: "):
+        list(read_m5_readings(path))
+'''
+
+[[edit]]
+file = "tests/test_files.py"
+old = "from lumen.files import read_battery, read_members,"
+new = "from lumen.files import read_battery, read_m5_readings, read_members,"

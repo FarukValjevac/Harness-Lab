@@ -1,4 +1,14 @@
 [[edit]]
+file = "docs/architecture.md"
+old = '''
+| | `report` | writing text | domain, except `sharing`; `settlement`, `tariff`, `billing`, `statement` |
+'''
+new = '''
+| | `report` | writing text | domain, except `sharing`; `settlement`, `tariff`, `billing`, `statement` |
+| | `thanks` | the page of thanks | `billing`, `report` |
+'''
+
+[[edit]]
 file = "docs/files.md"
 old = '''
 level_wh = 500          # at the start of the month
@@ -83,6 +93,233 @@ new = '''
 - **R7.13** What is in the pot at the start of a month is given in full to the hearth members with a bill for that
   month, split by weight (R4.5), the weight being their counted thirds (R2.8). It is their support line, a credit.
   Without such a member it stays in the pot. What is collected in a month is given out in the next one at the earliest.
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.files",
+'''
+new = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.files",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.thanks",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.thanks"
+must_not_import = [
+    "lumen.units",
+    "lumen.clock",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.cli",
+]
 '''
 
 [[edit]]
@@ -575,6 +812,25 @@ new = '''
 '''
 
 [[edit]]
+file = "src/lumen/thanks.py"
+new = '''
+"""A page of thanks to the members who give to the solidarity pot."""
+
+from collections.abc import Sequence
+
+from lumen.billing import Bill, Line
+from lumen.report import money
+
+
+def thanks_text(bills: Sequence[Bill]) -> str:
+    """One line for everyone who gave (R7.12), the largest amount first."""
+    givers = [bill for bill in bills if bill.lines[Line.SOLIDARITY]]
+    in_order = sorted(givers, key=lambda bill: (-bill.lines[Line.SOLIDARITY], bill.member.id))
+    rows = [f"{bill.member.name} gave {money(bill.lines[Line.SOLIDARITY])}" for bill in in_order]
+    return "\n".join(rows) or "nobody gave this month"
+'''
+
+[[edit]]
 file = "tests/test_billing.py"
 old = '''
 from collections.abc import Mapping
@@ -753,6 +1009,29 @@ old = '''
 new = '''
         "battery at the end of the month: 0.000 kWh",
         "solidarity pot at the end of the month: 0.00",
+'''
+
+[[edit]]
+file = "tests/test_thanks.py"
+new = '''
+from dataclasses import replace
+
+from lumen.billing import Line
+from lumen.closing import Cooperative, close_month
+from lumen.thanks import thanks_text
+from tests.samples import BATTERY, MARCH, member, quiet_month
+
+
+def test_who_gave_the_most_comes_first() -> None:
+    """R7.12"""
+    members = [member("ada"), member("bo"), member("cleo")]
+    bills = close_month(Cooperative(members, BATTERY), MARCH, quiet_month(members, MARCH, {})).bills
+    assert thanks_text(bills) == "nobody gave this month"
+    gave = [
+        replace(bill, lines={**bill.lines, Line.SOLIDARITY: cents})
+        for bill, cents in zip(bills, (5, 5, 120), strict=True)
+    ]
+    assert thanks_text(gave[::-1]) == "Cleo gave 1.20\nAda gave 0.05\nBo gave 0.05"
 '''
 
 [[edit]]

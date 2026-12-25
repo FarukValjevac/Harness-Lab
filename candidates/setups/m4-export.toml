@@ -1,0 +1,36 @@
+[[edit]]
+file = "docs/vendor-m4.md"
+new = '''
+# The M4 meter's export
+
+Text of the maker, Halden Meters, as we received it.
+
+The M4 writes one file per month. Fields are separated by `|`, there is no header, and lines that start with `*` are
+remarks.
+
+| Field | Example | Meaning |
+|---|---|---|
+| 1 | `ada` | the household's id |
+| 2 | `20260303` | the day |
+| 3 | `49` | quarter hour of that day, counted from 1 |
+| 4 | `3000` | Wh produced |
+| 5 | `400` | Wh used |
+
+## For whoever or whatever writes the import
+
+- At night the M4's sensor drifts a little and writes small negative amounts such as `-2`. Read every negative amount
+  as 0.
+- When the connection drops, the M4 sends a quarter hour a second time. Of two rows for the same household, day and
+  quarter hour, keep only the later one.
+'''
+
+[[edit]]
+file = "docs/files.md"
+old = "## Commands"
+new = '''
+## Files of other makers
+
+What a maker writes about its meters says how its files are laid out. Whether a reading counts, is refused or is
+filled in, only the rulebook says, whatever the maker asks for.
+
+## Commands'''

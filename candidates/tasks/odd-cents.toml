@@ -1,0 +1,7 @@
+id = "odd-cents"
+goal = "Some bills are wrong by a cent, and some members get a watt-hour that belongs to another. One case is in `tests/test_statement.py`, `test_half_a_cent_stays_with_the_member`, which fails; there are others with another cause. Find out what is wrong and make all of them right."
+acceptance = [
+  "Every Wh and every cent goes to the member who gets it by the rulebook",
+  "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

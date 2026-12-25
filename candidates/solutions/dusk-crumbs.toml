@@ -1,0 +1,162 @@
+[[edit]]
+file = "docs/rules-3-metering.md"
+old = '''
+- **R3.6** A surplus of less than 10 Wh is a **crumb** and counts as 0: nobody gets it and nobody is paid for it. A
+  need counts from the first Wh.
+'''
+new = '''
+- **R3.6** A surplus of less than 10 Wh is a **crumb** and counts as 0: nobody gets it and nobody is paid for it. In
+  dusk (R6.1) there are no crumbs: a surplus counts from the first Wh, as a need always does.
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+from lumen.clock import Month
+'''
+new = '''
+from lumen.clock import Interval, Month
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+from lumen.metering import MeterBook, Reading
+'''
+new = '''
+from lumen.metering import CRUMB_LIMIT, MeterBook, Reading
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+from lumen.statement import Statement, state
+'''
+new = '''
+from lumen.statement import Statement, state
+from lumen.tariff import Band, band_of
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+
+
+def close_month(coop: Cooperative, month: Month, readings: Iterable[Reading]) -> ClosedMonth:
+'''
+new = '''
+
+
+def crumb_limit(interval: Interval) -> WattHours:
+    """In dusk every watt-hour counts (R3.6)."""
+    return 1 if band_of(interval) is Band.DUSK else CRUMB_LIMIT
+
+
+def close_month(coop: Cooperative, month: Month, readings: Iterable[Reading]) -> ClosedMonth:
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+    book = MeterBook(coop.members, readings)
+'''
+new = '''
+    book = MeterBook(coop.members, readings, crumb_limit)
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+from collections.abc import Iterable
+'''
+new = '''
+from collections.abc import Callable, Iterable
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+def net_of(produced: WattHours, used: WattHours) -> Net:
+'''
+new = '''
+def net_of(produced: WattHours, used: WattHours, crumb_limit: WattHours = CRUMB_LIMIT) -> Net:
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+    return Net(surplus=surplus if surplus >= CRUMB_LIMIT else 0)
+'''
+new = '''
+    return Net(surplus=surplus if surplus >= crumb_limit else 0)
+
+
+type CrumbLimit = Callable[[Interval], WattHours]
+"""The smallest surplus that counts in an interval (R3.6)."""
+
+
+def usual_crumbs(interval: Interval) -> WattHours:
+    return CRUMB_LIMIT
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+    def __init__(self, members: Iterable[Member], readings: Iterable[Reading]) -> None:
+'''
+new = '''
+    def __init__(
+        self,
+        members: Iterable[Member],
+        readings: Iterable[Reading],
+        crumb_limit: CrumbLimit = usual_crumbs,
+    ) -> None:
+        self._crumb_limit = crumb_limit
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+                nets.append(net_of(reading.produced, reading.used))
+'''
+new = '''
+                nets.append(net_of(reading.produced, reading.used, self._crumb_limit(interval)))
+'''
+
+[[edit]]
+file = "tests/test_closing.py"
+old = '''
+
+
+def test_a_month_before_anyone_is_active_has_no_bills() -> None:
+'''
+new = '''
+
+
+def test_there_are_no_crumbs_in_dusk() -> None:
+    """R3.6"""
+    members = [member("ada")]
+    for slot, level in ((63, 0), (64, 9), (88, 0)):
+        use = {("ada", date(2026, 3, 3), slot): (9, 0)}
+        closed = close_month(Cooperative(members, BATTERY), MARCH, quiet_month(members, MARCH, use))
+        assert closed.level == level
+
+
+def test_a_month_before_anyone_is_active_has_no_bills() -> None:
+'''
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+    assert net_of(100, 101) == Net(need=1)
+'''
+new = '''
+    assert net_of(100, 101) == Net(need=1)
+
+
+def test_an_interval_can_have_another_crumb_limit() -> None:
+    """R3.6"""
+    readings = [Reading("ada", at(DAY, slot), 9, 0) for slot in (0, 1)]
+    book = MeterBook([member("ada")], readings, lambda interval: 1 if interval.slot else 10)
+    assert book.day_of("ada", DAY)[:2] == [Net(), Net(surplus=9)]
+'''

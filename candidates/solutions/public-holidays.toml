@@ -1,0 +1,305 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| | `members` | members, active days, thirds, beam-days | `clock` |
+'''
+new = '''
+| | `members` | members, active days, thirds, beam-days | `clock` |
+| | `holidays` | public holidays | nothing |
+'''
+
+[[edit]]
+file = "docs/rules-6-tariff.md"
+old = '''
+- **R6.3** Sundays have no dusk: 16:00 to 22:00 is sun. Public holidays are normal days.
+'''
+new = '''
+- **R6.3** Sundays and public holidays have no dusk: 16:00 to 22:00 is sun. The holidays are 1 January, 6 January, 1 May,
+  15 August, 26 October, 1 November, 8 December, 25 December and 26 December.
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.files",
+'''
+new = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.files",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.holidays",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.holidays"
+must_not_import = [
+    "lumen.units",
+    "lumen.clock",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
+file = "src/lumen/holidays.py"
+new = '''
+"""The public holidays, which have no dusk (R6.3)."""
+
+from datetime import date
+
+HOLIDAYS = {(1, 1), (1, 6), (5, 1), (8, 15), (10, 26), (11, 1), (12, 8), (12, 25), (12, 26)}
+"""Month and day; they are the same in every year."""
+
+
+def is_holiday(day: date) -> bool:
+    return (day.month, day.day) in HOLIDAYS
+'''
+
+[[edit]]
+file = "src/lumen/tariff.py"
+old = '''
+from lumen.flows import Flow
+'''
+new = '''
+from lumen.flows import Flow
+from lumen.holidays import is_holiday
+'''
+
+[[edit]]
+file = "src/lumen/tariff.py"
+old = '''
+    if band is Band.DUSK and interval.day.weekday() == SUNDAY:
+        return Band.SUN
+'''
+new = '''
+    if band is Band.DUSK and (interval.day.weekday() == SUNDAY or is_holiday(interval.day)):
+        return Band.SUN  # R6.3
+'''
+
+[[edit]]
+file = "tests/test_holidays.py"
+new = '''
+from datetime import date
+
+from lumen.holidays import is_holiday
+
+
+def test_a_holiday_is_one_in_every_year() -> None:
+    """R6.3"""
+    assert [is_holiday(date(year, 5, 1)) for year in (2025, 2026)] == [True, True]
+    assert not is_holiday(date(2026, 5, 2))
+    assert (
+        sum(is_holiday(date.fromordinal(date(2026, 1, 1).toordinal() + n)) for n in range(365)) == 9
+    )
+'''
+
+[[edit]]
+file = "tests/test_tariff.py"
+old = '''
+    assert [band_of(at(SUNDAY, slot)) for slot in (64, 87, 88)] == [Band.SUN, Band.SUN, Band.NIGHT]
+'''
+new = '''
+    assert [band_of(at(SUNDAY, slot)) for slot in (64, 87, 88)] == [Band.SUN, Band.SUN, Band.NIGHT]
+
+
+def test_public_holidays_have_no_dusk() -> None:
+    """R6.3"""
+    assert [band_of(at(date(2026, 5, 1), slot)) for slot in (64, 87, 88)] == [
+        Band.SUN,
+        Band.SUN,
+        Band.NIGHT,
+    ]
+'''

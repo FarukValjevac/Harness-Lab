@@ -15,6 +15,7 @@ old = '''
 '''
 new = '''
 | | `report` | writing text | domain, except `sharing`; `settlement`, `tariff`, `billing`, `statement`, `account` |
+| | `overview` | the accounts as CSV | `account`, `report` |
 '''
 
 [[edit]]
@@ -30,6 +31,160 @@ new = '''
 [[edit]]
 file = "harness-rules.toml"
 old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.overview",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.overview",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.overview",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.overview",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.overview",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.overview",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.overview",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.overview",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.overview",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.overview",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.overview",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
 ]
 
 # Closing a month joins the layers, without files or text.
@@ -40,6 +195,7 @@ new = '''
 [[imports]]
 module = "lumen.account"
 must_not_import = [
+    "lumen.overview",
     "lumen.flows",
     "lumen.sharing",
     "lumen.metering",
@@ -54,6 +210,80 @@ must_not_import = [
 ]
 
 # Closing a month joins the layers, without files or text.
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.files",
+'''
+new = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.overview",
+    "lumen.files",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.overview",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.overview",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.overview"
+must_not_import = [
+    "lumen.units",
+    "lumen.clock",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.cli",
+]
 '''
 
 [[edit]]
@@ -338,6 +568,28 @@ def _toml_string(text: str) -> str:
 '''
 
 [[edit]]
+file = "src/lumen/overview.py"
+new = '''
+"""The accounts of all members as CSV, for the bookkeeper."""
+
+from collections.abc import Sequence
+
+from lumen.account import Account
+from lumen.report import money
+
+COLUMNS = "member,first,last,start,due,end"
+
+
+def overview_csv(accounts: Sequence[Account]) -> str:
+    """A row for each account."""
+    rows = [
+        f"{a.member.id},{a.first},{a.last},{money(a.start)},{money(a.due)},{money(a.end)}"
+        for a in accounts
+    ]
+    return "\n".join([COLUMNS, *rows, ""])
+'''
+
+[[edit]]
 file = "src/lumen/report.py"
 old = '''
 from collections.abc import Sequence
@@ -494,6 +746,25 @@ def test_a_written_cooperative_is_read_back(path: Path) -> None:
     path.write_text(cooperative_text(Battery(10, 5), 7, [bo, ada], {"ada": -5, "bo": 0}))
     assert read_members(path) == ([ada, bo], {"ada": -5})
     assert read_battery(path) == (Battery(10, 5), 7)
+'''
+
+[[edit]]
+file = "tests/test_overview.py"
+new = '''
+from lumen.account import accounts_of
+from lumen.closing import Cooperative, close_month
+from lumen.overview import overview_csv
+from tests.samples import BATTERY, MARCH, member, quiet_month
+
+
+def test_a_row_for_each_account() -> None:
+    members = [member("ada")]
+    coop = Cooperative(members, BATTERY, balances={"ada": -700})
+    closed = close_month(coop, MARCH, quiet_month(members, MARCH, {}))
+    assert overview_csv(accounts_of(closed.bills)).splitlines() == [
+        "member,first,last,start,due,end",
+        "ada,2026-03,2026-03,-7.00,0.00,-1.60",
+    ]
 '''
 
 [[edit]]

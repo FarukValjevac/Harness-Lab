@@ -1,0 +1,9 @@
+[[edit]]
+file = "tests/test_settlement.py"
+new = '''
+
+
+def test_an_unused_right_is_offered_again() -> None:
+    result = settle({"bo": Net(need=1000)}, level=600)
+    assert flow(result, Flow.BATTERY_TAKEN) == [0, 600, 0]
+'''

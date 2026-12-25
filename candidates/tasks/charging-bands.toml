@@ -1,0 +1,7 @@
+id = "charging-bands"
+goal = "The cooperative wants to decide in which bands the battery is charged. Its file can say `charge_in = [\"sun\", \"dawn\"]` in `[battery]`. In a slot of any other band the battery accepts nothing, and what is left of the surplus is sold. Without `charge_in` the battery is charged in every band; with an empty list in none."
+acceptance = [
+  "Closing a month and all commands respect it, and nothing else about the battery changes",
+  "A name that is not one of the tariff's bands is refused with a message that names it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

@@ -1,0 +1,260 @@
+[[edit]]
+file = "docs/files.md"
+old = '''
+limit_wh = 1500
+'''
+new = '''
+limit_wh = 1500
+charge_in = ["sun"]     # optional: the bands in which it is charged (R5.9), without it all
+'''
+
+[[edit]]
+file = "docs/rules-5-battery.md"
+old = '''
+  Wh by 18, and 9 Wh by 9. Nothing is lost when energy comes out.
+'''
+new = '''
+  Wh by 18, and 9 Wh by 9. Nothing is lost when energy comes out.
+- **R5.9** The cooperative can name the bands (R6.1, R6.5) in which the battery is charged. In every other band it
+  accepts nothing.
+'''
+
+[[edit]]
+file = "src/lumen/battery.py"
+old = '''
+    """The most that goes in or comes out in one slot."""
+'''
+new = '''
+    """The most that goes in or comes out in one slot."""
+    charge_in: tuple[str, ...] | None = None
+    """The names of the times in which it is charged; without them, always (R5.9)."""
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+from lumen.clock import Month
+'''
+new = '''
+from lumen.clock import Interval, Month
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+from lumen.statement import Statement, state
+'''
+new = '''
+from lumen.statement import Statement, state
+from lumen.tariff import Band, band_of
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+        self.battery.check_level(self.level)
+'''
+new = '''
+        self.battery.check_level(self.level)
+        for name in self.battery.charge_in or ():
+            if name not in list(Band):
+                raise ValueError(f"charge_in must name bands ({', '.join(Band)}), not {name!r}")
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+    settled = settle_month(month, coop.members, book, coop.battery, coop.level)
+'''
+new = '''
+
+    def charges(interval: Interval) -> bool:
+        """Whether the band is one in which the battery is charged (R5.9)."""
+        bands = coop.battery.charge_in
+        return bands is None or band_of(interval).value in bands
+
+    settled = settle_month(month, coop.members, book, coop.battery, coop.level, charges)
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+    battery = Battery(_field(entry, "capacity_wh", int), _field(entry, "limit_wh", int))
+'''
+new = '''
+    charge_in = None
+    if "charge_in" in entry:
+        charge_in = tuple(map(str, _field(entry, "charge_in", list)))
+    battery = Battery(_field(entry, "capacity_wh", int), _field(entry, "limit_wh", int), charge_in)
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+from collections.abc import Mapping, Sequence
+'''
+new = '''
+from collections.abc import Callable, Mapping, Sequence
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+from lumen.units import WattHours
+'''
+new = '''
+from lumen.units import WattHours
+
+type Charges = Callable[[Interval], bool]
+"""Whether the battery is charged in an interval (R5.9)."""
+
+
+def always(interval: Interval) -> bool:
+    return True
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+    level: WattHours,
+'''
+new = '''
+    level: WattHours,
+    *,
+    charges: bool = True,
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+    """Settle one interval, from the battery level before it (R4.1 to R4.7)."""
+'''
+new = '''
+    """Settle one interval, from the battery level before it (R4.1 to R4.7, R5.9)."""
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+    accepted = battery.accepts(sum(left_to_give.values()), level)
+'''
+new = '''
+    accepted = battery.accepts(sum(left_to_give.values()), level) if charges else 0
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+    day: date, members: list[Member], book: MeterBook, battery: Battery, level: WattHours
+'''
+new = '''
+    day: date,
+    members: list[Member],
+    book: MeterBook,
+    battery: Battery,
+    level: WattHours,
+    charges: Charges = always,
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+        settled.append(settle_interval(interval, active, now, battery, level))
+'''
+new = '''
+        settled.append(
+            settle_interval(interval, active, now, battery, level, charges=charges(interval))
+        )
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+    month: Month, members: list[Member], book: MeterBook, battery: Battery, level: WattHours
+'''
+new = '''
+    month: Month,
+    members: list[Member],
+    book: MeterBook,
+    battery: Battery,
+    level: WattHours,
+    charges: Charges = always,
+'''
+
+[[edit]]
+file = "src/lumen/settlement.py"
+old = '''
+        settled += settle_day(day, members, book, battery, level)
+'''
+new = '''
+        settled += settle_day(day, members, book, battery, level, charges)
+'''
+
+[[edit]]
+file = "tests/test_closing.py"
+old = '''
+import pytest
+
+from lumen.closing import Cooperative, close_month
+'''
+new = '''
+import pytest
+
+from lumen.battery import Battery
+from lumen.closing import Cooperative, close_month
+'''
+
+[[edit]]
+file = "tests/test_closing.py"
+old = '''
+
+
+def test_a_month_before_anyone_is_active_has_no_bills() -> None:
+'''
+new = '''
+
+
+def test_the_battery_is_charged_in_the_named_bands() -> None:
+    """R5.9"""
+    members = [member("ada")]
+    for slot, level in ((20, 0), (50, 900)):
+        use = {("ada", date(2026, 3, 3), slot): (1000, 0)}
+        coop = Cooperative(members, Battery(10_000, 1_500, ("sun",)))
+        assert close_month(coop, MARCH, quiet_month(members, MARCH, use)).level == level
+    with pytest.raises(ValueError, match="noon"):
+        Cooperative(members, Battery(10_000, 1_500, ("noon",)))
+
+
+def test_a_month_before_anyone_is_active_has_no_bills() -> None:
+'''
+
+[[edit]]
+file = "tests/test_files.py"
+old = '''
+    assert read_battery(path) == (Battery(10_000, 1_500), 500)
+'''
+new = '''
+    assert read_battery(path) == (Battery(10_000, 1_500), 500)
+    path.write_text(COOPERATIVE.replace("limit_wh = 1500", 'limit_wh = 1500\ncharge_in = ["sun"]'))
+    assert read_battery(path) == (Battery(10_000, 1_500, ("sun",)), 500)
+'''
+
+[[edit]]
+file = "tests/test_settlement.py"
+old = '''
+
+
+def test_accounts_name_who_gave_and_who_took() -> None:
+'''
+new = '''
+
+
+def test_a_battery_that_is_not_charged_leaves_the_surplus_to_the_grid() -> None:
+    """R5.9"""
+    nets = {"ada": Net(surplus=100)}
+    result = settle_interval(at(DAY), [ADA], nets, BATTERY, 500, charges=False)
+    assert (result.total(Flow.GRID_SOLD), result.level_after) == (100, 500)
+
+
+def test_accounts_name_who_gave_and_who_took() -> None:
+'''

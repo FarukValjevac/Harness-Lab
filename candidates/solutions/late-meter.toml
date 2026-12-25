@@ -1,0 +1,30 @@
+[[edit]]
+file = "src/lumen/clock.py"
+old = "0 <= self.slot - CHANGE_SLOT <= SLOTS_PER_HOUR"
+new = "0 <= self.slot - CHANGE_SLOT < SLOTS_PER_HOUR"
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = "last_used = read[max(read)].used"
+new = "last_used = read[min(read)].used"
+
+[[edit]]
+file = "tests/test_clock.py"
+old = "    assert bridge[:4] == [(SHORT_DAY, slot) for slot in (8, 9, 10, 11)]"
+new = "    assert bridge == [(SHORT_DAY, slot) for slot in (8, 9, 10, 11)]"
+
+[[edit]]
+file = "tests/test_metering.py"
+old = "[Reading(\"ada\", at(DAY, 2), 0, 50), Reading(\"ada\", at(DAY, 5), 900, 50)]"
+new = "[Reading(\"ada\", at(DAY, 2), 0, 50), Reading(\"ada\", at(DAY, 5), 900, 70)]"
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+        Net(surplus=850),
+        Net(need=50),
+'''
+new = '''
+        Net(surplus=830),
+        Net(need=70),
+'''

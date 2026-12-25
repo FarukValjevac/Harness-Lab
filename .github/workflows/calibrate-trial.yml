@@ -26,7 +26,11 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          mkdir -p runs && cp -r candidates runs/candidates
+          mkdir -p runs
+          for id in battery-reserve april-requests borrowed-days charging-bands cookie-count dusk-crumbs grid-peaks late-meter m4-export m5-export odd-cents peak-line public-holidays second-offer several-months solidarity tilde-in-a-url; do
+            find candidates -name "$id.*" | cpio -pdm --quiet runs
+          done
+          ls runs/candidates/tasks
           uv run harness ping
           uv run harness calibrate --repeat 3 --workers 6
       - if: always()

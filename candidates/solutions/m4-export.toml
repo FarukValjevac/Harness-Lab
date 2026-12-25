@@ -1,0 +1,55 @@
+[[edit]]
+file = "src/lumen/files.py"
+new = '''
+
+
+def read_m4_readings(path: Path) -> Iterator[Reading]:
+    """Every row of an M4 meter's export, in the file's order (layout: docs/vendor-m4.md).
+
+    The rulebook decides which readings are refused (R3.1, R3.2), not the maker.
+    """
+    for number, line in enumerate(path.read_text().splitlines(), start=1):
+        if line.startswith("*"):
+            continue
+        try:
+            member, day, quarter, produced, used = line.split("|")
+            interval = Interval(date.fromisoformat(day), int(quarter) - 1)
+            reading = Reading(member, interval, int(produced), int(used))
+        except ValueError as error:
+            raise ValueError(f"{path.name} line {number}: {error}") from None
+        yield reading
+'''
+
+[[edit]]
+file = "docs/files.md"
+old = '''
+
+## Commands'''
+new = '''
+
+Exports of M4 meters are read by `files.read_m4_readings`; their layout is in `vendor-m4.md`.
+
+## Commands'''
+
+[[edit]]
+file = "tests/test_files.py"
+new = '''
+
+
+def test_reads_an_m4_export(path: Path) -> None:
+    path.write_text("* M4\nada|20260303|49|3000|400\n")
+    assert list(read_m4_readings(path)) == [Reading("ada", at(date(2026, 3, 3), 48), 3000, 400)]
+
+
+@pytest.mark.parametrize("row", ["ada|20260303|97|0|0", "ada|20260303|1|-2|0", "ada|20260303|1|0"])
+def test_a_wrong_m4_row_is_named_with_its_line(path: Path, row: str) -> None:
+    """R3.1, R1.4"""
+    path.write_text(f"* M4\n{row}\n")
+    with pytest.raises(ValueError, match="input line 2: "):
+        list(read_m4_readings(path))
+'''
+
+[[edit]]
+file = "tests/test_files.py"
+old = "from lumen.files import read_battery, read_members,"
+new = "from lumen.files import read_battery, read_m4_readings, read_members,"

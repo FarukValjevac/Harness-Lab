@@ -67,3 +67,12 @@ acceptance = [
   "`docs/files.md` lists the command",
   "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
 ]
+
+[[features]]
+id = "overview"
+goal = "The bookkeeper wants the accounts in a spreadsheet. Add a module `lumen.overview` with `overview_csv(accounts: Sequence[Account]) -> str`: the first row is `member,first,last,start,due,end`, then comes a row for each account in the given order. Every row ends with a newline."
+acceptance = [
+  "Months are written like `2026-03` and money like `-12.05`",
+  "The new module has its place in the project like every other module",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

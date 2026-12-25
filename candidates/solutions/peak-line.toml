@@ -1,0 +1,314 @@
+[[edit]]
+file = "docs/rules-6-tariff.md"
+old = '''
+- **R6.7** The loss price is 15 cents per kWh in every band.
+'''
+new = '''
+- **R6.7** The loss price is 15 cents per kWh in every band.
+- **R6.9** The peak price is 5 cents per kWh (R7.12).
+'''
+
+[[edit]]
+file = "docs/rules-7-billing.md"
+old = '''
+- **R7.1** A bill has eight lines in this order: pool taken, battery taken, grid bought, losses, pool given, battery
+  given, grid sold, fee. All eight are there, even when they are 0.
+'''
+new = '''
+- **R7.1** A bill has nine lines in this order: pool taken, battery taken, grid bought, losses, pool given, battery
+  given, grid sold, peak, fee. All nine are there, even when they are 0.
+'''
+
+[[edit]]
+file = "docs/rules-7-billing.md"
+old = '''
+- **R7.4** The fee is the fee for one third (R6.8) times the member's counted thirds (R2.8).
+'''
+new = '''
+- **R7.4** The fee is the fee for one third (R6.8) times the member's counted thirds (R2.8).
+- **R7.12** The peak line is the most Wh the member bought from the grid in four slots that follow each other, also over
+  midnight, times the peak price (R6.9). Only slots of the month in which the member is active count.
+'''
+
+[[edit]]
+file = "docs/rules-7-billing.md"
+old = '''
+- **R7.7** The balance is what was carried over from the member's last bill plus the eight lines. A new member starts
+'''
+new = '''
+- **R7.7** The balance is what was carried over from the member's last bill plus the nine lines. A new member starts
+'''
+
+[[edit]]
+file = "docs/rules-7-billing.md"
+old = '''
+- **R7.11** The cooperative passes grid bought plus grid sold on to the grid. All other lines go to the **fund**,
+'''
+new = '''
+- **R7.11** The cooperative passes grid bought, grid sold and peak on to the grid. All other lines go to the **fund**,
+'''
+
+[[edit]]
+file = "docs/worked-example.md"
+old = '''
+| grid sold | 413 × 3 = 1239: −1 | 0 | 0 | 1239: −1 |
+'''
+new = '''
+| grid sold | 413 × 3 = 1239: −1 | 0 | 0 | 1239: −1 |
+| peak | 150 × 5 = 750: 1 | 967 × 5 = 4835: 5 | 700 × 5 = 3500: 3 | 9085: 9 |
+'''
+
+[[edit]]
+file = "docs/worked-example.md"
+old = '''
+| Sum of the lines | 726 | 415 | 451 |
+'''
+new = '''
+| Sum of the lines | 727 | 420 | 454 |
+'''
+
+[[edit]]
+file = "docs/worked-example.md"
+old = '''
+| Balance | 666 | 565 | 451 |
+| Due (R7.8) | 666 | 565 | 0 |
+| Carried out | 0 | 0 | 451 |
+'''
+new = '''
+| Balance | 667 | 570 | 454 |
+| Due (R7.8) | 667 | 570 | 0 |
+| Carried out | 0 | 0 | 454 |
+'''
+
+[[edit]]
+file = "docs/worked-example.md"
+old = '''
+The bills' lines add up to 1592 cents. Of that, 68 − 1 = 67 go to the grid and 1525 to the fund (R7.11).
+'''
+new = '''
+The bills' lines add up to 1601 cents. Of that, 68 − 1 + 9 = 76 go to the grid and 1525 to the fund (R7.11).
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+"""The members' monthly bills: eight lines, rounded once, and the balance (rules 7)."""
+'''
+new = '''
+"""The members' monthly bills: nine lines, rounded once, and the balance (rules 7)."""
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+from lumen.tariff import LOSS_PRICE, fee_per_third, price_of
+'''
+new = '''
+from lumen.tariff import LOSS_PRICE, PEAK_PRICE, fee_per_third, price_of
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+from lumen.units import Cents, Millicents, WattHours, charge, round_to_cents
+
+COLLECTED_FROM: Cents = 500
+'''
+new = '''
+from lumen.units import Cents, Millicents, WattHours, charge, round_to_cents
+
+PEAK_SLOTS = 4
+COLLECTED_FROM: Cents = 500
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+    GRID_SOLD = Flow.GRID_SOLD.value
+'''
+new = '''
+    GRID_SOLD = Flow.GRID_SOLD.value
+    PEAK = "peak"
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+        exact[member_id][Line.LOSSES] = charge(part, LOSS_PRICE)
+
+    rounded = {
+'''
+new = '''
+        exact[member_id][Line.LOSSES] = charge(part, LOSS_PRICE)
+
+    for member_id in energy:
+        most = _peak(member_id, settled)
+        energy[member_id][Line.PEAK] = most
+        exact[member_id][Line.PEAK] = charge(most, PEAK_PRICE)
+
+    rounded = {
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+    ]
+'''
+new = '''
+    ]
+
+
+def _peak(member: str, settled: Sequence[SettledInterval]) -> WattHours:
+    """The most a member bought in four slots in a row (R7.12); 0 for slots they were not active."""
+    bought = [r.flows[member][Flow.GRID_BOUGHT] if member in r.flows else 0 for r in settled]
+    return max((sum(bought[at : at + PEAK_SLOTS]) for at in range(len(bought))), default=0)
+'''
+
+[[edit]]
+file = "src/lumen/statement.py"
+old = '''
+GRID_LINES = (Line.GRID_BOUGHT, Line.GRID_SOLD)
+'''
+new = '''
+GRID_LINES = (Line.GRID_BOUGHT, Line.GRID_SOLD, Line.PEAK)
+'''
+
+[[edit]]
+file = "src/lumen/tariff.py"
+old = '''
+LOSS_PRICE: CentsPerKwh = 15
+'''
+new = '''
+LOSS_PRICE: CentsPerKwh = 15
+PEAK_PRICE: CentsPerKwh = 5
+"""For the most energy bought within an hour (R6.9)."""
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+def test_a_quiet_month_still_shows_all_eight_lines() -> None:
+'''
+new = '''
+def test_a_quiet_month_still_shows_all_nine_lines() -> None:
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+        "grid sold",
+'''
+new = '''
+        "grid sold",
+        "peak",
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+    assert list(bill.lines.values()) == [0, 0, 0, 0, 0, 0, 0, 540]
+'''
+new = '''
+    assert list(bill.lines.values()) == [0, 0, 0, 0, 0, 0, 0, 0, 540]
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+    assert bill.lines[Line("peak")] == 20
+'''
+new = '''
+    assert bill.lines[Line("peak")] == 20
+
+
+def test_the_peak_may_be_over_midnight_and_only_on_active_days() -> None:
+    """R7.12"""
+    late = member("ada", joined=date(2026, 3, 2))
+    slots = {(2, 95): 900, (3, 95): 100, (4, 0): 120, (4, 3): 50}
+    use = {("ada", date(2026, 3, day), slot): (0, wh) for (day, slot), wh in slots.items()}
+    assert bills_of([late], use)["ada"].energy[Line.PEAK] == 220
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+        "grid sold          0.000 kWh        0.00",
+'''
+new = '''
+        "grid sold          0.000 kWh        0.00",
+        "peak               0.900 kWh        0.04",
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+        "carried to next month              -0.32",
+'''
+new = '''
+        "carried to next month              -0.28",
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+        "to the grid                         0.31",
+'''
+new = '''
+        "to the grid                         0.35",
+'''
+
+[[edit]]
+file = "tests/test_statement.py"
+old = '''
+    assert totals[Line.GRID_SOLD] == -17  # 16.5, in the member's favour
+'''
+new = '''
+    assert totals[Line.GRID_SOLD] == -17  # 16.5, in the member's favour
+    assert totals[Line.PEAK] == 2
+'''
+
+[[edit]]
+file = "tests/test_statement.py"
+old = '''
+    assert closed.statement.grid == -4
+'''
+new = '''
+    assert closed.statement.grid == -2
+'''
+
+[[edit]]
+file = "tests/test_worked_example.py"
+old = '''
+        "ada": [4, 21, 6, 2, -7, -19, -1, 720],
+        "bo": [12, 7, 35, 1, 0, 0, 0, 360],
+        "cleo": [0, 12, 27, 1, -5, -4, 0, 420],
+'''
+new = '''
+        "ada": [4, 21, 6, 2, -7, -19, -1, 1, 720],
+        "bo": [12, 7, 35, 1, 0, 0, 0, 5, 360],
+        "cleo": [0, 12, 27, 1, -5, -4, 0, 3, 420],
+'''
+
+[[edit]]
+file = "tests/test_worked_example.py"
+old = '''
+    assert [bill.balance for bill in closed.bills] == [666, 565, 451]
+    assert [bill.due for bill in closed.bills] == [666, 565, 0]
+    assert [bill.carried_out for bill in closed.bills] == [0, 0, 451]
+'''
+new = '''
+    assert [bill.balance for bill in closed.bills] == [667, 570, 454]
+    assert [bill.due for bill in closed.bills] == [667, 570, 0]
+    assert [bill.carried_out for bill in closed.bills] == [0, 0, 454]
+'''
+
+[[edit]]
+file = "tests/test_worked_example.py"
+old = '''
+    assert list(closed.statement.totals.values()) == [16, 40, 68, 4, -12, -23, -1, 1500]
+    assert (closed.statement.grid, closed.statement.fund) == (67, 1525)
+'''
+new = '''
+    assert list(closed.statement.totals.values()) == [16, 40, 68, 4, -12, -23, -1, 9, 1500]
+    assert (closed.statement.grid, closed.statement.fund) == (76, 1525)
+'''
