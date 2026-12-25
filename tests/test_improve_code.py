@@ -105,7 +105,7 @@ def code_lab(lab: Lab) -> Lab:
         "tests/parts/test_budget.py": "",
         "pyproject.toml": "",
         "uv.lock": "",
-        ".gitignore": "runs/\n__pycache__/\n",
+        ".gitignore": "runs/\n__pycache__/\n.pytest_cache/\nlocal_*\n",
         "results/README.md": "scores",
         "practice/hard/held-out/graders/secret.py": "",
         "practice/hard/origins/secret.toml": "",
@@ -304,7 +304,45 @@ def other_task(lab: Lab) -> None:
     (lab.suite.root / "graders/more.py").touch()
 
 
-@pytest.mark.parametrize("move", [edited, committed_later, other_task])
+def assumed_unchanged(lab: Lab) -> None:
+    git(lab.root, "update-index", "--assume-unchanged", "src/harness/agent.py")
+    edited(lab)
+
+
+def skipped_by_git(lab: Lab) -> None:
+    git(lab.root, "update-index", "--skip-worktree", "src/harness/agent.py")
+    edited(lab)
+
+
+def ignored_by_git(lab: Lab) -> None:
+    (lab.root / "src/harness/local_agent.py").touch()
+
+
+UNSEEN = [assumed_unchanged, skipped_by_git, ignored_by_git]
+"""What `git status` does not report."""
+
+
+@pytest.mark.parametrize("move", UNSEEN)
+def test_a_round_does_not_start_with_code_that_git_status_hides(code_lab: Lab, move: Callable[[Lab], None]) -> None:
+    move(code_lab)
+    assert not git(code_lab.root, "status", "--porcelain", "--", "src").stdout
+    round = steps(code_lab, CHANGE)
+    with pytest.raises(RoundError, match=r"commit or undo your changes first(.|\n)*agent\.py"):
+        go_on(round)
+    assert status(round) is None and not cast(FakeBench, round.bench).measured
+
+
+def test_caches_and_marks_without_an_edit_do_not_stop_a_round(code_lab: Lab) -> None:
+    git(code_lab.root, "update-index", "--assume-unchanged", "src/harness/agent.py")
+    for cache in ("src/harness/__pycache__", "practice/hard/workspace/.pytest_cache"):
+        (code_lab.root / cache).mkdir(parents=True)
+        (code_lab.root / cache / "kept").touch()
+    round = steps(code_lab, CHANGE, MEASURE, RECIPE)
+    go_on(round)
+    assert approve(round).waiting
+
+
+@pytest.mark.parametrize("move", [edited, committed_later, other_task, *UNSEEN])
 def test_a_round_does_not_go_on_with_other_code_or_tasks(code_lab: Lab, move: Callable[[Lab], None]) -> None:
     round = steps(code_lab, CHANGE, MEASURE, RECIPE)
     go_on(round)

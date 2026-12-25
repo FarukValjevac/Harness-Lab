@@ -30,7 +30,7 @@ from harness.results import MEASURES, RULED
 from harness.rounds import SESSION_ROLES, Lab, RoundError
 from harness.session_process import run_apart
 from harness.task import TaskSpec
-from harness.tools.files import Workspace
+from harness.tools.files import SKIP_DIRS, Workspace
 from harness.tools.shell import DockerRunner, Runner
 from harness.trace import redact, secret_values
 
@@ -122,25 +122,38 @@ def clean_commit(lab: Lab) -> str:
         raise RoundError(f"{lab.root} is not a git repository, and a change to the code starts from a commit")
     if git(lab.root, "rev-parse", "--verify", "HEAD").returncode != 0:
         raise RoundError("there is no commit yet, and a change to the code starts from one")
-    status = git(lab.root, "status", "--porcelain", "--untracked-files=normal", "--", *MEASURED)
-    if status.returncode != 0 or status.stdout:
+    commit = last_commit(lab.root)
+    if found := other_files(lab.root, commit):
         raise RoundError(
-            f"commit or undo your changes first, because a change to the code starts from the last commit:\n"
-            f"{(status.stdout or status.stderr).rstrip()[:500]}"
+            f"commit or undo your changes first, because a change to the code starts from the last commit:\n{found}"
         )
-    return last_commit(lab.root)
+    return commit
 
 
 def refuse_other_code(lab: Lab, commit: str) -> None:
     """Every change is made to the commit and compared with the code that is running, so the two have to be the same."""
-    moved = git(lab.root, "diff", "--name-only", "--no-ext-diff", commit, "HEAD", "--", *MEASURED)
-    files = git(lab.root, "status", "--porcelain", "--untracked-files=normal", "--", *MEASURED)
-    if moved.returncode or files.returncode or moved.stdout or files.stdout:
-        found = (moved.stdout + files.stdout or moved.stderr + files.stderr).rstrip()[:500]
+    if found := other_files(lab.root, commit):
         raise RoundError(
             f"the code or the tasks are not those of {commit[:12]} any more, which the round began with; "
             f"go back to them, or end the round with --stop:\n{found}"
         )
+
+
+def other_files(root: Path, commit: str) -> str:
+    """The files of `MEASURED` on disk that are not as in the commit, ignored ones too. Empty if there are none.
+
+    It reads the files with a new index. `git status` would not report those that the repository's own index marks
+    assume-unchanged or skip-worktree.
+    """
+    problem = "the code was not compared with its commit"
+    with tempfile.TemporaryDirectory() as folder:
+        index = Path(folder) / "index"
+        or_refuse(git(root, "read-tree", "--no-sparse-checkout", commit, index=index), problem)
+        changed = git(root, "diff", "--name-only", "--no-ext-diff", "-z", "--", *MEASURED, index=index)
+        extra = git(root, "ls-files", "--others", "-z", "--", *MEASURED, index=index)
+    names = or_refuse(changed, problem).stdout.split("\0")
+    names += [path for path in or_refuse(extra, problem).stdout.split("\0") if SKIP_DIRS.isdisjoint(Path(path).parts)]
+    return "\n".join(name for name in names if name)[:500]
 
 
 def committed(lab: Lab, commit: str, path: str) -> str:

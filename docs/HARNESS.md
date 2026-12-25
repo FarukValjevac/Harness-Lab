@@ -236,7 +236,8 @@ version. No proposal may drop `Budget`, which limits every run.
 `src/harness/parts/` and leaves the settings and rules alone. The commands, the approval by id, the limits and the rule
 that decides are the same. The round starts from your last commit, so commit your changes to the code and the practice
 tasks first. It never touches your working tree. It goes on only while your code, tests, tasks and lock file are those
-of that commit, or it would compare two different code bases: go back to them, or end the round with `--stop`.
+of that commit, or it would compare two different code bases: go back to them, or end the round with `--stop`. Files
+that git ignores count too, except caches and virtual environments.
 
 It needs `sandbox.kind = "docker"`. With `"local"` no such round starts, because the checks run code that nobody has
 approved yet.
