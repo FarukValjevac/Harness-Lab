@@ -6,15 +6,17 @@ can read is a `Study`, which the round fills: from the held-out tasks it holds a
 
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
-from typing import Any, Literal
+from dataclasses import asdict, dataclass, field
+from typing import Any, Literal, Self
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.runnables import Runnable
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.tools import StructuredTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from harness.parts.tools import ToolError, make_tool
+from harness.tools.shell import keep_head_and_tail
 
 GOAL = (
     "You improve the harness of a coding and research agent: its settings, its instructions and the rules it reads. "
@@ -30,7 +32,17 @@ GOAL = (
     "How to go about it is up to you. This recipe is what worked so far:\n\n"
 )
 PAGE_CHARS = 6000
-LINE_CHARS = 400
+VALUE_CHARS = 300
+
+
+@dataclass(frozen=True)
+class Averages:
+    """A version's scores on the held-out tasks. None: not known. There is no place for a task, a run or an output."""
+
+    pass_rate: float | None
+    judge_score: float | None
+    dollars_per_task: float | None
+    minutes_per_task: float | None
 
 
 @dataclass(frozen=True)
@@ -45,8 +57,7 @@ class Study:
     limits: str
     """The objectives, the noise, the tolerances, the allowed models and what is left to spend."""
     scores: str
-    held_out: Mapping[str, float | None]
-    """Averages by measure. No task, no run and no grader output of these tasks belongs in here."""
+    held_out: Averages
     failed: Mapping[str, str] = field(default_factory=dict)
     """What happened in each failed run of the tasks it may study, by the run's name."""
     earlier: str = "no earlier rounds"
@@ -54,7 +65,8 @@ class Study:
     def read(self, about: str, run: str) -> str:
         if about == "scores":
             averages = "\n".join(
-                f"- {name}: {'unknown' if value is None else f'{value:.4g}'}" for name, value in self.held_out.items()
+                f"- {name}: {'unknown' if value is None else f'{value:.4g}'}"
+                for name, value in asdict(self.held_out).items()
             )
             names = ", ".join(self.failed) or "none"
             return (
@@ -82,6 +94,12 @@ class ChangeArgs(BaseModel):
     harness_toml: str = Field("", description="The whole new text of harness.toml; empty to leave it as it is")
     agents_md: str = Field("", description="The whole new text of AGENTS.md; empty to leave it as it is")
 
+    @model_validator(mode="after")
+    def _changes_something(self) -> Self:
+        if not self.harness_toml.strip() and not self.agents_md.strip():
+            raise ValueError("give the new text of harness_toml or agents_md, or of both")
+        return self
+
 
 class RecipeArgs(BaseModel):
     why: str = Field(min_length=10, description="What this round taught, and how the recipe uses it")
@@ -102,6 +120,8 @@ def improver_tools(
 
     def read_results(about: str, run: str, start: int) -> str:
         text = study.read(about, run)
+        if start >= len(text) > 0:
+            raise ToolError(f"the text has only {len(text)} characters")
         page, end = text[start : start + PAGE_CHARS], start + PAGE_CHARS
         return page + (f"\n… {len(text) - end} more characters: read on with start={end}" if end < len(text) else "")
 
@@ -140,7 +160,19 @@ def instructions(recipe: str) -> str:
 
 def improver(model: BaseChatModel, tools: list[StructuredTool]) -> Runnable[Any, Any]:
     """The model with its tools. One call per reply, so that no reply holds two proposals."""
-    return model.bind_tools(tools, parallel_tool_calls=False)
+    return model.bind_tools(tools, parallel_tool_calls=False) | RunnableLambda(first_call)
+
+
+def first_call(reply: AIMessage) -> AIMessage:
+    """The reply without any call after the first: not every server knows the setting that forbids them."""
+    if len(reply.tool_calls) < 2:
+        return reply
+    kept, *dropped = reply.tool_calls
+    ids = {call["id"] for call in dropped}
+    content = reply.content
+    if isinstance(content, list):  # some providers repeat the calls here
+        content = [block for block in content if isinstance(block, str) or block.get("id") not in ids]
+    return reply.model_copy(update={"tool_calls": [kept], "content": content})
 
 
 def failed_run(detail: str, grader_output: str, records: list[dict[str, Any]]) -> str:
@@ -157,8 +189,15 @@ def failed_run(detail: str, grader_output: str, records: list[dict[str, Any]]) -
 
 
 def _line(record: dict[str, Any]) -> str:
-    """One event, cut to a line."""
+    """One event, with every long value cut, so that one of them hides no other."""
     left_out = {"time", "elapsed_s", "event", "call", "system", "traceback"}
-    data = {key: value for key, value in record.items() if key not in left_out and value not in ("", None, [])}
-    text = f"{record['event']}: {json.dumps(data, ensure_ascii=False)}"
-    return text if len(text) <= LINE_CHARS else f"{text[:LINE_CHARS]}…"
+    data = {key: _cut(value) for key, value in record.items() if key not in left_out and value not in ("", None, [])}
+    return f"{record['event']}: {json.dumps(data, ensure_ascii=False)}"
+
+
+def _cut(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _cut(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_cut(item) for item in value]
+    return keep_head_and_tail(value, VALUE_CHARS) if isinstance(value, str) else value
