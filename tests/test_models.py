@@ -277,7 +277,12 @@ def test_a_server_that_cannot_be_reached_is_unavailable(ask: Ask, clock: Clock) 
 @pytest.mark.parametrize("config", [OPENAI, {"provider": "anthropic", "model": "claude-x", "base_url": None}])
 @pytest.mark.parametrize(
     ("status", "check"),
-    [(401, "the API key"), (402, "the credit"), (403, "what the API key may use"), (404, "`model` and `base_url`")],
+    [
+        (401, "the API key"),
+        (402, "the credit"),
+        (403, "what the API key may use and whether the provider refused the content of the request"),
+        (404, "`model` and `base_url`"),
+    ],
 )
 def test_an_error_that_no_request_causes_says_what_to_check(
     ask: Ask, config: dict[str, Any], status: int, check: str

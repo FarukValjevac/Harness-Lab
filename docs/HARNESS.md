@@ -64,8 +64,9 @@ flowchart LR
 
 These stop the job without counting an attempt, because no feature causes them; `--resume` continues:
 
-- a rate limit, and a model that is not available: no server, or HTTP 401, 402, 403 or 404. Other errors of the model
-  count as a failed attempt;
+- a rate limit, and a model that is not available: no server, or HTTP 401, 402, 403 or 404. With a 403 the provider
+  may also have refused the content of the request; the job then stops again on every resume until you change the
+  task. Other errors of the model count as a failed attempt;
 - a sandbox that does not build;
 - finished work that cannot be saved or committed, which then stays in the workspace;
 - a failed attempt that cannot be discarded completely. Put the workspace back to its last commit before you resume.

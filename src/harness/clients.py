@@ -28,10 +28,11 @@ MAX_ERROR_CHARS = 300
 WHAT_TO_CHECK = {
     401: "check the API key",
     402: "check the credit of the account",
-    403: "check what the API key may use",
+    403: "check what the API key may use and whether the provider refused the content of the request",
     404: "check `model` and `base_url`",
 }
-"""HTTP errors that every call would get, whatever it asks."""
+"""HTTP errors that every call would get, whatever it asks. Only a 403 may also be about the content: OpenRouter sends
+both with the same code, and only the wording of the message differs."""
 
 
 def retry_after(headers: Mapping[str, str], now: Callable[[], float] = time.time) -> float | None:
