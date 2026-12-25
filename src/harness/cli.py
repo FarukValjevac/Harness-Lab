@@ -55,7 +55,7 @@ def at_least_two(value: str) -> int:
 
 def some_text(value: str) -> str:
     if not value.strip():
-        raise argparse.ArgumentTypeError("must say why: the improver works with it")
+        raise argparse.ArgumentTypeError("must not be empty: name the proposal and, to reject it, say why")
     return value.strip()
 
 
@@ -116,8 +116,10 @@ def build_parser() -> argparse.ArgumentParser:
     versions.add_argument("names", nargs="*", metavar="VERSION", help="two versions to compare, e.g. v001 v002")
     imp = commands.add_parser("improve", help="let a model propose a better version, and measure it once you approve")
     answer = imp.add_mutually_exclusive_group()
-    answer.add_argument("--approve", action="store_true", help="approve the proposal that waits, and go on")
-    answer.add_argument("--reject", metavar="REASON", type=some_text, help="send the proposal back with your reason")
+    answer.add_argument("--approve", metavar="ID", type=some_text, help="approve the proposal with this id, and go on")
+    answer.add_argument(
+        "--reject", nargs=2, metavar=("ID", "REASON"), type=some_text, help="send it back with your reason"
+    )
     answer.add_argument("--stop", action="store_true", help="end the round; without a verdict nothing changes")
     answer.add_argument("--status", action="store_true", help="show where the round stands")
     imp.add_argument(
@@ -644,15 +646,17 @@ def improve(args: argparse.Namespace, lab: Lab) -> int:
             if args.stop:
                 print(f"{stop(steps).round} is over")
                 return 0
-            decided = args.approve or args.reject
-            decision = Decision(args.approve, person(lab.root), args.reject or "") if decided else None
+            decision = None
+            if args.approve or args.reject:
+                proposal, reason = args.reject or (args.approve, "")
+                decision = Decision(proposal, bool(args.approve), person(lab.root), reason)
             show_round(go_on(steps, decision))
         return 0
     except KeyboardInterrupt:
         print("\nstopped; go on with: harness improve", file=sys.stderr)
         sys.stdout.flush()
         os._exit(130)  # Python itself would wait for the threads that are still in a model call
-    except (EvalStopped, ModelError, RoundError, JobError, MissingKeyError) as exc:
+    except (EvalStopped, ModelError, RoundError, JobError, MissingKeyError, SandboxError, ValueError) as exc:
         print(f"error: {exc}\nThe round stays where it is; go on with: harness improve", file=sys.stderr)
         return 1
 
@@ -678,8 +682,11 @@ def show_round(found: Status | None) -> None:
     elif tried:
         print(f"{tried['name']} is approved and not measured yet")
     if found.waiting:
+        proposal = found.waiting["id"]
         print(f"\nThe improver proposes {found.waiting['what']}.\n\n{found.waiting['text']}\n")
-        print('Nothing happens until you decide: harness improve --approve, or --reject "<reason>"')
+        print(
+            f'Nothing happens until you decide: harness improve --approve {proposal}, or --reject {proposal} "<reason>"'
+        )
     elif state["ended"]:
         print(f"the round is over: {state['ended']}")
     else:

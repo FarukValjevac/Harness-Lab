@@ -6,11 +6,13 @@ that was kept becomes the one to beat.
 
 import hashlib
 import json
+import shutil
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -20,13 +22,15 @@ from harness.config import Config
 from harness.evals import GRADER_OUTPUT, EvalConfig, run_eval
 from harness.grading import Split, Suite, fresh_copy
 from harness.improver import failed_run
-from harness.results import Outcome
+from harness.results import UNGRADED, Outcome
 from harness.tools.files import Workspace
-from harness.trace import read_trace, run_meta
+from harness.trace import read_trace, redact, run_meta, secret_values
 from harness.versions import CHECKOUT, code_version
 
 CONFIGURATION = "version"
 """What an eval in a round calls its only configuration."""
+TRIES = 2
+"""How often a run is made within one evaluation, if the judge cannot grade its answer."""
 
 
 class RoundError(Exception):
@@ -61,10 +65,21 @@ class Lab:
 
     def past(self) -> list[dict[str, Any]]:
         """The record of every round that ended, oldest first."""
-        return [json.loads(path.read_text()) for path in sorted(self.records.glob("r*.json"))]
+        return [json.loads(path.read_text()) for path in self._records()]
+
+    def _records(self) -> list[Path]:
+        return sorted(self.records.glob("r[0-9]*.json"))
 
     def newest_version(self) -> str:
         return max(folder.name for folder in (self.root / "versions").glob("v*"))
+
+    def version_in_use(self) -> str:
+        """The newest version, and whether somebody changed its files since."""
+        name = self.newest_version()
+        folder = self.root / "versions" / name
+        copies = ((self.settings, folder / "harness.toml"), (self.rules, folder / "AGENTS.md"))
+        same = all(used.read_text() == copy.read_text() for used, copy in copies)
+        return name if same else f"{name} with changes by hand"
 
     def next_version(self) -> str:
         """A name that no version has had, those that were rolled back included."""
@@ -76,31 +91,47 @@ class Lab:
 
     def round_folder(self) -> Path:
         """Of the round in progress, or of the next one."""
-        return self.runs / "rounds" / f"r{len(self.past()) + 1:03}"
+        return self.runs / "rounds" / following(max((path.stem for path in self._records()), default="r000"))
 
     def write_record(self, name: str, record: dict[str, Any]) -> Path:
         self.records.mkdir(parents=True, exist_ok=True)
         path = self.records / f"{name}.json"
-        path.write_text(json.dumps(record, indent=1, ensure_ascii=False) + "\n")
+        if path.exists():
+            raise RoundError(f"{path} is there already, and a record is never overwritten")
+        self.replace(path, json.dumps(redact(record, secret_values()), indent=1, ensure_ascii=False) + "\n")
         return path
 
+    def replace(self, path: Path, text: str) -> None:
+        """Write a file in one step, so that a stop never leaves half of it."""
+        draft = self.root / f".{path.name}.new"  # not beside it, where it could count as one of the tasks' files
+        draft.write_text(text)
+        draft.replace(path)
+
     def write_version(self, tried: dict[str, str], based_on: str) -> None:
-        """Make this version the one in use."""
+        """Make this version the one in use. After a stop, doing it again finishes it."""
         folder = self.root / "versions" / tried["name"]
-        folder.mkdir(exist_ok=True)
+        if not folder.exists():
+            self._write_folder(folder, tried, based_on)
+        self.replace(self.settings, tried["harness_toml"])
+        self.replace(self.rules, tried["agents_md"])
+
+    def _write_folder(self, folder: Path, tried: dict[str, str], based_on: str) -> None:
+        draft = folder.with_name(f".{folder.name}.new")  # counts as a version only once it is complete
+        shutil.rmtree(draft, ignore_errors=True)
+        draft.mkdir()
         record = {
             "changed": tried["changed"],
             "why": tried["why"],
             "proposed_by": f"the improver ({tried['model']})",
             "approved_by": tried["approved_by"],
         }
+        record = redact(record, secret_values())
         lines = [f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in record.items()]
         lines += [f"when = {date.today().isoformat()}", f'based_on = "{based_on}"']
-        (folder / "version.toml").write_text("\n".join(lines) + "\n")
-        for path in (folder / "harness.toml", self.settings):
-            path.write_text(tried["harness_toml"])
-        for path in (folder / "AGENTS.md", self.rules):
-            path.write_text(tried["agents_md"])
+        (draft / "version.toml").write_text("\n".join(lines) + "\n")
+        (draft / "harness.toml").write_text(tried["harness_toml"])
+        (draft / "AGENTS.md").write_text(tried["agents_md"])
+        draft.rename(folder)
 
 
 def following(name: str) -> str:
@@ -140,15 +171,24 @@ class Bench:
     workers: int = 1
     progress: Callable[[Outcome], None] = lambda _: None
 
+    @cached_property
+    def code_and_tasks(self) -> str:
+        """As they were when this process first needed them: it goes on with the code it has loaded."""
+        return fingerprint(self.lab)
+
     def measure(self, name: str, config: Config, rules: str, split: Split, repeat: int) -> list[Outcome]:
-        """Run each task of the split `repeat` times, except what is there from before."""
+        """Run each task of the split `repeat` times, except what is there from before.
+
+        A run that the judge could not grade is made again, here and whenever this is measured.
+        """
         tasks = self.lab.suite.splits()[split]
         if not tasks:
             raise RoundError(f"there are no tasks in the split {split}")
         for folder in self._folders(config, rules, split, repeat):
-            done = {found.outcome.task for found in measured(folder)}
-            if left := [task for task in tasks if task not in done]:
-                self._run(folder, name, config, rules, split, left)
+            for _ in range(TRIES):
+                done = {found.outcome.task for found in measured(folder) if found.outcome.grade != UNGRADED}
+                if left := [task for task in tasks if task not in done]:
+                    self._run(folder, name, config, rules, split, left)
         return [found.outcome for found in self.found(config, rules, split, repeat)]
 
     def found(self, config: Config, rules: str, split: Split, repeat: int) -> list[Measured]:
@@ -171,7 +211,8 @@ class Bench:
 
     def _folders(self, config: Config, rules: str, split: Split, repeat: int) -> list[Path]:
         """One for each time that the tasks run. The name says what is measured, by everything that decides it."""
-        found = self.lab.runs / "measured" / fingerprint(self.lab, config, rules)
+        key = json.dumps([self.code_and_tasks, config.model_dump(), rules])
+        found = self.lab.runs / "measured" / hashlib.sha256(key.encode()).hexdigest()[:16]
         return [found / f"{split}-{n}" for n in range(1, repeat + 1)]
 
     def _run(self, folder: Path, name: str, config: Config, rules: str, split: Split, tasks: list[str]) -> None:
@@ -181,6 +222,8 @@ class Bench:
         (project / "AGENTS.md").write_text(rules)
 
         def keep(outcome: Outcome) -> None:
+            if fingerprint(self.lab) != self.code_and_tasks:
+                raise RoundError("the code or the tasks were changed during a run, so it does not count")
             run = {"folder": f"{out.name}/{CONFIGURATION}/{outcome.task}", "outcome": asdict(outcome)}
             with (folder / "outcomes.jsonl").open("a") as file:
                 file.write(json.dumps(run) + "\n")
@@ -200,19 +243,21 @@ class Bench:
 
 
 def measured(folder: Path) -> list[Measured]:
+    """The last run of each task."""
     file = folder / "outcomes.jsonl"
     lines = file.read_text().splitlines() if file.exists() else []
     runs = [json.loads(line) for line in lines]
-    return [Measured(Outcome(**run["outcome"]), folder / run["folder"]) for run in runs]
+    last = {run["outcome"]["task"]: run for run in runs}
+    return [Measured(Outcome(**run["outcome"]), folder / run["folder"]) for run in last.values()]
 
 
-def fingerprint(lab: Lab, config: Config, rules: str) -> str:
-    """The same only for the same settings, rules, tasks and code."""
-    digest = hashlib.sha256(json.dumps([config.model_dump(), rules]).encode())
+def fingerprint(lab: Lab) -> str:
+    """The same only for the same tasks and code. The rules are not in it, as a round replaces them."""
+    digest = hashlib.sha256()
     code, tasks = Path(__file__).parent, lab.suite.root
     for folder in (code, tasks):
         for path in Workspace(folder).files(folder):
             if path.suffix != ".pyc" and path != lab.rules.resolve():
                 digest.update(json.dumps([str(path.relative_to(folder.resolve()))]).encode())
                 digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()[:16]
+    return digest.hexdigest()
