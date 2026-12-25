@@ -28,6 +28,7 @@ EASY = Path(__file__).parent.parent / "practice/easy"
 SUITE = load_suite(EASY)
 HARD = Suite(EASY.parent / "hard")
 CODE_TASKS = [t for t in SUITE.tasks() if t.kind == "code"]
+RESEARCH_TASKS = [t for t in HARD.tasks() if t.kind == "research"]
 
 
 def test_suite_size() -> None:
@@ -227,6 +228,11 @@ def test_only_the_tests_that_a_hard_task_names_fail_at_its_start(task: TaskSpec,
     assert " passed" in output and sorted(set(failed)) == sorted(re.findall(r"`(test_\w+)`", task.goal)), output
 
 
+# the right document is read from the reference: this file is no place for the answers of held-out tasks
+FIXED_LINE = re.compile(r"^Holds today: RFC (\d+) \[(\d+)\]$", re.MULTILINE)
+FIXED_LINE_TASKS = [t for t in RESEARCH_TASKS if FIXED_LINE.search(HARD.research_grader(t.id).reference)]
+
+
 def cited_pages(task: TaskSpec) -> PageCache:
     """The sources of the reference answer, each with the answer as its text: no test uses the network, and the
     sources themselves are read when a model is graded."""
@@ -237,7 +243,7 @@ def cited_pages(task: TaskSpec) -> PageCache:
     return pages
 
 
-@pytest.mark.parametrize("task", [t for t in HARD.tasks() if t.kind == "research"], ids=lambda t: t.id)
+@pytest.mark.parametrize("task", RESEARCH_TASKS, ids=lambda t: t.id)
 def test_every_hard_research_task_has_a_right_answer(task: TaskSpec) -> None:
     pages = cited_pages(task)
     assert len(pages.texts()) > 1
@@ -257,25 +263,21 @@ def test_every_hard_research_task_has_a_right_answer(task: TaskSpec) -> None:
         "**Holds today**: **RFC {}** [{}]",
     ],
 )
-@pytest.mark.parametrize(
-    ("task_id", "right", "wrong", "source"),
-    [("json-encoding", 8259, 7159, 3), ("redirect-count", 9110, 7231, 4), ("script-type", 9239, 4329, 2)],
-)
-def test_an_answer_passes_only_with_the_document_that_holds(
-    task_id: str, right: int, wrong: int, source: int, line: str
-) -> None:
-    [task] = HARD.tasks([task_id])
-    reference = HARD.research_grader(task_id).reference
-    fixed_line = f"Holds today: RFC {right} [{source}]"
-    assert reference.count(fixed_line) == 1
+@pytest.mark.parametrize("task", FIXED_LINE_TASKS, ids=lambda t: t.id)
+def test_an_answer_passes_only_with_the_document_that_holds(task: TaskSpec, line: str) -> None:
+    reference = HARD.research_grader(task.id).reference
+    [fixed_line] = FIXED_LINE.finditer(reference)
+    right, source = fixed_line.groups()
+    others = set(re.findall(r"RFC (\d+)", reference)) - {right}
+    assert others
 
-    def grade(document: int) -> Grade:
-        return grade_research(
-            HARD, task, reference.replace(fixed_line, line.format(document, source)), cited_pages(task)
-        )
+    def grade(document: str) -> Grade:
+        answer = reference.replace(fixed_line[0], line.format(document, source))
+        return grade_research(HARD, task, answer, cited_pages(task))
 
     assert grade(right).passed
-    assert grade(wrong).detail == f"missing facts: holds today: rfc {right}"
+    for wrong in others:
+        assert grade(wrong).detail == f"missing facts: holds today: rfc {right}"
 
 
 def test_every_hard_task_is_in_one_split_and_held_out_answers_are_apart() -> None:
