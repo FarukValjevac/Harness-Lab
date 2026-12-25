@@ -214,13 +214,14 @@ not the `HARNESS_*` variables, because the files are what it changes.
 `--study tiny` gives the improver fewer tasks to study.
 
 A round keeps to `spending_limit_usd` in `improve.toml`, or to `minutes_limit`, which suits local models. The limit
-covers the improver, every run of a task and the judge, also what a stopped run cost. Before each evaluation the round
-multiplies the runs that are missing by the highest cost per task it has seen for that model, or for a new model by that
-of the others at the new one's price. If that does not fit into what is left, the version is rolled back unmeasured. The
-first evaluation ever has nothing to go by. The limit is checked again after every run, so a round goes over it by no
-more than the runs at work at that moment, which the limits in `harness.toml` bound. A model call whose cost is not known
-stops a round with a limit in dollars. `--status` and the record show what was spent, by part. Minutes of runs at the
-same time add up.
+covers the improver, every run of a task and the judge, also the calls that had ended when a run was stopped. Before each
+evaluation the round multiplies the runs that are missing by the highest cost per task it has seen for the same models.
+For new models it scales what others cost by price, and without an old price it counts every token at the new model's
+higher one. If that does not fit into what is left, the version is rolled back unmeasured. The first evaluation ever has
+nothing to go by. The limit is checked again before every further run, so a round goes over it by no more than the runs
+at work at that moment, which the limits in `harness.toml` bound. A round with a limit in dollars starts only if every
+model is free, has a price or reports its cost. `--status` and the record show what was spent, by part. Minutes of runs
+at the same time add up.
 
 No round starts, and no proposal reaches you, with a `base_url` that has more than a scheme, host, port and a usual path
 such as `/v1` or `/api/v1`, because the rest can hold a key. The path may be made of `api`, `openai`, `inference` and a

@@ -10,7 +10,7 @@ import shutil
 import sqlite3
 from collections.abc import Callable, Collection, Iterator
 from contextlib import closing, contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from functools import cached_property
 from pathlib import Path
@@ -18,7 +18,7 @@ from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 
-from harness.config import Config
+from harness.config import Config, Role
 from harness.evals import GRADER_OUTPUT, EvalConfig, run_eval
 from harness.grading import Split, Suite, fresh_copy
 from harness.improver import failed_run
@@ -181,8 +181,8 @@ Models = Callable[[Config], dict[str, BaseChatModel | None]]
 class Measured:
     outcome: Outcome
     folder: Path
-    model: str = ""
-    """The worker's."""
+    models: dict[str, str] = field(default_factory=dict)
+    """Of the roles that work on a task, see `session_models`."""
 
 
 @dataclass(frozen=True)
@@ -212,12 +212,12 @@ class Bench:
         rules: str,
         split: Split,
         repeat: int,
-        after_run: Callable[[], None] = lambda: None,
+        check: Callable[[], None] = lambda: None,
     ) -> list[Outcome]:
         """Run each task of the split `repeat` times, except what is there from before.
 
-        A run that the judge could not grade is made again, here and whenever this is measured. `after_run` may raise to
-        stop: no further run starts then, and those that have ended are kept.
+        A run that the judge could not grade is made again, here and whenever this is measured. `check` is called
+        whenever a further run would start, and may raise to stop; those that have ended are kept.
         """
         tasks = self.lab.suite.splits()[split]
         if not tasks:
@@ -226,7 +226,8 @@ class Bench:
             for _ in range(TRIES):
                 done = {found.outcome.task for found in measured(folder) if found.outcome.grade != UNGRADED}
                 if left := [task for task in tasks if task not in done]:
-                    self._run(folder, name, config, rules, split, left, after_run)
+                    check()
+                    self._run(folder, name, config, rules, split, left, check)
         return [found.outcome for found in self.found(config, rules, split, repeat)]
 
     def found(self, config: Config, rules: str, split: Split, repeat: int) -> list[Measured]:
@@ -261,22 +262,26 @@ class Bench:
         rules: str,
         split: Split,
         tasks: list[str],
-        after_run: Callable[[], None],
+        check: Callable[[], None],
     ) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         out = folder / f"{self.round}-{len(list(folder.glob('r*-*'))) + 1}"  # a stopped run's traces stay as they are
         project = fresh_copy(self.lab.suite, out / "project")
         (project / "AGENTS.md").write_text(rules)
 
+        waiting = list(tasks)
+
         def keep(outcome: Outcome) -> None:
             if fingerprint(self.lab) != self.code_and_tasks:
                 raise RoundError("the code or the tasks were changed during a run, so it does not count")
             place = f"{out.name}/{CONFIGURATION}/{outcome.task}"
-            run = {"folder": place, "model": config.model().model, "outcome": asdict(outcome)}
+            run = {"folder": place, "models": session_models(config), "outcome": asdict(outcome)}
             with (folder / "outcomes.jsonl").open("a") as file:
                 file.write("\n" + json.dumps(run))  # on a line of its own, even after one that was cut short
             self.progress(outcome)
-            after_run()
+            waiting.pop()
+            if len(waiting) >= self.workers:  # else all others are at work already
+                check()
 
         run_eval(
             Suite(self.lab.suite.root, project),
@@ -291,13 +296,19 @@ class Bench:
         )
 
 
+def session_models(config: Config) -> dict[str, str]:
+    """The model of each role that works on a task."""
+    roles: tuple[Role, ...] = ("worker", "reviewer", "screener")
+    return {role: config.model(role).model for role in roles}
+
+
 def measured(folder: Path) -> list[Measured]:
     """The last run of each task. A line that was cut short, as by a full disk, is no run."""
     file = folder / "outcomes.jsonl"
     lines = file.read_text().splitlines() if file.exists() else []
     runs = [json.loads(line) for line in lines if is_json(line)]
     last = {run["outcome"]["task"]: run for run in runs}
-    return [Measured(Outcome(**run["outcome"]), folder / run["folder"], run["model"]) for run in last.values()]
+    return [Measured(Outcome(**run["outcome"]), folder / run["folder"], run["models"]) for run in last.values()]
 
 
 def is_json(line: str) -> bool:

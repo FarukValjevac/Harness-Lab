@@ -45,7 +45,7 @@ from harness.grading import Split
 from harness.improver import Averages, Study, first_call, improver, improver_tools, instructions
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import ToolError, problems
-from harness.purse import Cost, Purse, TooExpensive
+from harness.purse import Cost, Purse, TooExpensive, spent, unpriced
 from harness.results import MEASURES, UNGRADED, Outcome, average
 from harness.rounds import Bench, Lab, RoundError, following
 from harness.trace import Tracer
@@ -173,8 +173,17 @@ class Steps:
 
     def begin(self, state: State) -> State:
         recipe = self.lab.newest_recipe()
-        if reasons := unsafe_urls(parse_config(self.lab.settings.read_text(), env={})):
+        limits, config = (
+            (self.lab.root / "improve.toml").read_text(),
+            parse_config(self.lab.settings.read_text(), env={}),
+        )
+        if reasons := unsafe_urls(config):
             raise RoundError("harness.toml: " + "; ".join(reasons))
+        if parse_settings(limits).round.spending_limit_usd and (names := unpriced(config)):
+            raise RoundError(
+                f"a round with spending_limit_usd needs a price in harness.toml for {', '.join(names)}; for models on "
+                "your own machine set minutes_limit in improve.toml instead"
+            )
         return {
             "started": now(),
             "study": self.study,
@@ -183,7 +192,7 @@ class Steps:
             "rules": self.lab.rules.read_text(),
             "recipe": recipe.stem,
             "recipe_text": recipe.read_text(),
-            "limits": (self.lab.root / "improve.toml").read_text(),
+            "limits": limits,
             "messages": [],
             "replies": 0,
             "proposal": None,
@@ -271,7 +280,7 @@ class Steps:
         """The end of a call: what the improver reads next."""
         call = cast(AIMessage, messages(state)[-1]).tool_calls[0]
         ok = not answer.startswith("error: ")
-        data = {"name": call["name"], "arguments": call["args"], "ok": ok, "output": answer, "seconds": 0}
+        data = {"name": call["name"], "arguments": call["args"], "ok": ok, "output": answer}
         self.trace("tool", data)
         update: State = {"messages": added(state, [ToolMessage(answer, tool_call_id=call["id"], name=call["name"])])}
         if state["replies"] >= MAX_REPLIES:
@@ -279,7 +288,7 @@ class Steps:
         return update
 
     def record(self, state: State) -> None:
-        write_record(self.lab, state, self.purse(state))
+        write_record(self.lab, state)
 
     def tools(self, state: State, update: State) -> list[StructuredTool]:
         """The improver's tools in this state. What they decide goes into `update`."""
@@ -393,8 +402,8 @@ class Steps:
     def money_text(self, state: State, config: Config) -> str:
         purse, splits = self.purse(state), self.lab.suite.splits()
         runs = len(splits[state["study"]]) + HELD_OUT_RUNS * len(splits["held-out"])
-        estimate = purse.estimate(config, runs)
-        cost = "unknown" if estimate is None else f"about {purse.show(estimate)} with the worker's model of now"
+        estimate = purse.estimate(config, runs, state["study"])  # nothing about a held-out task
+        cost = "unknown" if estimate is None else f"about {purse.show(estimate)} with the models of now"
         return f"Left of the round's limit: {purse.show(purse.left())}. Measuring a new version: {cost}"
 
     def trace(self, event: str, data: dict[str, Any]) -> None:
@@ -533,10 +542,10 @@ def unchanged(lab: Lab, state: State) -> None:
         raise RoundError(f"{path} was changed since the round began; change it back, or end the round with --stop")
 
 
-def write_record(lab: Lab, state: State, purse: Purse) -> None:
+def write_record(lab: Lab, state: State) -> None:
     kept = {key: value for key, value in state.items() if key not in {"messages", "recipe_text", "proposal"}}
-    name, spent = lab.round_folder().name, {part: asdict(cost) for part, cost in purse.spent().items()}
-    lab.write_record(name, {"round": name, **kept, "spent": spent, "finished": now()})
+    name, costs = lab.round_folder().name, {part: asdict(cost) for part, cost in spent(lab).items()}
+    lab.write_record(name, {"round": name, **kept, "spent": costs, "finished": now()})
 
 
 def round_graph(steps: Steps, checkpointer: SqliteSaver) -> CompiledStateGraph[State, None, State, State]:
@@ -602,7 +611,7 @@ def _status(steps: Steps, graph: CompiledStateGraph[State, None, State, State]) 
     if "started" not in saved.values:
         return None
     waiting, state = saved.values["proposal"] if saved.next == ("decide",) else None, cast(State, saved.values)
-    return Status(steps.lab.round_folder().name, state, waiting, steps.purse(state).spent())
+    return Status(steps.lab.round_folder().name, state, waiting, spent(steps.lab))
 
 
 def go_on(steps: Steps, decision: Decision | None = None) -> Status:
@@ -659,5 +668,5 @@ def stop(steps: Steps) -> Status:
             if by_hand:
                 ended += f"; {tried['name']} is in versions/, but {names} was changed by hand and stays as it is"
     state = cast(State, {**state, "ended": ended})
-    write_record(lab, state, steps.purse(state))
+    write_record(lab, state)
     return replace(found, state=state)

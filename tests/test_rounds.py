@@ -52,7 +52,7 @@ class FakeBench:
         return self.left if RULE in rules else 0
 
     def measure(
-        self, name: str, config: Config, rules: str, split: str, repeat: int, after_run: Callable[[], None]
+        self, name: str, config: Config, rules: str, split: str, repeat: int, check: Callable[[], None]
     ) -> list[Outcome]:
         if self.problem:
             raise self.problem
@@ -775,7 +775,7 @@ def test_a_missing_key_of_the_judge_ends_the_command_before_anything_is_measured
     monkeypatch.setattr(cli, "Lab", lambda: lab)
     monkeypatch.delenv("JUDGE_KEY", raising=False)
     judge = '[models.judge]\nprovider = "anthropic"\nmodel = "a-judge"\napi_key_env = "JUDGE_KEY"\n'
-    lab.settings.write_text(f"{SETTINGS}\n{judge}")
+    lab.settings.write_text(f"{SETTINGS}\n{judge}[prices.a-judge]\ninput = 1\noutput = 1\n")
     ran = graded(monkeypatch)
     assert cli.main(["improve"]) == 1
     assert "JUDGE_KEY" in capsys.readouterr().err and not ran
