@@ -25,7 +25,7 @@ from harness.evals import EvalStopped, eval_dir, load_configs, run_eval
 from harness.fence import load_settings
 from harness.gen import KINDS, GeneratedKind, NoCandidateError, NoProjectError, generate
 from harness.grading import Split, Suite, load_suite
-from harness.history import chart, entries, table
+from harness.history import as_table, chart, entries
 from harness.improve import Decision, Status, Steps, go_on, status, stop
 from harness.job import Job, run_job
 from harness.langfuse import Langfuse, connect
@@ -631,6 +631,8 @@ def show_versions(names: list[str]) -> int:
 def improve(args: argparse.Namespace, lab: Lab) -> int:
     if in_a_job(lab.root):
         return 2
+    if args.history:
+        return show_history(lab)
     workers = 1
     if not (args.stop or args.status):  # these two work whatever is in the files
         file = lab.root / "improve.toml"
@@ -671,7 +673,7 @@ def show_history(lab: Lab) -> int:
     if not (found := entries(lab.past())):
         print("no version was tried yet")
         return 0
-    print(table(found))
+    print(as_table(found))
     path = lab.root / "results/rounds.svg"
     path.write_text(chart(found))
     print(f"\nchart: {path}")

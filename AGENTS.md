@@ -54,6 +54,7 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/rounds.py`: what rounds keep on disk: new versions and recipes, measurements in `runs/improve/` and a
   record of every round in `results/rounds/`.
 - `src/harness/purse.py`: what a round has spent, what a new evaluation would cost, and the limit that it keeps.
+- `src/harness/history.py`: the table and the SVG chart of all versions that rounds have tried.
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,
   a chat model per role, the providers' clients, what each call cost, commands.
 - `practice/easy/`: the eval suite, v1's tasks: `workspace/` project, `tasks/`, hidden `graders/`, reference

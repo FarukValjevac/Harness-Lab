@@ -46,7 +46,7 @@ def shown(measure: str, value: float | None) -> str:
     return "–" if value is None else MEASURES[RULED[measure]].show(value)
 
 
-def table(found: list[Entry]) -> str:
+def as_table(found: list[Entry]) -> str:
     titles = [MEASURES[measure].title for measure in RULED.values()]
     rows = [
         ["Version", "Round", "Verdict", *titles, "What changed"],
