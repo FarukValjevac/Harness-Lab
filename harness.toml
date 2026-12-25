@@ -19,7 +19,11 @@ temperature = 0.2
 # provider = "anthropic"
 # model = "<model id>"
 # [models.judge]               # grades research answers against a reference
-# [models.screener]            # reads untrusted input before the worker does
+# [models.screener]            # reads untrusted input before the worker does; needs "Screener" in `parts`
+# provider = "anthropic"
+# model = "<model id>"
+# timeout_s = 60               # short, as the worker waits for the screener (see docs/HARNESS.md)
+# max_wait_s = 20
 # [models.improver]            # proposes new versions and recipes
 
 # Dollars per million tokens, for providers that do not report what a call cost (see docs/MODELS.md).
@@ -43,6 +47,7 @@ parts = [
     "CheckGate",         # code: the agent finishes only when the checks below pass
     "CitationGuard",     # research: the agent finishes only when its citations hold
     "Reviewer",          # a second model reviews the finished work and can send it back
+    # "Screener",        # a second model reads tool results first and warns of planted instructions: a call per result
     "ContextReset",      # hand off to a fresh session before the context overflows
     "Budget",            # keeps the limits below; without it a session has none
     "LoopBreaker",       # tells the model to change its approach when it repeats a failing call

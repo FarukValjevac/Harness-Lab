@@ -9,7 +9,7 @@ import httpx
 import httpx2
 import pytest
 from langchain_anthropic import ChatAnthropic
-from langchain_core.exceptions import ModelError
+from langchain_core.exceptions import ModelAPIError, ModelError, ModelTimeoutError
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
@@ -17,7 +17,7 @@ from pydantic import SecretStr
 
 from harness.agent import run_agent
 from harness.clients import retry_after
-from harness.config import Config, ModelConfig
+from harness.config import Config, ModelConfig, Part, Role
 from harness.models import (
     CACHE_SYSTEM_PROMPT,
     MissingKeyError,
@@ -25,7 +25,7 @@ from harness.models import (
     Unavailable,
     chat_model,
     role_model,
-    worker_and_reviewer,
+    session_models,
 )
 from harness.parts import ContextReset, Guides, ToolRepair, TrimHistory
 from harness.parts.tool_repair import argument_error, repaired
@@ -101,16 +101,18 @@ def test_a_role_without_a_table_falls_back_to_the_worker() -> None:
     assert isinstance(judge, ChatOpenAI) and judge.model_name == "small"
 
 
-def test_a_reviewer_without_a_table_shares_the_workers_client() -> None:
-    worker, reviewer = worker_and_reviewer(Config(), reviewed=True)
-    assert worker.name == "harness-coder" and reviewer is None  # `run_job` then reviews with the worker's
+def test_a_role_of_a_part_without_a_table_shares_the_workers_client() -> None:
+    worker, reviewer, screener = session_models(Config(), ["Reviewer", "Screener"])
+    assert worker.name == "harness-coder"
+    assert reviewer is None and screener is None  # `run_session` then uses the worker's
 
 
-def test_a_reviewer_with_a_table_gets_its_own_client_only_when_work_is_reviewed() -> None:
-    own = Config(models={"worker": ModelConfig(), "reviewer": ModelConfig(model="other")})
-    _, reviewer = worker_and_reviewer(own, reviewed=True)
-    assert reviewer is not None and reviewer.name == "other"
-    assert worker_and_reviewer(own, reviewed=False)[1] is None
+@pytest.mark.parametrize(("role", "part"), [("reviewer", "Reviewer"), ("screener", "Screener")])
+def test_a_role_with_a_table_gets_its_own_client_only_when_its_part_is_in_use(role: Role, part: Part) -> None:
+    own = Config(models={"worker": ModelConfig(), role: ModelConfig(model="other")})
+    _, *others = session_models(own, [part])
+    assert [model.name for model in others if model] == ["other"]
+    assert session_models(own, ["Budget"])[1:] == (None, None)
 
 
 # What goes over the wire. The clients are real; only the transport under them is replaced.
@@ -308,7 +310,11 @@ def test_an_error_that_the_request_may_cause_is_not_unavailable(
 
     with pytest.raises(ModelError) as raised:
         ask(handler, **config)
-    assert type(raised.value) is ModelError
+    if isinstance(answer, Exception):
+        expected: type[ModelError] = ModelTimeoutError
+    else:
+        expected = ModelAPIError if answer in (500, 503) else ModelError
+    assert type(raised.value) is expected
 
 
 @pytest.mark.parametrize("status", [401, 429, 503])

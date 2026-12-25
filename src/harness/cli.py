@@ -3,7 +3,7 @@
 import argparse
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -12,12 +12,12 @@ from langchain_core.tools import tool
 from pydantic import ValidationError
 
 from harness import __version__
-from harness.config import CONFIG_FILE, Config, load_config
+from harness.config import CONFIG_FILE, Config, Part, load_config
 from harness.evals import EvalStopped, Outcome, eval_dir, load_configs, run_eval, write_results
 from harness.grading import load_suite
 from harness.job import Job, run_job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
-from harness.models import MissingKeyError, role_model, worker_and_reviewer
+from harness.models import MissingKeyError, role_model, session_models
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import SandboxError, ToolError, problems
 from harness.repo import STATE_DIR, JobError, NotDiscardedError
@@ -76,6 +76,8 @@ def console(event: str, data: dict[str, Any]) -> None:
         print(f"  review: {data['verdict']}")
     elif event == "review_passthrough":
         print("  review: let through without approval")
+    elif event == "screen" and data["verdict"] != "clean":
+        print(f"  screen: {data['tool']} {data['verdict']}")
     elif event == "crash":
         print(f"  ■ crash: {data['error']}")
     elif event == "stop":
@@ -143,10 +145,12 @@ def print_invalid(path: Path, exc: OSError | ValueError) -> None:
         print(f"error: {path}: {problem}", file=sys.stderr)
 
 
-def chat_models(config: Config, *, reviewed: bool) -> tuple[BaseChatModel, BaseChatModel | None] | None:
-    """The worker's and the reviewer's model, or None after an error message."""
+def chat_models(
+    config: Config, parts: Collection[Part]
+) -> tuple[BaseChatModel, BaseChatModel | None, BaseChatModel | None] | None:
+    """The models that sessions with these parts need, or None after an error message."""
     try:
-        return worker_and_reviewer(config, reviewed=reviewed)
+        return session_models(config, parts)
     except MissingKeyError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return None
@@ -176,9 +180,9 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
         return 2
     if (config := settings()) is None or in_a_job(runs):
         return 2
-    if (models := chat_models(config, reviewed="Reviewer" in config.harness.parts)) is None:
+    if (models := chat_models(config, config.harness.parts)) is None:
         return 2
-    model, reviewer = models
+    model, reviewer, screener = models
     if not resume:
         try:
             job.start([load_task(t) for t in tasks], start_over=start_over)
@@ -187,7 +191,7 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
             return 2
     tracer = Tracer(new_run_dir(runs, workspace.resolve().name), meta=run_meta(config.model()))
     try:
-        summary = run_job(job, config, model, reviewer=reviewer, emit=fan_out(console, tracer.emit))
+        summary = run_job(job, config, model, reviewer=reviewer, screener=screener, emit=fan_out(console, tracer.emit))
     except (SandboxError, ToolError, JobError) as exc:  # not the agent's fault: no sandbox, or git or the disk refused
         if isinstance(exc, NotDiscardedError):
             work = (
@@ -270,9 +274,9 @@ def evaluate(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         print_invalid(args.configs, exc)
         return 2
-    if (models := chat_models(config, reviewed=any("Reviewer" in c.harness.parts for c in configs))) is None:
+    if (models := chat_models(config, {part for c in configs for part in c.harness.parts})) is None:
         return 2
-    model, reviewer = models
+    model, reviewer, screener = models
     out = eval_dir(args.runs, config.model().model)
     print(f"{len(configs)} configs × {len(suite.tasks(split(args.tasks)))} tasks × {args.repeat} · traces in {out}")
 
@@ -296,6 +300,7 @@ def evaluate(args: argparse.Namespace) -> int:
             split(args.tasks),
             args.repeat,
             reviewer=reviewer,
+            screener=screener,
             progress=record,
         )
     except KeyboardInterrupt:
