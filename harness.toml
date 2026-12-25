@@ -20,6 +20,10 @@ temperature = 0.2
 # model = "<model id>"
 # [models.judge]               # grades research answers against a reference
 # [models.screener]            # reads untrusted input before the worker does; needs "Screener" in `parts`
+# provider = "anthropic"
+# model = "<model id>"
+# timeout_s = 60               # short, as the worker waits for the screener (see docs/HARNESS.md)
+# max_wait_s = 20
 # [models.improver]            # proposes new versions and recipes
 
 # Dollars per million tokens, for providers that do not report what a call cost (see docs/MODELS.md).

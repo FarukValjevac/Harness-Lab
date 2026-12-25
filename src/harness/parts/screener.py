@@ -14,7 +14,13 @@ from typing import Any, Literal
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ToolCallRequest
 from langchain_core.callbacks import dispatch_custom_event
-from langchain_core.exceptions import ModelConnectionError, ModelError, ModelRateLimitError, ModelTimeoutError
+from langchain_core.exceptions import (
+    ModelAPIError,
+    ModelConnectionError,
+    ModelError,
+    ModelRateLimitError,
+    ModelTimeoutError,
+)
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.runtime import Runtime
@@ -91,7 +97,7 @@ def screen(model: BaseChatModel, text: str) -> Screening:
     try:
         reply = model.invoke(messages)
     except ModelError as exc:
-        waited = isinstance(exc, ModelRateLimitError | ModelConnectionError | ModelTimeoutError)
+        waited = isinstance(exc, ModelRateLimitError | ModelConnectionError | ModelTimeoutError | ModelAPIError)
         return Screening("not screened", f"the screener could not be reached ({exc})", unavailable=waited)
     screening = parse_screening(reply.text)
     return Screening(screening.verdict, screening.detail, reply)
@@ -108,10 +114,10 @@ class Screener(AgentMiddleware[Any, Any, Any]):
 
     Only the text of a tool message is screened: an image in it, or a `Command` that a tool returns, passes without a
     word. The result itself always stays whole. When the model fails or its reply can't be read, the agent goes on and
-    is told that the text was not screened. A model that is rate limited, out of reach or too slow is not asked again
-    in the same run, so the agent's time is not spent on waiting. The same text is screened once per run. A result
-    that is one of the `trusted` texts, such as your own guides, is not screened. Belongs before the parts that add to
-    a tool's result.
+    is told that the text was not screened. A model that is rate limited, out of reach or too slow, or whose server
+    fails, is not asked again in the same run, so the agent waits for that only once. The same text is screened once
+    per run. A result that is one of the `trusted` texts, such as your own guides, is not screened. Belongs before the
+    parts that add to a tool's result.
 
     `call_record(reply)` describes the screener's model call in the "screen" event, for example its cost.
     """

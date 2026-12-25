@@ -4,7 +4,13 @@ from typing import Any
 import pytest
 from langchain.agents import create_agent
 from langchain.tools import tool
-from langchain_core.exceptions import ModelConnectionError, ModelError, ModelRateLimitError, ModelTimeoutError
+from langchain_core.exceptions import (
+    ModelAPIError,
+    ModelConnectionError,
+    ModelError,
+    ModelRateLimitError,
+    ModelTimeoutError,
+)
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from scripted import Events, ScriptedModel, call, say
@@ -177,7 +183,10 @@ def test_a_text_that_was_not_screened_is_tried_again() -> None:
     assert read == [f"{WARNINGS['not screened']}\n\nx", "x"]
 
 
-@pytest.mark.parametrize("failure", [ModelRateLimitError("cap"), ModelConnectionError("refused"), ModelTimeoutError()])
+@pytest.mark.parametrize(
+    "failure",
+    [ModelRateLimitError("cap"), ModelConnectionError("refused"), ModelTimeoutError(), ModelAPIError("HTTP 503")],
+)
 def test_a_screener_that_cannot_answer_now_is_not_asked_again_in_the_run(failure: ModelError) -> None:
     model = ScriptedModel([CLEAN, failure, FLAGGED])
     long = "a" * PIECE_BYTES + PLANTED  # its second piece is not tried either

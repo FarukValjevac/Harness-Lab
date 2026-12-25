@@ -122,10 +122,18 @@ role reads it before the worker does.
   The warning is a fixed sentence; what the screener found is only in the trace, so planted text cannot speak through it.
 - **The screener has no tools** and reads the text as data between two lines with a random id, new for every call.
 - **No answer is not a clean answer.** When the model fails, its reply is not the JSON it was asked for, or it names an
-  instruction without flagging it, the worker goes on and reads "NOT SCREENED" in front of the result. A screener that is rate limited, not available or too slow to answer
-  does not pause the job. It is not asked again in that session, so its waits do not use up the worker's time: every
-  later text is marked "NOT SCREENED" at once. One text can cause this, for example when the provider refuses it with
-  a 403.
+  instruction without flagging it, the worker goes on and reads "NOT SCREENED" in front of the result. A screener that
+  is rate limited, not available, too slow to answer or whose server fails does not pause the job. It is not asked
+  again in that session: every later text is marked "NOT SCREENED" at once. One text can cause this, for example when
+  the provider refuses it with a 403.
+- **The worker waits for the screener,** and that time counts toward `max_minutes`. One call can be retried twice after
+  a failure and five times after a rate limit, so it lasts at most 8 x `timeout_s` + 7 x `max_wait_s`, plus the spacing
+  of `requests_per_minute`. A model that never answers takes 3 x `timeout_s` + 3 seconds: about 3 minutes with the 60
+  seconds suggested in `harness.toml`, but 15 with the default of 300, which ends the attempt as `timeout`. So give the
+  `screener` role its own table with a short `timeout_s` and `max_wait_s`. With the suggested 60 and 20 seconds the
+  longest possible wait is still about 10 minutes, if rate limits and slow failures come together. `timeout_s` limits
+  how long the server may be silent, so one that keeps sending bit by bit can take longer. A screener that is slow but
+  does answer is asked for every text, and each answer costs the worker that time.
 - **Long results** are screened to the end in overlapping pieces of 6,000 bytes. The same piece is screened once per
   session, unless that failed.
 - **Each result is judged alone,** and so is each piece of a long one: an instruction split over several reads can pass.
