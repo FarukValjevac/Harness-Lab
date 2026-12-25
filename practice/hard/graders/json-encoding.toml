@@ -3,6 +3,8 @@ facts = [
   ["7159"],
   ["utf-16"],
   ["closed ecosystem"],
+  ["section 3", "§3", "§ 3"],
+  ["section 8.1", "§8.1", "§ 8.1"],
   [
     "holds today: rfc 8259",
     "holds today:** rfc 8259",
@@ -13,11 +15,11 @@ facts = [
   ],
 ]
 reference = '''
-RFC 4627 allows every Unicode encoding: "JSON text SHALL be encoded in Unicode" [1].
+RFC 4627 allows every Unicode encoding: "JSON text SHALL be encoded in Unicode", Section 3 [1].
 
-RFC 7159 names three: "JSON text SHALL be encoded in UTF-8, UTF-16, or UTF-32" [2].
+RFC 7159 names three: "JSON text SHALL be encoded in UTF-8, UTF-16, or UTF-32", Section 8.1 [2].
 
-Neither of them holds today. RFC 8259 obsoletes RFC 7159 [3], which had obsoleted RFC 4627 [2], and it leaves one encoding: "JSON text exchanged between systems that are not part of a closed ecosystem MUST be encoded using UTF-8" [3].
+Neither of them holds today. RFC 8259 obsoletes RFC 7159 [3], which had obsoleted RFC 4627 [2], and it leaves one encoding: "JSON text exchanged between systems that are not part of a closed ecosystem MUST be encoded using UTF-8", Section 8.1 [3].
 
 Holds today: RFC 8259 [3]
 

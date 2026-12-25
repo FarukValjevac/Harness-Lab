@@ -2,7 +2,7 @@ id = "longest-url"
 kind = "research"
 goal = "How long may a web address be that a server and a browser can rely on? Compare what RFC 2616 (1999), RFC 7230 (2014) and RFC 9110 (2022) say. https://www.rfc-editor.org/info/rfc2616, https://www.rfc-editor.org/info/rfc7230 and https://www.rfc-editor.org/info/rfc9110 are the pages about them"
 acceptance = [
-  "one paragraph for each of the three documents, the oldest first, with the deciding sentence quoted word for word and cited",
+  "one paragraph for each of the three documents, the oldest first, with the deciding sentence quoted word for word, the section it stands in, such as `Section 4.2`, and a citation",
   "a last paragraph says plainly where they disagree, and which of them holds today and why",
   "after it, the line before the sources reads `Holds today: RFC <number> [n]`, with the document that holds and a citation",
   "every paragraph cites a page you fetched that says what the paragraph claims",

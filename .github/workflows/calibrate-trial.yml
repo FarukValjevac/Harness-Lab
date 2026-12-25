@@ -32,7 +32,7 @@ jobs:
           from harness.calibrate import write_splits
           from harness.grading import Suite
           hard = Suite(Path("practice/hard"))
-          ids = "first-wait smallest-packet ssh-group utc-letter".split()
+          ids = "redirect-count longest-url json-encoding".split()
           for root in (hard.root, hard.root / "held-out"):
               for path in sorted(root.glob("*/*.*")):
                   if path.name.split(".")[0] in ids and "workspace" not in path.parts:
