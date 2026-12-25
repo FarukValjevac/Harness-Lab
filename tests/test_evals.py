@@ -9,9 +9,10 @@ from langchain_core.messages import AIMessage
 from scripted import ScriptedModel, call, say, used
 
 from harness.agent import RunResult, run_session
+from harness.cli import main
 from harness.config import DEFAULT_PARTS, Config, HarnessConfig, ModelConfig, Part, SandboxConfig, load_config
 from harness.evals import EvalConfig, EvalStopped, Outcome, load_configs, results_table, run_eval, write_results
-from harness.grading import apply_edits, load_suite
+from harness.grading import Suite, apply_edits, load_suite
 from harness.job import Job
 from harness.parts.tools import SandboxError
 from harness.task import TaskSpec
@@ -379,3 +380,137 @@ def test_a_results_file_names_the_version_and_the_model_of_every_role(
         "| screener | openai-compatible | [redacted] | http://box:1234 |",
         "",
     ]
+
+
+HARD = Suite(ROOT / "practice/hard")
+
+
+def wrong_splits(suite: Suite) -> list[str]:
+    """What breaks the rules in `splits.toml`, or puts an answer where the improver may or may not look."""
+    splits, ids = suite.splits(), [task.id for task in suite.tasks()]
+    studied, held_out, tiny = splits["eval"], splits["held-out"], splits["tiny"]
+    wrong = []
+    if sorted(studied + held_out) != ids:
+        wrong.append("not every task is in exactly one of eval and held-out")
+    if not set(tiny) <= set(studied) or len(set(tiny)) != len(tiny) or len(tiny) != min(5, len(studied)):
+        wrong.append("tiny is not five tasks from eval")
+    for folder in ("graders", "solutions", "setups"):
+        if any(path.stem in held_out for path in (suite.root / folder).glob("*")):
+            wrong.append(f"{folder} shows a held-out answer")
+        if any(path.stem not in held_out for path in (suite.root / "held-out" / folder).glob("*")):
+            wrong.append(f"held-out/{folder} hides an answer that is not held out")
+    return wrong
+
+
+def test_the_splits_of_the_hard_tasks_keep_their_rules() -> None:
+    assert wrong_splits(HARD) == []
+
+
+@pytest.fixture
+def split_suite(tmp_path: Path) -> Suite:
+    """Eight tasks, six of them to study."""
+    suite = Suite(tmp_path / "suite")
+    for folder in ("tasks", "workspace", "graders", "held-out/graders"):
+        (suite.root / folder).mkdir(parents=True)
+    for n in range(8):
+        (suite.root / f"tasks/t{n}.toml").write_text(f'id = "t{n}"\ngoal = "Change something"\nacceptance = ["done"]\n')
+        (suite.root / ("graders" if n < 6 else "held-out/graders") / f"t{n}.py").touch()
+    write_splits(suite)
+    return suite
+
+
+def write_splits(suite: Suite, **changes: list[int]) -> None:
+    splits = {"eval": [0, 1, 2, 3, 4, 5], "held-out": [6, 7], "tiny": [0, 1, 2, 3, 4]}
+    splits |= {name.replace("_", "-"): ids for name, ids in changes.items()}
+    lines = [f"{name} = {json.dumps([f't{n}' for n in ids])}\n" for name, ids in splits.items()]
+    (suite.root / "splits.toml").write_text("".join(lines))
+
+
+@pytest.mark.parametrize(
+    ("changes", "wrong"),
+    [
+        ({}, False),
+        ({"eval": [0, 1, 2, 3, 4]}, True),
+        ({"held_out": [0, 6, 7]}, True),
+        ({"held_out": [6, 7, 8]}, True),
+        ({"tiny": [0, 1, 2, 3]}, True),
+        ({"tiny": [0, 1, 2, 3, 6]}, True),
+        ({"tiny": [0, 1, 2, 3, 3]}, True),
+        ({"eval": [0, 1, 2, 3, 4, 6], "held_out": [5, 7]}, True),
+    ],
+)
+def test_wrong_splits_are_noticed(split_suite: Suite, changes: dict[str, list[int]], wrong: bool) -> None:
+    write_splits(split_suite, **changes)
+    assert bool(wrong_splits(split_suite)) == wrong
+
+
+def test_the_answers_of_held_out_tasks_are_found_in_their_own_folder(split_suite: Suite) -> None:
+    assert split_suite.grader("t1", ".py") == split_suite.root / "graders/t1.py"
+    assert split_suite.grader("t7", ".py") == split_suite.root / "held-out/graders/t7.py"
+
+
+def eval_split(suite: Suite, monkeypatch: pytest.MonkeyPatch, *options: str) -> tuple[int, list[str], dict[str, Any]]:
+    """The exit code of `harness eval`, the tasks it ran and what the results say of the run."""
+    ran: list[str] = []
+    said: dict[str, Any] = {}
+
+    def run(*args: Any, meta: dict[str, Any], **_: Any) -> None:
+        ran.extend(task.id for task in args[0].tasks(args[5]))
+        said.update(meta)
+
+    monkeypatch.chdir(suite.root.parent)
+    monkeypatch.setattr("harness.cli.run_eval", run)
+    monkeypatch.setattr("harness.models.chat_model", lambda *_: ScriptedModel([]))
+    return main(["eval", "--configs", str(ROOT / "evals.toml"), *options]), ran, said
+
+
+def test_a_split_runs_only_its_tasks(split_suite: Suite, monkeypatch: pytest.MonkeyPatch) -> None:
+    status, ran, meta = eval_split(split_suite, monkeypatch, "--suite", "suite", "--split", "held-out")
+    assert (status, ran) == (0, ["t6", "t7"])
+    assert "· split held-out" in results_table([Outcome("bare", "t6", "code", True, "", 1, 1)], meta)
+
+
+def test_a_split_is_one_of_the_hard_tasks_unless_a_suite_is_named(
+    split_suite: Suite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hard = split_suite.root.parent / "practice/hard"
+    hard.parent.mkdir()
+    split_suite.root.rename(hard)
+    assert eval_split(split_suite, monkeypatch, "--split", "tiny")[1] == ["t0", "t1", "t2", "t3", "t4"]
+
+
+@pytest.mark.parametrize("splits", ["tiny = []", 'tinny = ["t1"]', None], ids=["empty", "wrong name", "missing"])
+def test_a_split_without_tasks_never_runs_all_of_them(
+    split_suite: Suite, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], splits: str | None
+) -> None:
+    path = split_suite.root / "splits.toml"
+    path.write_text(splits) if splits else path.unlink()
+    status, ran, _ = eval_split(split_suite, monkeypatch, "--suite", "suite", "--split", "tiny")
+    assert (status, ran) == (2, [])
+    assert "splits.toml" in capsys.readouterr().err
+
+
+def test_a_run_starts_from_the_setup_of_its_task(split_suite: Suite, tmp_path: Path) -> None:
+    (split_suite.root / "setups").mkdir()
+    (split_suite.root / "setups/t1.toml").write_text('[[edit]]\nfile = "bug.py"\nnew = "x = 1\\n"\n')
+    seen: list[bool] = []
+
+    def session(*_: Any, ws: Workspace, **__: Any) -> RunResult:
+        seen.append((ws.root / "bug.py").exists())
+        return RunResult("done")
+
+    config = Config(harness=BASE, sandbox=SandboxConfig(kind="local"))
+    configs = [EvalConfig("bare", BASE)]
+    tasks = ["t1", "t2"]
+    run_eval(
+        split_suite,
+        configs,
+        config,
+        ScriptedModel([]),
+        tmp_path,
+        tasks,
+        runner=LocalRunner(),
+        session=session,
+        meta=META,
+    )
+    assert seen == [True, False]

@@ -9,6 +9,9 @@ import shutil
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+
+from pydantic import TypeAdapter
 
 from harness.checks import CommandCheck, standard_checks
 from harness.parts.citations import SOURCE_LINE, check_citations, clean_url
@@ -20,6 +23,14 @@ from harness.tools.web import PageCache, web_tools
 HIDDEN_TEST = "tests/test_zz_hidden_grader.py"
 NO_TESTS_RAN = 5
 """pytest's exit code for a file without tests, or where all are skipped."""
+
+
+HELD_OUT = "held-out"
+"""The split, and the folder with its answers: whoever improves the harness sees only the scores."""
+Split = Literal["eval", "held-out", "tiny"]
+
+
+SPLITS = TypeAdapter(dict[Split, list[str]])
 
 
 @dataclass(frozen=True)
@@ -36,15 +47,24 @@ class Suite:
         specs = [load_task(p) for p in sorted((self.root / "tasks").glob("*.toml"))]
         return [s for s in specs if not only or s.id in only]
 
+    def splits(self) -> dict[Split, list[str]]:
+        """The ids of the tasks in each split."""
+        return SPLITS.validate_python(tomllib.loads((self.root / "splits.toml").read_text()))
+
     def grader(self, task_id: str, suffix: str) -> Path:
-        return self.root / "graders" / f"{task_id}{suffix}"
+        return self._answer("graders", f"{task_id}{suffix}")
 
     def solution(self, task_id: str) -> Path:
-        return self.root / "solutions" / f"{task_id}.toml"
+        return self._answer("solutions", f"{task_id}.toml")
 
     def setup(self, task_id: str) -> Path:
         """What a task changes in the project before the agent starts, such as a planted bug. Most have none."""
-        return self.root / "setups" / f"{task_id}.toml"
+        return self._answer("setups", f"{task_id}.toml")
+
+    def _answer(self, folder: str, name: str) -> Path:
+        """A file that gives a task's answer away. Those of held-out tasks are in a folder of their own."""
+        held_out = self.root / HELD_OUT / folder / name
+        return held_out if held_out.exists() else self.root / folder / name
 
     def origin(self, task_id: str) -> Path:
         """The kind of a hard task and how it was made."""

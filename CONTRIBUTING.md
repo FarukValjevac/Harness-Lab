@@ -72,6 +72,8 @@ A task needs no harness code. The easy tasks show the format:
   `graders/<id>.py` (hidden pytest tests the agent never sees) and `solutions/<id>.toml` (`[[edit]]` entries that
   solve it). `roman` is an example. A hard task may also have `setups/<id>.toml`: edits made before the agent starts,
   such as a planted bug.
+- A hard task is also named in `practice/hard/splits.toml`, in either `eval` or `held-out`. The grader, solution and setup
+  of a held-out task go into `practice/hard/held-out/`, in the same folders. `harness eval --split eval` runs one split.
 - **A research task** is `tasks/<id>.toml` with `kind = "research"` and `graders/<id>.toml` with the `facts` the
   answer must contain. `research-python` is an example.
 - `tests/test_grading.py` checks the easy code tasks, and every code task has to meet the same rule: its reference
