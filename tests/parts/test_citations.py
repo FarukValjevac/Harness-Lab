@@ -101,6 +101,32 @@ def test_quotation_marks_inside_a_quote_may_be_of_another_kind(page_marks: str, 
     assert check_citations(answer, {"https://example.org/rfc": page}).ok is ok
 
 
+NOTE = """
+   |  *Note:* An earlier version of this specification recommended a
+   |  maximum of five redirections ([RFC2068], Section 10.3).  Content
+   |  developers need to be aware of this.
+   |
+   |  Some clients accept a | b
+   || c as a value.
+"""
+
+
+@pytest.mark.parametrize(
+    ("quote", "ok"),
+    [
+        ("An earlier version of this specification recommended a maximum of five redirections", True),
+        ("An earlier version of this specification recommended a maximum of ten redirections", False),
+        ("this specification recommended a | maximum of five redirections", True),  # copied with its bar
+        ("need to be aware of this. Some clients accept", True),  # over a line with only a bar
+        ("Some clients accept a b", False),  # a bar inside a line
+        ("accept a | b c as a value", False),  # not a bar of the margin
+    ],
+)
+def test_a_bar_in_front_of_a_line_of_the_page_does_not_count(quote: str, ok: bool) -> None:
+    answer = f'It says "{quote}" [1].\n\nSources:\n[1] {ADA}\n'
+    assert check_citations(answer, {ADA: NOTE}).ok is ok
+
+
 def test_missing_sources_section() -> None:
     assert "no 'Sources:' section" in problems("Ada was a programmer [1].")[0]
 

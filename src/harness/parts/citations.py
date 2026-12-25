@@ -22,6 +22,7 @@ SOURCE_LINE = re.compile(r"^\s*\[(\d+)\][^\n]*?(https?://\S+)", re.MULTILINE)
 CITATION = re.compile(r"\[(\d+)\]")
 QUOTE = re.compile('["\u201c]([^"\u201d]+)["\u201d]')
 MIN_QUOTE_WORDS = 4
+MARGIN_BAR = re.compile(r"^\|(?:\s|$)", re.MULTILINE)
 
 # a quote inside a quote changes its marks: "Implicit TLS" becomes 'Implicit TLS'
 SAME_MARK = str.maketrans(dict.fromkeys('"\u201c\u201d\u2018\u2019', "'"))
@@ -59,10 +60,12 @@ def normalize_page(text: str) -> str:
 
 def is_quoted(quote: str, page: str) -> bool:
     """Whether the quote is in the page (see `normalize_page`). A line break counts as a space or as nothing: old
-    documents break a line inside "text/javascript" too, and nobody would quote it so."""
+    documents break a line inside "text/javascript" too, and nobody would quote it so. The bar that newer RFCs put in
+    front of each line of a note may be left out."""
     # "like this," has a comma that belongs to the answer's own sentence
     words = normalize(quote).rstrip(".,;:!? ").split(" ")
-    return re.search("[ \n]".join("\n?".join(map(re.escape, word)) for word in words), page) is not None
+    pattern = re.compile("[ \n]".join("\n?".join(map(re.escape, word)) for word in words))
+    return any(pattern.search(text) for text in (page, MARGIN_BAR.sub("", page)))
 
 
 def check_citations(answer: str, pages: Mapping[str, str]) -> CheckResult:
