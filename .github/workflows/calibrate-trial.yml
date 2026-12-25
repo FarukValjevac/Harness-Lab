@@ -32,7 +32,7 @@ jobs:
           from harness.calibrate import write_splits
           from harness.grading import Suite
           hard = Suite(Path("practice/hard"))
-          ids = "bookkeepers-sums odd-bills inspection-list own-share redirect-count email-length script-type json-encoding".split()
+          ids = "bookkeepers-sums redirect-count longest-url smallest-packet".split()
           for root in (hard.root, hard.root / "held-out"):
               for path in sorted(root.glob("*/*.*")):
                   if path.name.split(".")[0] in ids and "workspace" not in path.parts:
@@ -70,6 +70,7 @@ jobs:
                     "unknown cost" if None in costs else "", len(costs), "calls", stops, flush=True)
               if not grade.passed:
                   print(grade.detail[:600])
+                  print("\n".join("FETCH " + json.dumps(r)[:330] for r in records if task.kind == "research" and "rfc-editor" in json.dumps(r) and "tool" in r["event"]))
                   print(text)
                   print("\n".join(l[:220] for l in grade.output.splitlines() if l.startswith(("E ", "FAILED", "ERROR")))[:2500])
           for task in tasks.values():

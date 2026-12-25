@@ -65,6 +65,20 @@ new = '''
 '''
 
 [[edit]]
+file = "src/lumen/clock.py"
+old = "    return day.weekday() == SUNDAY and (day + timedelta(days=7)).month != day.month"
+new = "    return day.weekday() == SUNDAY and day.day >= 24"
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+        if slot in slots:
+'''
+new = '''
+        if slots.get(slot, reading) != reading:
+'''
+
+[[edit]]
 file = "tests/test_sharing.py"
 old = '''
 def test_equal_needs_are_served_in_alphabetical_order() -> None:
@@ -117,6 +131,17 @@ new = ""
 file = "tests/test_tariff.py"
 old = "for slot in (64, 87, 88)] == [Band.SUN, Band.SUN, Band.NIGHT]"
 new = "for slot in (70, 87, 88)] == [Band.SUN, Band.SUN, Band.NIGHT]"
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+    with pytest.raises(ValueError, match="two readings"):
+        MeterBook(members, [good, good])
+'''
+new = '''
+    with pytest.raises(ValueError, match="two readings"):
+        MeterBook(members, [good, Reading("ada", at(DAY), 0, 7)])
+'''
 
 [[edit]]
 file = "tests/test_closing.py"

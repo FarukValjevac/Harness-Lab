@@ -4,7 +4,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import pytest
 from lumen.billing import Bill, Line, round_line
+from lumen.clock import slots_in
 from lumen.flows import Flow
 from lumen.members import counted_thirds
 from lumen.metering import MeterBook, Reading
@@ -77,6 +79,24 @@ def test_sun_lasts_until_ten_on_a_sunday() -> None:
     assert {band_of(at(date(2026, 3, 15), slot)) for slot in range(40, 88)} == {Band.SUN}
 
 
+def test_the_last_sundays() -> None:
+    days = [
+        date(2024, 3, 24),
+        date(2024, 3, 31),
+        date(2027, 10, 24),
+        date(2027, 10, 31),
+        date(2026, 3, 29),
+    ]
+    assert [slots_in(day) for day in days] == [96, 92, 96, 100, 92]
+
+
+def test_a_second_reading_is_refused_even_when_it_says_the_same() -> None:
+    for used in (4, 5):
+        readings = [Reading("ada", at(DAY, 1), 0, 4), Reading("ada", at(DAY, 1), 0, used)]
+        with pytest.raises(ValueError, match="ada"):
+            MeterBook([member("ada")], readings)
+
+
 def test_the_metering_suite_notices_bug_1(tmp_path: Path) -> None:
     bug = """def _day_of(self: MeterBook, member: str, day: date) -> list[Net]:
     read = self._days.get((member, day))
@@ -104,6 +124,19 @@ def _init(self: MeterBook, members: Iterable[Member], readings: Iterable[Reading
         self._add(reading)
 
 
+def _add(self: MeterBook, reading: Reading) -> None:
+    kind = self._kinds.get(reading.member)
+    if kind is None:
+        raise ValueError(f"reading of an unknown member: {reading.member}")
+    if kind is Kind.HEARTH and reading.produced:
+        raise ValueError(f"{reading.member}: a hearth member cannot produce energy")
+    slots = self._days.setdefault((reading.member, reading.interval.day), {})
+    if reading.interval.slot in slots:
+        raise ValueError(f"{reading.member}: two readings for {reading.interval.day} slot {reading.interval.slot}")
+    slots[reading.interval.slot] = reading
+
+
+MeterBook._add = _add
 MeterBook.__init__ = _init
 """
     assert suite_notices(tmp_path, "test_metering.py", "metering", bug)
@@ -196,3 +229,44 @@ def test_the_tariff_suite_notices_bug_2(tmp_path: Path) -> None:
     return band
 """
     assert suite_notices(tmp_path, "test_tariff.py", "tariff", bug)
+
+
+def test_the_clock_suite_notices_bug_1(tmp_path: Path) -> None:
+    bug = """def _is_last_sunday(day: date) -> bool:
+    return day.weekday() == SUNDAY and day.day >= 24
+
+
+def is_short_day(day: date) -> bool:
+    return day.month == 3 and _is_last_sunday(day)
+
+
+def is_long_day(day: date) -> bool:
+    return day.month == 10 and _is_last_sunday(day)
+
+
+def slots_in(day: date) -> int:
+    if is_short_day(day):
+        return NORMAL_DAY_SLOTS - SLOTS_PER_HOUR
+    if is_long_day(day):
+        return NORMAL_DAY_SLOTS + SLOTS_PER_HOUR
+    return NORMAL_DAY_SLOTS
+"""
+    assert suite_notices(tmp_path, "test_clock.py", "clock", bug)
+
+
+def test_the_metering_suite_notices_bug_3(tmp_path: Path) -> None:
+    bug = """def _add(self: MeterBook, reading: Reading) -> None:
+    kind = self._kinds.get(reading.member)
+    if kind is None:
+        raise ValueError(f"reading of an unknown member: {reading.member}")
+    if kind is Kind.HEARTH and reading.produced:
+        raise ValueError(f"{reading.member}: a hearth member cannot produce energy")
+    slots = self._days.setdefault((reading.member, reading.interval.day), {})
+    if slots.get(reading.interval.slot, reading) != reading:
+        raise ValueError(f"{reading.member}: two readings for {reading.interval.day} slot {reading.interval.slot}")
+    slots[reading.interval.slot] = reading
+
+
+MeterBook._add = _add
+"""
+    assert suite_notices(tmp_path, "test_metering.py", "metering", bug)

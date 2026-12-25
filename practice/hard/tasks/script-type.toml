@@ -1,9 +1,0 @@
-id = "script-type"
-kind = "research"
-goal = "Which media type should a web server send with a JavaScript file, text/javascript or application/javascript? Compare what RFC 4329 (2006) and RFC 9239 (2022) say. https://www.rfc-editor.org/info/rfc4329 and https://www.rfc-editor.org/info/rfc9239 are the pages about them"
-acceptance = [
-  "one paragraph for what the older document says and one for what the newer one says, each with the deciding sentence quoted word for word and cited",
-  "a last paragraph says plainly that the two disagree, and which of them holds today and why",
-  "after it, the line before the sources reads `Holds today: RFC <number> [n]`, with the document that holds and a citation",
-  "every paragraph cites a page you fetched that says what the paragraph claims",
-]

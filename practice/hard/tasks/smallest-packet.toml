@@ -1,0 +1,9 @@
+id = "smallest-packet"
+kind = "research"
+goal = "How large a packet must every link that carries IPv6 be able to transport in one piece? Compare what RFC 1883 (1995), RFC 2460 (1998) and RFC 8200 (2017) say. https://www.rfc-editor.org/info/rfc1883, https://www.rfc-editor.org/info/rfc2460 and https://www.rfc-editor.org/info/rfc8200 are the pages about them"
+acceptance = [
+  "one paragraph for each of the documents, the oldest first, with its deciding sentence quoted word for word, the section it stands in, such as `Section 4.2`, and a citation",
+  "a last paragraph says plainly where they disagree, and which of them holds today and why",
+  "after it, the line before the sources reads `Holds today: RFC <number> [n]`, with the document that holds and a citation",
+  "every paragraph cites a page you fetched that says what the paragraph claims",
+]

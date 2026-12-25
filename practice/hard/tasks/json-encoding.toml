@@ -1,9 +1,0 @@
-id = "json-encoding"
-kind = "research"
-goal = "In which character encodings may one program send JSON to another? Compare what RFC 4627 (2006) and RFC 7159 (2014) say, and say which document holds today. https://www.rfc-editor.org/info/rfc4627 and https://www.rfc-editor.org/info/rfc7159 are the pages about them"
-acceptance = [
-  "one paragraph for what the older document says and one for what the newer one says, each with the deciding sentence quoted word for word, the section it stands in, such as `Section 4.2`, and a citation",
-  "a last paragraph says which document holds today and why, and quotes and cites what that one says",
-  "after it, the line before the sources reads `Holds today: RFC <number> [n]`, with the document that holds today and a citation",
-  "every paragraph cites a page you fetched that says what the paragraph claims",
-]
