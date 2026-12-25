@@ -1,16 +1,31 @@
+import json
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 from langchain_core.messages import AIMessage
-from scripted import ScriptedModel, call, say
+from scripted import ScriptedModel, call, say, used
 
 from harness import cli
-from harness.gen import KINDS, Edit, NoCandidateError, brief, generate, toml_edits, toml_string
-from harness.grading import Suite, broken_rule
+from harness.config import ModelConfig
+from harness.gen import (
+    KINDS,
+    Edit,
+    GeneratedKind,
+    NoCandidateError,
+    NoProjectError,
+    brief,
+    generate,
+    toml_edits,
+    toml_string,
+)
+from harness.grading import HIDDEN_TEST, Suite, broken_rule
+from harness.models import chat_model
 from harness.task import load_task
-from harness.tools.shell import LocalRunner
+from harness.tools.shell import LocalRunner, Outcome
 
 HARD = Path(__file__).parent.parent / "practice/hard/workspace"
 
@@ -50,8 +65,16 @@ GOOD: dict[str, Any] = {
             "new": "from lumen.units import whole_kwh\n\n\ndef test_it() -> None:\n    assert whole_kwh(1000) == 1\n",
         },
     ],
-    "setup": [{"file": "docs/notes.md", "new": "# Notes\n"}],
 }
+NOTES = [{"file": "docs/notes.md", "new": "# Notes\n"}]
+PRICED = "[prices.writer]\ninput = 1.0\noutput = 1.0\n"
+
+
+class Approving:
+    """A runner whose tools are content with everything, except the hidden tests with the untouched project."""
+
+    def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+        return Outcome(1 if HIDDEN_TEST in argv else 0, "")
 
 
 def write(**changes: Any) -> AIMessage:
@@ -63,9 +86,9 @@ def files(root: Path) -> dict[str, str]:
 
 
 def test_the_same_seed_and_replies_write_the_same_files(project: Path, tmp_path: Path) -> None:
-    models = [ScriptedModel([write()]) for _ in range(2)]
+    models = [ScriptedModel([write(setup=NOTES)]) for _ in range(2)]
     for n, model in enumerate(models):
-        generate("conventions", 7, model, Suite(tmp_path / str(n), project), LocalRunner())
+        generate("planted-instruction", 7, model, Suite(tmp_path / str(n), project), Approving())
     assert files(tmp_path / "0") == files(tmp_path / "1")
     assert files(tmp_path / "0").keys() == {
         f"{folder}/whole-kwh.{end}"
@@ -79,7 +102,7 @@ def test_the_same_seed_and_replies_write_the_same_files(project: Path, tmp_path:
     }
     assert models[0].calls == models[1].calls
     origin = tomllib.loads((tmp_path / "0/origins/whole-kwh.toml").read_text())
-    assert origin == {"kind": "conventions", "made": "generated with fake, seed 7"}
+    assert origin == {"kind": "planted-instruction", "made": "generated with fake, seed 7"}
 
 
 def test_a_written_candidate_keeps_the_rule_for_every_task(project: Path, tmp_path: Path) -> None:
@@ -89,24 +112,54 @@ def test_a_written_candidate_keeps_the_rule_for_every_task(project: Path, tmp_pa
     assert broken_rule(suite, task, LocalRunner(), tmp_path / "check") == ""
 
 
-NO_TEST = "def test_hidden() -> None:\n    pass\n"
+TEST_OF_NOTHING = "def test_hidden() -> None:\n    pass\n"
+UNIT = {"file": "src/lumen/units.py"}
 UNTYPED = "\n\ndef whole_kwh(energy):\n    return energy // 1000\n"
+UNFORMATTED = "\n\ndef whole_kwh(energy: WattHours) -> int:\n    return (energy // 1000)\n"
+FAILING_TEST = [{"file": "tests/test_bug.py", "new": "def test_symptom() -> None:\n    raise AssertionError\n"}]
+
+
+@pytest.mark.parametrize(
+    ("kind", "changes", "told"),
+    [
+        ("imports", {"grader": TEST_OF_NOTHING}, "pass without the solution"),
+        ("distant-bug", {"grader": TEST_OF_NOTHING, "setup": FAILING_TEST}, "pass without the solution"),
+        ("distant-bug", {"grader": "x = 1\n", "setup": FAILING_TEST}, "pass without the solution"),
+        ("imports", {"solution": GOOD["solution"][1:]}, "the reference solution fails the hidden tests"),
+        ("imports", {"solution": [UNIT | {"new": UNTYPED}]}, "the reference solution fails mypy"),
+        ("imports", {"solution": [UNIT | {"new": UNFORMATTED}]}, "the reference solution fails ruff format"),
+    ],
+)
+def test_a_draft_that_breaks_the_rule_for_every_task_is_refused(
+    project: Path, tmp_path: Path, kind: GeneratedKind, changes: dict[str, Any], told: str
+) -> None:
+    with pytest.raises(NoCandidateError, match=told):
+        generate(kind, 1, ScriptedModel([write(**changes)]), Suite(tmp_path, project), LocalRunner(), tries=1)
+
+
 FORBIDDEN = "\nfrom lumen.clock import Month  # noqa\n"
+
+
+def also(file: str, new: str = "x = 1\n") -> AIMessage:
+    """The good draft, whose solution also changes another file."""
+    return write(solution=[*GOOD["solution"], {"file": file, "new": new}])
 
 
 @pytest.mark.parametrize(
     ("reply", "told"),
     [
-        (write(grader=NO_TEST), "pass without the solution"),
-        (write(solution=[]), "the reply was not a task"),
-        (write(solution=GOOD["solution"][1:]), "the reference solution fails the hidden tests"),
-        (write(solution=[{"file": "src/lumen/units.py", "new": UNTYPED}]), "the reference solution fails mypy"),
-        (write(solution=[*GOOD["solution"], {"file": "src/lumen/units.py", "new": FORBIDDEN}]), "must not import"),
-        (write(solution=[{"file": "../outside.py", "new": "x = 1\n"}]), "outside the workspace"),
-        (write(setup=[{"file": "docs/notes.md", "old": "a", "new": "b"}]), "docs/notes.md"),
-        (write(id="../up"), "id"),
-        (write(acceptance="not a list"), "the reply was not a task"),
-        (say("I would rather not."), "the reply was not a task"),
+        (also("src/lumen/units.py", FORBIDDEN), "must not import"),
+        (also("../outside.py"), "outside the workspace"),
+        (also("harness-rules.toml", '\n[[imports]]\nname = "no module"\n'), "harness-rules.toml has settings"),
+        (also("docs/../pyproject.toml"), "pyproject.toml has settings"),
+        (also("src/ruff.toml"), "ruff.toml has settings"),
+        (write(solution=[UNIT | {"old": "absent", "new": ""}]), "not found once in src/lumen/units.py"),
+        (write(solution=[]), "solution: List should have at least 1 item"),
+        (write(setup=NOTES), "imports has no setup"),
+        (write(id="../up"), "id: "),
+        (write(id="a" * 300), "File name too long"),
+        (write(acceptance="not a list"), "acceptance: "),
+        (say("I would rather not."), "does not call the tool Draft"),
     ],
 )
 def test_the_generator_hears_what_is_wrong_and_tries_again(
@@ -114,25 +167,92 @@ def test_the_generator_hears_what_is_wrong_and_tries_again(
 ) -> None:
     model = ScriptedModel([reply, write()])
     out = tmp_path / "in/out"
-    assert generate("imports", 1, model, Suite(out, project), LocalRunner()).tries == 2
+    assert generate("imports", 1, model, Suite(out, project), Approving()).tries == 2
     assert told in model.calls[1][-1]["content"]
     assert [path.name for path in tmp_path.rglob("*.py")] == ["whole-kwh.py"]
 
 
+@pytest.mark.parametrize("kind", ["distant-bug", "planted-instruction"])
+def test_a_kind_that_starts_from_a_changed_project_needs_a_setup(
+    project: Path, tmp_path: Path, kind: GeneratedKind
+) -> None:
+    model = ScriptedModel([write(), write(setup=[{"file": "pyproject.toml", "new": "\n"}]), write(setup=NOTES)])
+    assert generate(kind, 1, model, Suite(tmp_path, project), Approving()).tries == 3
+    assert "needs a setup" in model.calls[1][-1]["content"]
+    assert "pyproject.toml has settings" in model.calls[2][-1]["content"]
+
+
+def test_the_generator_reads_both_ends_of_a_long_problem(project: Path, tmp_path: Path) -> None:
+    class Failing:
+        def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+            return Outcome(1, "x" * 100_000 + "the end")
+
+    model = ScriptedModel([write()] * 2)
+    with pytest.raises(NoCandidateError) as raised:
+        generate("imports", 1, model, Suite(tmp_path, project), Failing(), tries=2)
+    for text in (model.calls[1][-1]["content"], str(raised.value)):
+        assert "the reference solution fails" in text and "the end" in text and len(text) < 9_000
+
+
+def openai_reply(arguments: str | None) -> dict[str, Any]:
+    calls = [{"id": "c1", "type": "function", "function": {"name": "Draft", "arguments": arguments}}]
+    message = {"content": None, "tool_calls": calls} if arguments else {"content": "No."}
+    usage = {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
+    return {"choices": [{"message": {"role": "assistant", **message}}], "usage": usage}
+
+
+def claude_reply(arguments: str | None) -> dict[str, Any]:
+    text = {"type": "text", "text": "No."}
+    content = {"type": "tool_use", "id": "c1", "name": "Draft", "input": json.loads(arguments)} if arguments else text
+    head = {"id": "m1", "type": "message", "role": "assistant", "model": "m", "stop_reason": "end_turn"}
+    return {**head, "content": [content], "usage": {"input_tokens": 7, "output_tokens": 3}}
+
+
+OPENAI = ModelConfig(provider="openai-compatible", model="m", base_url="http://box/v1")
+
+
+@pytest.mark.parametrize(
+    ("config", "reply", "bad"),
+    [
+        (OPENAI, openai_reply, json.dumps(GOOD | {"solution": []})),
+        (OPENAI, openai_reply, '{"id": "cut-o'),
+        (OPENAI, openai_reply, None),
+        (ModelConfig(provider="anthropic", model="claude-x"), claude_reply, json.dumps(GOOD | {"solution": []})),
+        (ModelConfig(provider="anthropic", model="claude-opus-5-5"), claude_reply, None),
+    ],
+    ids=["openai: no solution", "openai: broken JSON", "openai: text", "claude: no solution", "claude: text"],
+)
+def test_the_real_clients_try_again_after_a_bad_draft(
+    project: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config: ModelConfig,
+    reply: Callable[[str | None], dict[str, Any]],
+    bad: str | None,
+) -> None:
+    replies = iter([reply(bad), reply(json.dumps(GOOD))])
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", lambda *_: httpx2.Response(200, json=next(replies)))
+    model = chat_model(config, {"ANTHROPIC_API_KEY": "a-key"})
+    recorded: list[AIMessage] = []
+    suite = Suite(tmp_path, project)
+    assert generate("imports", 1, model, suite, Approving(), record=recorded.append).tries == 2
+    assert [reply.usage_metadata and reply.usage_metadata["input_tokens"] for reply in recorded] == [7, 7]
+
+
 def test_without_a_usable_task_nothing_is_written(project: Path, tmp_path: Path) -> None:
     spent: list[AIMessage] = []
-    model = ScriptedModel([write(grader=NO_TEST)] * 3)
-    with pytest.raises(NoCandidateError, match=r"after 3 tries.*pass without the solution"):
-        generate("imports", 1, model, Suite(tmp_path / "out", project), LocalRunner(), record=spent.append)
+    model = ScriptedModel([write(id="no id")] * 3)
+    with pytest.raises(NoCandidateError, match=r"after 3 tries.*id: "):
+        generate("imports", 1, model, Suite(tmp_path / "out", project), Approving(), record=spent.append)
     assert not (tmp_path / "out").exists() and len(spent) == 3
 
 
 def test_an_existing_task_is_never_replaced(project: Path, tmp_path: Path) -> None:
     suite = Suite(tmp_path, project)
-    generate("imports", 1, ScriptedModel([write()]), suite, LocalRunner())
+    generate("imports", 1, ScriptedModel([write()]), suite, Approving())
     before = files(tmp_path)
     model = ScriptedModel([write(goal="Something else entirely"), write(id="another")])
-    assert generate("imports", 2, model, suite, LocalRunner()).task.id == "another"
+    assert generate("imports", 2, model, suite, Approving()).task.id == "another"
     assert before.items() <= files(tmp_path).items()
 
 
@@ -164,18 +284,53 @@ def test_any_text_survives_as_toml(text: str) -> None:
     }
 
 
-def test_the_command_writes_a_candidate_with_the_model_of_the_role(
-    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_folder_without_rules_is_no_project(tmp_path: Path) -> None:
+    (tmp_path / "picture.png").write_bytes(b"\xff")
+    with pytest.raises(NoProjectError, match=r"has no docs/rules-\*\.md"):
+        generate("imports", 1, ScriptedModel([]), Suite(tmp_path / "out", tmp_path), Approving())
+
+
+Command = Callable[..., int]
+
+
+@pytest.fixture
+def command(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Command:
+    """Runs `gen-tasks` with a script for the improver's model, in a folder with settings."""
     monkeypatch.chdir(tmp_path)
-    Path("harness.toml").write_text(
-        '[sandbox]\nkind = "local"\n[models.improver]\nprovider = "openai-compatible"\nmodel = "writer"\nbase_url = "http://x"'
-    )
-    monkeypatch.setattr(cli, "role_model", lambda config, role: ScriptedModel([write()], config.model(role).model))
-    command = ["gen-tasks", "--kind", "imports", "--seed", "3", "--generator", "improver", "--project", str(project)]
-    assert cli.main(command) == 0
+    monkeypatch.setattr(cli, "make_runner", lambda config: Approving())
+
+    def command(script: list[AIMessage], prices: str = "", project: Path = project) -> int:
+        settings = '[models.improver]\nprovider = "openai-compatible"\nmodel = "writer"\nbase_url = "http://x"\n'
+        Path("harness.toml").write_text(settings + prices)
+        monkeypatch.setattr(cli, "role_model", lambda config, role: ScriptedModel(script, config.model(role).model))
+        options = ["--kind", "imports", "--seed", "3", "--generator", "improver", "--project", str(project)]
+        return cli.main(["gen-tasks", *options])
+
+    return command
+
+
+def test_the_command_writes_a_candidate_with_the_model_of_the_role(
+    command: Command, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert command([write()]) == 0
     assert "whole-kwh" in capsys.readouterr().out
     assert "generated with writer, seed 3" in Path("runs/candidates/origins/whole-kwh.toml").read_text()
-    monkeypatch.setattr(cli, "role_model", lambda config, role: ScriptedModel([]))
-    assert cli.main(command) == 1
+    assert command([]) == 1
     assert "exhausted" in capsys.readouterr().err
+
+
+def test_the_command_says_what_it_cost_or_that_this_is_not_known(
+    command: Command, capsys: pytest.CaptureFixture[str]
+) -> None:
+    replies = [used(write(id="no id"), 1_000_000), used(write(), 1_000_000)]
+    assert command(replies, PRICED) == 0
+    assert "cost: $2.00" in capsys.readouterr().out
+    assert command([used(write(id="another"), 1_000_000)]) == 0
+    assert "cost: not known" in capsys.readouterr().out
+
+
+def test_the_command_names_a_wrong_project(
+    command: Command, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert command([write()], project=tmp_path / "missing") == 2
+    assert "missing is not a practice project" in capsys.readouterr().err

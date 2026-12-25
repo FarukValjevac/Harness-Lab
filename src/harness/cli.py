@@ -16,7 +16,7 @@ from harness import __version__
 from harness.config import CONFIG_FILE, Config, Part, Role, load_config
 from harness.cost import Spending
 from harness.evals import EvalStopped, Outcome, eval_dir, load_configs, run_eval, write_results
-from harness.gen import KINDS, GeneratedKind, NoCandidateError, generate
+from harness.gen import KINDS, GeneratedKind, NoCandidateError, NoProjectError, generate
 from harness.grading import Suite, load_suite
 from harness.job import Job, run_job
 from harness.lessons import accept_lessons, analyse, failures_markdown, proposals
@@ -341,14 +341,16 @@ def gen_task(kind: GeneratedKind, seed: int, role: Role, project: Path, out: Pat
             make_runner(config.sandbox),
             record=lambda reply: spending.record(model, reply),
         )
-    except MissingKeyError as exc:
+    except (MissingKeyError, NoProjectError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except (NoCandidateError, ModelError, SandboxError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     finally:
-        if spending.dollars:
+        if spending.dollars is None:
+            print("cost: not known (is the model in [prices] of harness.toml?)")
+        elif spending.dollars:
             print(f"cost: ${spending.dollars:.2f}")
     print(f"{candidate.task.id}: {candidate.task.goal}")
     print(f"written to {out} on try {candidate.tries}")

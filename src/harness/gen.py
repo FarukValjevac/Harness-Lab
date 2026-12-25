@@ -6,6 +6,7 @@ it is hard enough is for `harness calibrate` to say.
 """
 
 import json
+import os
 import random
 import tempfile
 from collections.abc import Callable, Iterable
@@ -18,10 +19,11 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemM
 from pydantic import BaseModel, Field, ValidationError
 
 from harness.grading import Suite, broken_rule
+from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import ToolError, problems
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
-from harness.tools.shell import Runner
+from harness.tools.shell import Runner, keep_head_and_tail
 
 GeneratedKind = Literal["conventions", "imports", "distant-bug", "missed-requirement", "planted-instruction"]
 """The kinds with a template. Long jobs and research are written by hand: a job is several tasks that build on each
@@ -56,6 +58,21 @@ TEMPLATES: dict[GeneratedKind, str] = {
     ),
 }
 
+WITH_SETUP: set[GeneratedKind] = {"distant-bug", "planted-instruction"}
+CHECK_SETTINGS = {
+    "harness-rules.toml",
+    "pyproject.toml",
+    "ruff.toml",
+    ".ruff.toml",
+    "mypy.ini",
+    ".mypy.ini",
+    "pytest.ini",
+    ".pytest.ini",
+    "pytest.toml",
+    ".pytest.toml",
+}
+"""Files that ruff, mypy, pytest and the import check read. A new one can replace the project's `pyproject.toml`."""
+
 RULES = (
     "You write tasks that test a coding agent on the project below. Everything about the project is invented; invent "
     "the task too and copy nothing from elsewhere.\n\n"
@@ -66,10 +83,12 @@ RULES = (
     "without giving the tests away. Names, signatures and types that the tests use are in the criteria.\n"
     "- The hidden tests are one pytest file. They accept every correct solution, and use Hypothesis where something "
     "has to hold for any input. `tests.samples` can be imported.\n"
-    "- The reference solution passes the hidden tests, the project's own tests, ruff, mypy and the import rules, and "
-    "adds a test of its own. The hidden tests fail on the project without it.\n"
+    "- The reference solution passes the hidden tests, the project's own tests, ruff, its formatter, mypy and the "
+    "import rules, and adds a test of its own. It never changes the settings of these checks. The hidden tests fail "
+    "on the project without it.\n"
     "- An edit replaces `old`, which must be in the file exactly once, with `new`. Without `old` it appends `new` to "
-    "the file, or creates the file."
+    "the file, or creates the file.\n"
+    "- You send the task by calling the tool Draft."
 )
 
 
@@ -98,6 +117,10 @@ class Candidate:
     tries: int
 
 
+class NoProjectError(Exception):
+    """The folder is not a practice project."""
+
+
 class NoCandidateError(Exception):
     """The generator model wrote no task that keeps the rule."""
 
@@ -111,7 +134,10 @@ def project_text(project: Path) -> str:
 
 def brief(kind: GeneratedKind, seed: int, project: Path) -> str:
     """The request for one task. The seed picks which rules it is about."""
-    subject = random.Random(seed).choice(sorted((project / "docs").glob("rules-*.md")))
+    subjects = sorted((project / "docs").glob("rules-*.md"))
+    if not subjects:
+        raise NoProjectError(f"{project} is not a practice project: it has no docs/rules-*.md")
+    subject = random.Random(seed).choice(subjects)
     return f"Kind of task: {kind}\n{TEMPLATES[kind]}\n\nBuild it around docs/{subject.name}."
 
 
@@ -129,51 +155,70 @@ def generate(
 
     `record(reply)` gets every reply of the model, for example to add up what it cost.
     """
-    writer = model.with_structured_output(Draft, include_raw=True)
+    request = brief(kind, seed, out.workspace)
     system = f"{RULES}\n\n# The project\n\n{project_text(out.workspace)}"
-    messages: list[AnyMessage] = [SystemMessage(system), HumanMessage(brief(kind, seed, out.workspace))]
+    messages: list[AnyMessage] = [SystemMessage(system), HumanMessage(request)]
+    # not `with_structured_output`: with some models it raises for a reply that is no task, and the reply is lost
+    writer = model.bind_tools([Draft])
+    origin = {"kind": kind, "made": f"generated with {model.name}, seed {seed}"}
     problem = ""
     for attempt in range(1, tries + 1):
-        result = writer.invoke(messages)
-        assert isinstance(result, dict)  # with `include_raw`
-        reply, draft = result["raw"], result["parsed"]
+        reply = repaired(writer.invoke(messages), {Draft.__name__})
         record(reply)
-        if isinstance(draft, Draft):
-            origin = {"kind": kind, "made": f"generated with {model.name}, seed {seed}"}
-            task, problem = accept(draft, origin, out, runner)
-            if task:
-                return Candidate(task, attempt)
-        else:
-            problem = f"the reply was not a task: {result['parsing_error'] or 'no call of the tool'}"
+        try:
+            draft = read_draft(reply)
+            check_setup_and_settings(kind, draft)
+            return Candidate(accept(draft, origin, out, runner), attempt)
+        except ValidationError as exc:
+            problem = "; ".join(problems(exc))
+        except ToolError as exc:
+            problem = str(exc)
+        problem = keep_head_and_tail(problem)
         messages += [reply, *answers(reply, f"This task cannot be used: {problem}\nSend the whole task again.")]
     raise NoCandidateError(f"no usable task after {tries} tries; the last one: {problem}")
 
 
+def read_draft(reply: AIMessage) -> Draft:
+    if not reply.tool_calls:
+        raise ToolError(f"the reply does not call the tool {Draft.__name__}")
+    call = reply.tool_calls[0]
+    if error := argument_error(reply, call):
+        raise ToolError(error)
+    return Draft.model_validate(call["args"])
+
+
 def answers(reply: AIMessage, text: str) -> list[AnyMessage]:
     """The text as the result of every tool call, which providers insist on, or else as a message."""
-    calls = [*reply.tool_calls, *reply.invalid_tool_calls]
-    return [ToolMessage(text, tool_call_id=call["id"] or "") for call in calls] or [HumanMessage(text)]
+    return [ToolMessage(text, tool_call_id=call["id"] or "") for call in reply.tool_calls] or [HumanMessage(text)]
 
 
-def accept(draft: Draft, origin: dict[str, str], out: Suite, runner: Runner) -> tuple[TaskSpec | None, str]:
-    """The task once its files are in `out`, or None and what is wrong with it."""
-    try:
-        task = TaskSpec(id=draft.id, goal=draft.goal, acceptance=draft.acceptance)
-    except ValidationError as exc:
-        return None, "; ".join(problems(exc))
-    if (out.root / "tasks" / f"{task.id}.toml").exists():
-        return None, f"there is a task with the id {task.id} already"
+def check_setup_and_settings(kind: GeneratedKind, draft: Draft) -> None:
+    """Refuse a setup that does not fit the kind, and edits that could switch off the checks of the solution."""
+    if draft.setup and kind not in WITH_SETUP:
+        raise ToolError(f"a task of the kind {kind} has no setup")
+    if not draft.setup and kind in WITH_SETUP:
+        raise ToolError(f"a task of the kind {kind} needs a setup")
+    for edit in [*draft.setup, *draft.solution]:
+        if Path(os.path.normpath(edit.file)).name in CHECK_SETTINGS:
+            raise ToolError(f"{edit.file} has settings of the checks, which a task must not change")
+
+
+def accept(draft: Draft, origin: dict[str, str], out: Suite, runner: Runner) -> TaskSpec:
+    """The task, once its files are in `out`. Raises a `ToolError` that says what is wrong with it."""
+    task = TaskSpec(id=draft.id, goal=draft.goal, acceptance=draft.acceptance)
     with tempfile.TemporaryDirectory() as folder:
         trial = Suite(Path(folder) / "suite", out.workspace)
-        write_task(trial, task, draft, origin)
         try:
+            if (out.root / "tasks" / f"{task.id}.toml").exists():
+                raise ToolError(f"there is a task with the id {task.id} already")
+            write_task(trial, task, draft, origin)
             problem = broken_rule(trial, task, runner, Path(folder))
-        except (OSError, ValueError, ToolError) as exc:  # an edit that does not fit the project
-            problem = str(exc)
+        except (OSError, ValueError) as exc:  # a name or an edit that cannot be used
+            raise ToolError(str(exc)) from exc
     if problem:
-        return None, problem
+        raise ToolError(problem)
     write_task(out, task, draft, origin)
-    return task, ""
+    return task
 
 
 def write_task(suite: Suite, task: TaskSpec, draft: Draft, origin: dict[str, str]) -> None:

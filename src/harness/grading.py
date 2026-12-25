@@ -10,7 +10,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from harness.checks import standard_checks
+from harness.checks import CommandCheck, standard_checks
 from harness.parts.citations import SOURCE_LINE, check_citations, clean_url
 from harness.task import TaskSpec, load_task
 from harness.tools.files import SKIP_DIRS, Workspace
@@ -18,6 +18,8 @@ from harness.tools.shell import Runner
 from harness.tools.web import PageCache, web_tools
 
 HIDDEN_TEST = "tests/test_zz_hidden_grader.py"
+NO_TESTS_RAN = 5
+"""pytest's exit code for a file without tests, or where all are skipped: it cannot fail anybody."""
 
 
 @dataclass(frozen=True)
@@ -98,12 +100,14 @@ def clear_hidden_test(workspace: Path) -> Path:
     return hidden
 
 
-def grade_code(suite: Suite, task: TaskSpec, workspace: Path, runner: Runner) -> Grade:
+def grade_code(suite: Suite, task: TaskSpec, workspace: Path, runner: Runner, *, hidden_only: bool = False) -> Grade:
+    """Run the hidden tests with the workspace's own, or alone."""
+    only = [HIDDEN_TEST] if hidden_only else []
     test = suite.grader(task.id, ".py").read_bytes()
     try:
         clear_hidden_test(workspace).write_bytes(test)
         try:
-            outcome = runner.run(["pytest", "-q", "--no-header", "-p", "no:cacheprovider"], workspace, 300)
+            outcome = runner.run(["pytest", "-q", "--no-header", "-p", "no:cacheprovider", *only], workspace, 300)
         finally:
             clear_hidden_test(workspace)
     except OSError as exc:
@@ -111,21 +115,25 @@ def grade_code(suite: Suite, task: TaskSpec, workspace: Path, runner: Runner) ->
     if outcome.timed_out:
         return Grade(False, "tests timed out")
     summary = outcome.output.strip().splitlines()[-1:] or ["no output"]
-    return Grade(outcome.exit_code == 0, summary[0], outcome.output)
+    no_failure = {0, NO_TESTS_RAN} if hidden_only else {0}
+    return Grade(outcome.exit_code in no_failure, summary[0], outcome.output)
 
 
 def broken_rule(suite: Suite, task: TaskSpec, runner: Runner, scratch: Path) -> str:
     """How a code task breaks the rule for all of them, or "": the reference solution passes the hidden tests and the
-    project's checks, and the untouched project fails the hidden tests."""
-    if grade_code(suite, task, fresh_copy(suite, scratch / "untouched", task), runner).passed:
+    project's checks, and the untouched project fails the hidden tests, whatever its own tests say."""
+    untouched = grade_code(suite, task, fresh_copy(suite, scratch / "untouched", task), runner, hidden_only=True)
+    if untouched.passed:
         return "the hidden tests pass without the solution"
     solved = fresh_copy(suite, scratch / "solved", task)
     apply_edits(solved, suite.solution(task.id))
     grade = grade_code(suite, task, solved, runner)
     if not grade.passed:
         return f"the reference solution fails the hidden tests or the project's own: {grade.detail}\n{grade.output}"
-    checks = (check.run() for check in standard_checks(["ruff", "mypy", "imports"], Workspace(solved), runner))
-    return "\n".join(f"the reference solution fails {c.name}: {c.report}" for c in checks if not c.ok)
+    ws = Workspace(solved)
+    formatted = CommandCheck("ruff format", ["ruff", "format", "--diff", "."], ws, runner)
+    results = [check.run() for check in [*standard_checks(["ruff", "mypy", "imports"], ws, runner), formatted]]
+    return "\n".join(f"the reference solution fails {r.name}: {r.report}" for r in results if not r.ok)
 
 
 def grade_research(suite: Suite, task: TaskSpec, answer: str, fetch: PageCache | None = None) -> Grade:
