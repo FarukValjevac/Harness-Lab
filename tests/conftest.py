@@ -12,7 +12,9 @@ from harness.job import Job
 from harness.repo import git
 from harness.task import TaskSpec
 
-for name in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"):
+LANGSMITH = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2")
+LANGFUSE = ("LANGFUSE_SECRET_KEY", "LANGFUSE_PROJECT_ID", "LANGFUSE_BASE_URL")
+for name in (*LANGSMITH, *LANGFUSE):
     os.environ.pop(name, None)  # no test sends its runs anywhere
 
 

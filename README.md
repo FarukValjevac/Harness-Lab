@@ -122,6 +122,29 @@ HARNESS_PROVIDER=openrouter HARNESS_MODEL=<model id> OPENROUTER_API_KEY=... uv r
 
 Providers, roles, context windows and rate limits: [docs/MODELS.md](docs/MODELS.md).
 
+## Tracing to Langfuse
+
+Optional, and off unless you set both keys. Every trace stays in `runs/` as before; [Langfuse](https://langfuse.com)
+gets a copy once a run is over:
+
+```sh
+export LANGFUSE_SECRET_KEY=...   # the secret key of an API key
+export LANGFUSE_PROJECT_ID=...   # the ID of the project the traces go to
+export LANGFUSE_BASE_URL=https://us.cloud.langfuse.com   # only for another region or your own server
+```
+
+Without `LANGFUSE_BASE_URL`, traces go to `https://cloud.langfuse.com`, the EU region. The address must be https, or
+http on your own machine.
+
+- `harness run` sends its trace at the end, with one Langfuse session for each task. `harness eval` and
+  `harness calibrate` send each run as it finishes, as a session of its own. A job
+  that you stop with Ctrl-C, or an eval's run that did not finish, is not sent.
+- Each session has the name of the run, the configuration (in an eval) and the harness version as tags.
+- It contains what the trace has from the start of the task: the goal, the system prompt, the model's answers, every
+  tool call with its arguments and output (so text from your workspace), checks, reviews, tokens and costs. Tokens and
+  keys are removed as in the trace itself.
+- If an upload fails, a line on stderr says so, and the run and its result stay as they are.
+
 ## Results
 
 **WIP (work in progress):** the final results are still to come. The table below is from an early, small run, and later
@@ -157,6 +180,7 @@ The ablations (one part switched off at a time), what the runs show and what the
 - Files and pages can contain instructions planted for the agent. The optional part `Screener` has a second model read tool results first and warns the agent; it can miss some ([how it works](docs/HARNESS.md#untrusted-text)).
 - Traces never contain tokens or keys.
 - LangChain uploads every run to LangSmith, including the task and the workspace text the agent reads, when LangSmith tracing is switched on in the environment (such as `LANGSMITH_TRACING=true`). The harness's removal of tokens and keys covers only its own traces, not these uploads. Leave those variables unset to keep runs on your machine.
+- With the Langfuse keys set, every finished trace, including text from the workspace, is sent to Langfuse ([what exactly](#tracing-to-langfuse)). Without them nothing is.
 - With a hosted provider, everything the agent sends leaves your machine: the task, the files it reads and command output. Some free tiers may use that data to train their models. Use hosted providers only for code you are allowed to share, and check the provider's terms.
 
 `sandbox.kind = "local"` runs commands directly on your machine without isolation. Only use it with models you trust.

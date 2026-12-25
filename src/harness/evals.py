@@ -24,6 +24,7 @@ from harness.dispatch import dispatch
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
 from harness.job import Job, research_heading, run_job
 from harness.judge import SCORES, judge
+from harness.langfuse import connect
 from harness.parts.tools import SandboxError, problems
 from harness.results import UNGRADED, Outcome
 from harness.task import TaskSpec
@@ -218,6 +219,7 @@ def run_eval(
     outcomes = [] if outcomes is None else outcomes
     runs = [(c, task, n) for c in configs for task in suite.tasks(tasks) for n in range(1, repeat + 1)]
     finished: dict[int, Outcome] = {}
+    langfuse = connect()
     saving, stopped = threading.Lock(), False
 
     def work(index: int) -> None:
@@ -235,6 +237,9 @@ def run_eval(
             # saved after every run, so stopping the eval keeps everything finished so far
             (out / "results.json").write_text(json.dumps([asdict(o) for o in outcomes], indent=1))
             progress(outcome)
+        if langfuse:  # after it is saved, so a stop while sending loses no result
+            tags = [out.name, eval_config.name]
+            langfuse.send(run_dir / "trace.jsonl", tags, session="/".join([*tags, run_dir.name]))
 
     def interrupt() -> None:
         nonlocal stopped

@@ -41,6 +41,7 @@ Read these before you plan or change anything; open the others when the work tou
   keeps its last step, and the harness's own git.
 - `src/harness/trace.py`, `evals.py`, `results.py`, `grading.py`, `lessons.py`: traces, eval runner, measures and
   results files, hidden graders, lessons.
+- `src/harness/langfuse.py`: sends finished traces to Langfuse when its keys are set; nothing goes there otherwise.
 - `src/harness/judge.py`: a model that grades research answers against a reference; its grade never decides a pass.
 - `src/harness/dispatch.py`: runs eval tasks on several workers at once.
 - `src/harness/gen.py`, `calibrate.py`: a template per kind of hard task, from which a model writes candidates, and the

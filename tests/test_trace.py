@@ -1,9 +1,13 @@
 from pathlib import Path
 
+import httpx
+import pytest
 from scripted import ScriptedModel, call, say
 
 from harness.agent import run_agent
+from harness.cli import main
 from harness.config import Config, ModelConfig
+from harness.langfuse import connect
 from harness.tools.files import Workspace, file_tools
 from harness.trace import (
     Tracer,
@@ -136,3 +140,19 @@ def test_summarize_trace_matches_html_header() -> None:
     page = render_html(records, "t", summary=summary)
     for part in summary.parts():
         assert f"<span>{part}</span>" in page
+
+
+def test_without_langfuse_keys_nothing_is_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sent: list[httpx.Request] = []
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda _, request: sent.append(request))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("harness.models.chat_model", lambda *_: ScriptedModel([say("done")]))
+    (tmp_path / "ws").mkdir()
+    (tmp_path / "harness.toml").write_text('[harness]\nparts = ["Budget"]\n')
+    (tmp_path / "task.toml").write_text('id = "one"\ngoal = "Create a file"\nacceptance = ["it exists"]\n')
+    assert main(["run", "ws", "--task", "task.toml"]) == 0
+    assert connect() is None and not sent and capsys.readouterr().err == ""
+    [trace] = tmp_path.glob("runs/*/trace.jsonl")
+    assert [r["event"] for r in read_trace(trace)] == ["run", "feature", "start", "model", "stop"]
