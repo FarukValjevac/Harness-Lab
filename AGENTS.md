@@ -42,7 +42,8 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/trace.py`, `evals.py`, `results.py`, `grading.py`, `lessons.py`: traces, eval runner, measures and
   results files, hidden graders, lessons.
 - `src/harness/dispatch.py`: runs eval tasks on several workers at once.
-- `src/harness/gen.py`: a template per kind of hard task, from which a model writes candidates.
+- `src/harness/gen.py`, `calibrate.py`: a template per kind of hard task, from which a model writes candidates, and the
+  rule by which they join the hard tasks.
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,
   a chat model per role, the providers' clients, what each call cost, commands.
 - `practice/easy/`: the eval suite, v1's tasks: `workspace/` project, `tasks/`, hidden `graders/`, reference

@@ -61,4 +61,8 @@ The maintainer still reads the project through by hand before the first task is 
 Not made yet. `harness gen-tasks --seed N --kind K` lets a model write candidates: the seed picks which rules a task is
 about, the templates are in `src/harness/gen.py`, and each task's file in `origins/` records its kind, model and seed. The
 same seed gives the same request, but a real model may answer it differently each time. This file will say how each set was
-made, how it was calibrated and who reviewed it.
+made and who reviewed it.
+
+`harness calibrate` lets a model without the harness try each candidate several times. Only a candidate that it fails in
+most runs joins the hard tasks; runs that a limit or a crash ended are not counted as failures. The outcome of every
+candidate, admitted or not, is added to a table here.

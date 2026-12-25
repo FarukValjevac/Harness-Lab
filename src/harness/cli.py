@@ -5,6 +5,7 @@ import contextlib
 import os
 import signal
 import sys
+import tempfile
 import traceback
 from collections.abc import Collection, Sequence
 from pathlib import Path
@@ -16,6 +17,7 @@ from langchain_core.tools import tool
 from pydantic import ValidationError
 
 from harness import __version__
+from harness.calibrate import Calibration, Place, settle, unusable
 from harness.config import CONFIG_FILE, Config, Part, Role, load_config
 from harness.cost import Spending
 from harness.evals import EvalStopped, eval_dir, load_configs, run_eval
@@ -27,7 +29,7 @@ from harness.models import MissingKeyError, role_model, session_models
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import SandboxError, ToolError, problems
 from harness.repo import STATE_DIR, JobError, NotDiscardedError
-from harness.results import Outcome, write_results
+from harness.results import Outcome, total, write_results
 from harness.task import SpecError, load_task
 from harness.tools.shell import STOP_SIGNALS, make_runner, stopped_once
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
@@ -37,6 +39,12 @@ from harness.versions import FIRST, diff, load_version, version_in_use, version_
 def at_least_one(value: str) -> int:
     if (number := int(value)) < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def at_least_two(value: str) -> int:
+    if (number := int(value)) < 2:
+        raise argparse.ArgumentTypeError("must be at least 2: one run can be luck")
     return number
 
 
@@ -79,6 +87,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gen.add_argument("--project", type=Path, default=Path("practice/hard/workspace"), help="the practice project")
     gen.add_argument("--out", type=Path, default=Path("runs/candidates"), help="where the candidate is written")
+    cal = commands.add_parser("calibrate", help="admit the candidates that a model without the harness mostly fails")
+    cal.add_argument("--candidates", type=Path, default=Path("runs/candidates"), help="where gen-tasks wrote them")
+    cal.add_argument("--tasks", default="", help="comma-separated task ids (default: all candidates)")
+    cal.add_argument("--split", choices=get_args(Place), default="eval", help="where admitted tasks go (default: eval)")
+    cal.add_argument("--repeat", type=at_least_two, default=3, help="runs per task (default: 3)")
+    cal.add_argument("--workers", type=at_least_one, default=1, help="runs at the same time (default: 1)")
+    cal.add_argument("--hard", type=Path, default=Path("practice/hard"), help="the suite they join")
+    cal.add_argument("--data", type=Path, default=Path("DATA.md"), help="the file that records the outcome")
+    cal.add_argument("--configs", type=Path, default=Path("evals.toml"), help='the file with the configuration "bare"')
+    cal.add_argument("--runs", type=Path, default=Path("runs"))
     lessons = commands.add_parser("lessons", help="summarise failures in traces and propose rules for AGENTS.md")
     lessons.add_argument("runs", type=Path, nargs="?", default=Path("runs"), help="directory with traces")
     lessons.add_argument("--workspace", type=Path, help="workspace whose AGENTS.md may receive accepted rules")
@@ -293,10 +311,16 @@ def ping() -> int:
     return 1 if failed else 0
 
 
-def evaluate(args: argparse.Namespace) -> int:
-    def split(value: str) -> list[str] | None:
-        return [v.strip() for v in value.split(",") if v.strip()] or None
+def names_in(value: str) -> list[str] | None:
+    return [v.strip() for v in value.split(",") if v.strip()] or None
 
+
+def show_run(o: Outcome) -> None:
+    mark = "✓" if o.passed else "✗"
+    print(f"  {mark} {o.config:<12} {o.task:<20} {o.steps:>3} steps {o.seconds:>6.0f}s  {o.detail}")
+
+
+def evaluate(args: argparse.Namespace) -> int:
     suite_path = args.suite or Path("practice/hard" if args.split else "practice/easy")
     paths = (suite_path, args.configs, args.runs, args.results)
     if (config := settings()) is None or any(in_a_job(path) for path in paths):
@@ -307,12 +331,12 @@ def evaluate(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     try:
-        configs = load_configs(args.configs, config.harness, split(args.only))
+        configs = load_configs(args.configs, config.harness, names_in(args.only))
     except (OSError, ValueError) as exc:
         print_invalid(args.configs, exc)
         return 2
     try:
-        tasks = suite.splits().get(args.split, []) if args.split else split(args.tasks)
+        tasks = suite.splits().get(args.split, []) if args.split else names_in(args.tasks)
     except (OSError, ValueError) as exc:
         print_invalid(suite.root / "splits.toml", exc)
         return 2
@@ -325,10 +349,6 @@ def evaluate(args: argparse.Namespace) -> int:
     meta = run_meta(config, version_in_use(config, suite.workspace)) | ({"split": args.split} if args.split else {})
     out = eval_dir(args.runs, config.model().model)
     print(f"{len(configs)} configs × {len(suite.tasks(tasks))} tasks × {args.repeat} · traces in {out}")
-
-    def progress(o: Outcome) -> None:
-        mark = "✓" if o.passed else "✗"
-        print(f"  {mark} {o.config:<12} {o.task:<20} {o.steps:>3} steps {o.seconds:>6.0f}s  {o.detail}")
 
     finished: list[Outcome] = []
 
@@ -356,7 +376,7 @@ def evaluate(args: argparse.Namespace) -> int:
                 args.repeat,
                 reviewer=reviewer,
                 screener=screener,
-                progress=progress,
+                progress=show_run,
                 workers=args.workers,
                 outcomes=finished,
                 meta=meta,
@@ -406,6 +426,77 @@ def gen_task(kind: GeneratedKind, seed: int, role: Role, project: Path, out: Pat
     print(f"{candidate.task.id}: {candidate.task.goal}")
     print(f"written to {out} on try {candidate.tries}")
     return 0
+
+
+def calibrate(args: argparse.Namespace) -> int:
+    paths = (args.candidates, args.hard, args.configs, args.runs, args.data)
+    if (config := settings()) is None or any(in_a_job(path) for path in paths):
+        return 2
+    try:
+        hard = load_suite(args.hard)
+        hard.splits()
+        bare = load_configs(args.configs, config.harness, ["bare"])
+        candidates = Suite(args.candidates, hard.workspace)
+        tasks = candidates.tasks(names_in(args.tasks))
+        args.data.read_text()
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not tasks or not bare:
+        missing = f"no such candidates in {args.candidates}" if bare else f'no configuration "bare" in {args.configs}'
+        print(f"error: {missing}", file=sys.stderr)
+        return 2
+    if (models := chat_models(config, set(bare[0].harness.parts))) is None:
+        return 2
+    model, reviewer, screener = models
+    runner = make_runner(config.sandbox)
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            wrong = unusable(candidates, tasks, hard, runner, Path(scratch))
+    except SandboxError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    for name, problem in wrong.items():
+        print(f"{name}: not tried: {problem}")
+    if not (usable := [task.id for task in tasks if task.id not in wrong]):
+        return 1
+
+    meta = run_meta(config, version_in_use(config, hard.workspace))
+    finished: list[Outcome] = []
+    status = 0
+    try:
+        run_eval(
+            candidates,
+            bare,
+            config,
+            model,
+            eval_dir(args.runs, config.model().model),
+            usable,
+            args.repeat,
+            runner,
+            reviewer=reviewer,
+            screener=screener,
+            progress=show_run,
+            workers=args.workers,
+            outcomes=finished,
+            meta=meta,
+        )
+    except KeyboardInterrupt:
+        print("\nstopped, nothing is recorded")
+        sys.stdout.flush()
+        os._exit(130)  # Python itself would wait for the threads that are still in a model call
+    except EvalStopped as exc:
+        print(f"\nstopped after {len(finished)} runs, candidates without all of theirs are not judged: {exc}")
+        status = 1
+
+    def report(found: Calibration, outcome: str) -> None:
+        early = f", {found.stopped} stopped early" if found.stopped else ""
+        print(f"{found.task}: passed {found.passed} of {found.runs}{early}: {outcome}")
+
+    settle(finished, args.repeat, candidates, hard, args.split, args.data, meta, report)
+    dollars = total(finished, "dollars")
+    print("cost: not known" if dollars is None else f"cost: ${dollars:.2f}")
+    return status
 
 
 def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
@@ -486,6 +577,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return evaluate(args)
     if args.command == "gen-tasks":
         return gen_task(args.kind, args.seed, args.generator, args.project, args.out)
+    if args.command == "calibrate":
+        return calibrate(args)
     if args.command == "lessons":
         return learn(args.runs, args.workspace, args.min_runs)
     if args.command == "versions":
