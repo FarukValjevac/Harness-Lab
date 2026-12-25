@@ -1,6 +1,15 @@
 [[edit]]
 file = "src/lumen/metering.py"
 old = '''
+    return Net(surplus=surplus if surplus > CRUMB_LIMIT else 0)
+'''
+new = '''
+    return Net(surplus=surplus if surplus >= CRUMB_LIMIT else 0)
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
         last_used = 0
 '''
 new = '''
@@ -8,28 +17,26 @@ new = '''
 '''
 
 [[edit]]
-file = "src/lumen/metering.py"
-old = "surplus > CRUMB_LIMIT"
-new = "surplus >= CRUMB_LIMIT"
+file = "tests/test_metering.py"
+old = '''
+    assert net_of(130, 100) == Net(surplus=30)
+'''
+new = '''
+    assert net_of(130, 100) == Net(surplus=30)
+    assert net_of(110, 100) == Net(surplus=10)
+'''
 
 [[edit]]
 file = "tests/test_metering.py"
 old = '''
-    assert net_of(100, 101) == Net(need=1)
+    ]
 '''
 new = '''
-    assert net_of(110, 100) == Net(surplus=10)
-    assert net_of(100, 101) == Net(need=1)
-'''
+    ]
 
-[[edit]]
-file = "tests/test_metering.py"
-old = "def test_missing_readings_are_filled_for"
-new = '''
+
 def test_before_the_first_reading_the_nearest_later_one_counts() -> None:
     """R3.3"""
     book = MeterBook([member("ada")], [Reading("ada", at(DAY, 2), 0, 50)])
     assert book.day_of("ada", DAY)[:2] == [Net(need=50), Net(need=50)]
-
-
-def test_missing_readings_are_filled_for'''
+'''
