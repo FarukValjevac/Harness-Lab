@@ -7,19 +7,24 @@ harness marks a feature as passed, and only after its checks pass, so a session 
 import re
 import traceback
 from collections.abc import Callable
+from contextlib import suppress
 from contextvars import Context
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, TypedDict, cast
 
 from langchain_core.language_models import BaseChatModel
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import StateSnapshot
 from pydantic import BaseModel, TypeAdapter
 
 from harness.agent import CRASH, Emit, RunResult, run_session
+from harness.checkpoint import damage, delete_checkpoint, open_checkpoint
 from harness.config import Config
 from harness.cost import Spending
 from harness.parts.budget import Budget
@@ -30,13 +35,16 @@ from harness.repo import (
     RULES_DIR,
     STATE_DIR,
     JobError,
+    changed_paths,
     commit,
     discard_changes,
     ensure_repo,
     git,
     keep_rules,
+    last_commit,
     recent_commits,
     refuse_uncommitted_work,
+    work_tree,
 )
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
@@ -88,6 +96,10 @@ class Job:
     def progress_file(self) -> Path:
         return self.state / "progress.md"
 
+    @property
+    def checkpoint_file(self) -> Path:
+        return self.state / "checkpoint.sqlite"
+
     def exists(self) -> bool:
         return self.features_file.is_file()
 
@@ -98,6 +110,7 @@ class Job:
         ensure_repo(self.root)
         self.state.mkdir(exist_ok=True)
         keep_rules(self.root)
+        delete_checkpoint(self.checkpoint_file)  # before the new record, which it knows nothing about
         self.save([Feature(**s.model_dump()) for s in specs])
         self.progress_file.write_text("# Progress\n")
 
@@ -186,7 +199,10 @@ def handover(what: str, feedback: str, then: str = "") -> str:
 
 
 class JobState(TypedDict, total=False):
-    """Where the job is, in small plain values. What became of the features is in the job's record, not here."""
+    """Where the job is, in small plain values. What became of the features is in the job's record, not here.
+
+    The checkpoint file keeps it. When a key or a step changes its meaning, change `THREAD` as well.
+    """
 
     feature: str
     """The id of the feature in progress, empty when none is open."""
@@ -199,6 +215,15 @@ class JobState(TypedDict, total=False):
     reason: str
     answer: str
     last_feedback: str
+    head: str
+    """The last commit when the session started, so the one in `finish` is a later one."""
+    tree: str
+    """The git tree with the finished work, if the job was stopped before the feature passed. Empty: not known."""
+
+
+THREAD: RunnableConfig = {"configurable": {"thread_id": "job-1"}}
+"""The name of the job's state in the checkpoint file. The number is the version of `JobState` and the steps: the state
+of another version is not found, and the job goes on from its record."""
 
 
 @dataclass
@@ -209,21 +234,27 @@ class Steps:
     config: Config
     session: Callable[..., RunResult]
     emit: Emit
+    spending: Spending | None = None
+    """That of the last session of this feature, if this process ran one."""
 
     def pick(self, state: JobState) -> JobState:
         """The first open feature. One that failed is still open, so its next attempt comes right away."""
+        self.spending = None
         feature = self.job.next_open()
         if feature is None:
-            return {"feature": ""}
+            return {"feature": "", "status": ""}
         dollars = state["dollars"] if state.get("feature") == feature.id else 0.0
-        return {"feature": feature.id, "attempt": feature.attempts + 1, "resets": 0, "dollars": dollars}
+        attempt = feature.attempts + 1
+        return {"feature": feature.id, "attempt": attempt, "resets": 0, "dollars": dollars, "tree": ""}
 
     def work(self, state: JobState) -> JobState:
         """One fresh worker."""
         feature = self.job.feature(state["feature"])
         self.emit("feature", {"id": feature.id, "goal": feature.goal})
         context = memory_context(self.job) if self.config.harness.memory else ""
-        spending = Spending(self.config.prices, state["dollars"])
+        # before the session: a stop between its end and the save of this step repeats it
+        head = last_commit(self.job.root)
+        self.spending = spending = Spending(self.config.prices, state["dollars"])
         session = partial(self.session, feature, extra_context=context, emit=self.emit, spending=spending)
         try:
             # an empty context, or LangGraph would make the worker's graph a part of the job's
@@ -240,6 +271,7 @@ class Steps:
             "answer": result.answer,
             "last_feedback": result.last_feedback,
             "dollars": spending.dollars,
+            "head": head,
         }
 
     def after_work(self, state: JobState) -> Literal["finish", "hand_off", "pause", "fail"]:
@@ -299,7 +331,9 @@ class Steps:
         self.job.note(state["feature"], f"paused ({PAUSES[state['status']]})", text)
 
 
-def job_graph(steps: Steps) -> CompiledStateGraph[JobState, None, JobState, JobState]:
+def job_graph(
+    steps: Steps, checkpointer: SqliteSaver | None = None
+) -> CompiledStateGraph[JobState, None, JobState, JobState]:
     graph = StateGraph(JobState)
     for node in (steps.pick, steps.work, steps.hand_off, steps.finish, steps.fail, steps.pause):
         graph.add_node(node.__name__, node)
@@ -310,7 +344,53 @@ def job_graph(steps: Steps) -> CompiledStateGraph[JobState, None, JobState, JobS
     graph.add_edge("finish", "pick")
     graph.add_edge("fail", "pick")
     graph.add_edge("pause", END)
-    return graph.compile()
+    return graph.compile(checkpointer)
+
+
+def has_finished_work(job: Job, state: JobState) -> bool:
+    """Whether all that the last session changed is still as it left it, committed or not."""
+    head, tree, now = state["head"], state["tree"], work_tree(job.root)
+    work, later = changed_paths(job.root, head, tree), changed_paths(job.root, tree, now)
+    if work is None or later is None:  # not known, or git has deleted the tree: any change counts as the work
+        return bool(changed_paths(job.root, head, now))
+    return bool(work) and work.isdisjoint(later)
+
+
+def step_to_resume(job: Job, saved: StateSnapshot) -> str:
+    """The saved step if the job can go on there, else nothing: then `pick` goes on from the job's record."""
+    feature, state = job.next_open(), saved.values
+    if not saved.tasks or feature is None:
+        return ""
+    if (state.get("feature"), state.get("attempt")) != (feature.id, feature.attempts + 1):
+        return ""  # the step is in the record already, or the record was changed since
+    task = saved.tasks[0]  # also one that has ended, if the graph did not get to the next
+    ended = task.result or {}
+    finished = task.name == "finish" or ended.get("status") == "done"
+    if finished and feature.kind == "code" and not has_finished_work(job, cast(JobState, state | ended)):
+        return ""  # someone threw the finished work away: don't pass a feature without it
+    return task.name
+
+
+def go_on(steps: Steps, checkpointer: SqliteSaver) -> JobState:
+    """Run the job, from the step it was stopped in if there is one."""
+    graph = job_graph(steps, checkpointer)
+    # "sync": a step starts only once the end of the one before is saved
+    run = partial(graph.invoke, config=THREAD, durability="sync")
+    step = step_to_resume(steps.job, graph.get_state(THREAD))
+    try:
+        if step:
+            state = run(None)
+        if not step or step == "pause":  # the pause itself is over once its step is
+            state = run({})
+    except BaseException:
+        saved = graph.get_state(THREAD)
+        if steps.spending and saved.next == ("work",):  # what the lost session cost still counts
+            graph.update_state(THREAD, {"dollars": steps.spending.dollars}, as_node="pick")
+        if saved.next == ("finish",) and not saved.values["tree"]:
+            with suppress(JobError):  # what stopped the job is the one to report
+                graph.update_state(THREAD, {"tree": work_tree(steps.job.root)}, as_node="work")
+        raise
+    return cast(JobState, state)
 
 
 def run_job(
@@ -323,9 +403,11 @@ def run_job(
     session: Callable[..., RunResult] = run_session,
     runner: Runner | None = None,
     emit: Emit = lambda *_: None,
+    resumable: bool = True,
 ) -> JobSummary:
-    """Work through the open features, each with a fresh worker. Resumable: the record lives in `.harness/`.
+    """Work through the open features, each with a fresh worker.
 
+    A job that was stopped goes on from its last saved step, see `go_on`. One that is not `resumable` saves none.
     A feature that keeps failing is left for a person. The reviewer and the screener use the worker's model
     unless their own is given.
     """
@@ -334,7 +416,16 @@ def run_job(
     models = {"model": model, "reviewer": reviewer, "screener": screener}
     worker = partial(session, ws=Workspace(job.root), config=config, runner=runner, **models)
     # not a stream with a mode that needs a waiter, see `PartEvents`: the steps would run where Ctrl-C can't stop them
-    state = job_graph(Steps(job, config, worker, emit)).invoke({})
+    steps = Steps(job, config, worker, emit)
+    if resumable:
+        file = job.checkpoint_file
+        if problem := damage(file, lambda checkpointer: job_graph(steps, checkpointer).get_state(THREAD)):
+            emit("checkpoint_lost", {"reason": problem})
+            delete_checkpoint(file)
+        with open_checkpoint(file) as checkpointer:
+            state = go_on(steps, checkpointer)
+    else:
+        state = cast(JobState, job_graph(steps).invoke({}))
     features = job.features()
     return JobSummary(
         passed=[f.id for f in features if f.passes],

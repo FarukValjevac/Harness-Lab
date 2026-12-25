@@ -1,27 +1,45 @@
+import contextlib
+import functools
 import json
 import os
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 import pytest
 from conftest import NestedRepo, without
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.config import get_config
 from scripted import ScriptedModel, call, say, used
 
 from harness.agent import RunResult, run_session
+from harness.checkpoint import unusable
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.cost import Spending
 from harness.job import Feature, Job, JobState, Steps, memory_context, run_job
 from harness.models import RateLimited, Unavailable
 from harness.parts.check_gate import CHECKS_FAILED
 from harness.parts.tools import SandboxError, ToolError
-from harness.repo import RULES_DIR, JobError, NotDiscardedError, commit, discard_changes, git, workspace_diff
+from harness.repo import (
+    RULES_DIR,
+    STATE_DIR,
+    JobError,
+    NotDiscardedError,
+    changed_paths,
+    commit,
+    discard_changes,
+    git,
+    last_commit,
+    workspace_diff,
+)
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner, Outcome
@@ -292,6 +310,598 @@ def test_ctrl_c_stops_the_job_at_once_and_counts_no_attempt(job: Job) -> None:
     assert "Uncommitted work in progress" in resumed.calls[0][1]["content"]
     assert [f.attempts for f in job.features()] == [1, 1]
     assert "one.py" in git(job.root, "ls-files").stdout
+
+
+RESET = RunResult("reset", "Half of it.")
+
+
+def stop_at(monkeypatch: pytest.MonkeyPatch, step: str, visit: int, *, ends: bool) -> None:
+    """Ctrl-C at the start or the end of a step, the given time the job gets there."""
+    real, visits = getattr(Steps, step), iter(range(100))
+
+    @functools.wraps(real)
+    def stopped(self: Steps, state: JobState) -> Any:
+        stop = next(visits) == visit
+        if stop and not ends:
+            raise KeyboardInterrupt
+        update = real(self, state)
+        if stop:
+            raise KeyboardInterrupt
+        return update
+
+    monkeypatch.setattr(Steps, step, stopped)
+
+
+@pytest.mark.parametrize("ends", [False, True], ids=["starts", "ends"])
+@pytest.mark.parametrize(
+    ("step", "visit"), [*[("pick", n) for n in range(4)], ("hand_off", 0), ("fail", 0), ("finish", 0), ("finish", 1)]
+)
+def test_a_job_stopped_between_sessions_repeats_none(
+    job: Job, monkeypatch: pytest.MonkeyPatch, step: str, visit: int, ends: bool
+) -> None:
+    workers = Workers(job, RESET, FAILED, DONE, DONE)
+    stop_at(monkeypatch, step, visit, ends=ends)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one", "two"]
+    assert workers.features == ["one", "one", "one", "two"] and workers.clean == [True, False, True, True]
+    assert [f.attempts for f in job.features()] == [2, 1] and len(log(job)) == 3
+    assert git(job.root, "ls-files").stdout.split() == ["README.md", "one-3.py", "two-4.py"]
+
+
+def test_a_job_stopped_mid_feature_resumes_from_its_last_saved_step_with_the_same_attempt(job: Job) -> None:
+    config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"max_resets": 1})})
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, config, ScriptedModel([]), session=Workers(job, FAILED, RESET, KeyboardInterrupt()))
+    assert job.features()[0].attempts == 1
+
+    # still the second attempt, with its only handoff used up
+    summary = run_job(job, config, ScriptedModel([]), session=Workers(job, RESET, DONE))
+    assert list(summary.left_for_person) == ["one"] and summary.passed == ["two"]
+    assert job.features()[0].attempts == 2
+
+
+KILLED = """
+import os, sys
+from pathlib import Path
+from langchain_core.language_models import FakeListChatModel
+import harness.job
+from harness.agent import RunResult
+from harness.config import Config
+
+job = harness.job.Job(Path(sys.argv[1]))
+
+def session(*args, **kwargs):
+    (job.root / "one.py").write_text("x = 1")
+    return RunResult("done", "Did it.")
+
+harness.job.Job.mark_passed = lambda *args: os._exit(9)
+harness.job.run_job(job, Config(), FakeListChatModel(responses=[]), session=session)
+"""
+
+
+def test_a_job_that_was_killed_after_the_commit_marks_the_feature_passed(job: Job) -> None:
+    assert subprocess.run([sys.executable, "-c", KILLED, str(job.root)]).returncode == 9
+    assert len(log(job)) == 2 and not job.features()[0].passes
+    workers = Workers(job, DONE)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one", "two"]
+    assert workers.features == ["two"] and len(log(job)) == 3
+
+
+def test_a_reviewed_feature_that_is_committed_is_not_reviewed_again(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    def stopped(*args: Any) -> bool:
+        raise KeyboardInterrupt
+
+    worker = ScriptedModel([call("write_file", path="one.py", content="x = 1\n"), say("did one"), say("did two")])
+    reviewer = ScriptedModel([say('{"verdict": "approve"}')] * 2)
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(Job, "mark_passed", stopped)
+        run_job(job, REVIEWED, worker, reviewer=reviewer, runner=LocalRunner())
+    assert len(log(job)) == 2 and not job.features()[0].passes and len(reviewer.calls) == 1
+
+    run_job(job, REVIEWED, worker, reviewer=reviewer, runner=LocalRunner())
+    assert next((f.passes, f.attempts) for f in job.features()) == (True, 1)
+    assert "one · passed\ndid one" in job.progress_file.read_text()
+    assert "Create the file two.py" in worker.calls[2][1]["content"]
+
+
+def test_finished_work_whose_commit_failed_is_committed_on_resume(job: Job) -> None:
+    for key, value in {"commit.gpgsign": "true", "gpg.format": "openpgp", "gpg.program": "false"}.items():
+        git(job.root, "config", key, value)
+    workers = Workers(job, DONE, DONE)
+    with pytest.raises(JobError, match="not committed"):
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    git(job.root, "config", "commit.gpgsign", "false")
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one", "two"]
+    assert workers.features == ["one", "two"] and "one-1.py" in git(job.root, "ls-files").stdout
+
+
+def test_a_feature_whose_finished_work_was_thrown_away_does_not_pass_without_it(
+    job: Job, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workers = Workers(job, DONE, DONE, DONE)
+    stop_at(monkeypatch, "finish", 0, ends=False)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    discard_changes(job.root)
+    run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert workers.features == ["one", "one", "two"] and [f.attempts for f in job.features()] == [1, 1]
+
+
+@pytest.mark.parametrize("committed", [True, False], ids=["committed", "uncommitted"])
+def test_other_work_does_not_count_as_the_finished_work_that_was_thrown_away(
+    job: Job, monkeypatch: pytest.MonkeyPatch, committed: bool
+) -> None:
+    workers = Workers(job, DONE, DONE, DONE)
+    stop_at(monkeypatch, "finish", 0, ends=False)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    discard_changes(job.root)
+    (job.root / "mine.txt").write_text("something else\n")
+    if committed:
+        commit(job.root, "docs: something else")
+    run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert workers.features == ["one", "one", "two"] and [f.attempts for f in job.features()] == [1, 1]
+
+
+def test_a_commit_by_a_person_does_not_hide_the_one_of_the_harness(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    def stopped(*args: Any) -> bool:
+        raise KeyboardInterrupt
+
+    workers = Workers(job, DONE, DONE)
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(Job, "mark_passed", stopped)
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    (job.root / "mine.txt").write_text("something else\n")
+    commit(job.root, "docs: something else")
+    run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert workers.features == ["one", "two"]
+
+
+@pytest.mark.parametrize("change", ["edited", "deleted", "staged"])
+def test_finished_work_passes_only_as_the_session_left_it(
+    job: Job, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / "README.md").write_text("finished\n")
+        (job.root / "link").symlink_to("nowhere")
+        return workers(*args, **kwargs)
+
+    workers = Workers(job, DONE)
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        stop_at(patch, "finish", 0, ends=False)
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+    if change == "edited":
+        (job.root / "one-1.py").write_text("x = 2\n")
+    elif change == "deleted":
+        (job.root / "one-1.py").unlink()
+    else:
+        git(job.root, "add", ".")
+    again = Workers(job, DONE, DONE)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=again).passed == ["one", "two"]
+    assert again.features == (["two"] if change == "staged" else ["one", "two"])
+
+
+def stop_before_the_commit(job: Job, change: Callable[[Path], object]) -> None:
+    """Ctrl-C once the session for `one` has made its change and is done."""
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        change(job.root)
+        return DONE
+
+    with pytest.MonkeyPatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        stop_at(patch, "finish", 0, ends=False)
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+
+
+def sessions_on_resume(job: Job) -> list[str]:
+    """Only `two` if the finished work for `one` counts."""
+    workers = Workers(job, DONE, DONE)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one", "two"]
+    return workers.features
+
+
+def write_one(root: Path) -> None:
+    (root / "one.py").write_text("x = 1\n")
+
+
+def rename(root: Path) -> None:
+    (root / "README.md").rename(root / "GUIDE.md")
+
+
+def nothing(root: Path) -> None:
+    pass
+
+
+def add_mine(root: Path) -> None:
+    (root / "mine.txt").write_text("something else\n")
+
+
+def commit_all(root: Path) -> None:
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "by hand")
+
+
+@pytest.mark.parametrize(
+    ("work", "later"),
+    [
+        (write_one, add_mine),
+        (write_one, commit_all),
+        (rename, lambda root: git(root, "add", "-A")),
+        (rename, lambda root: git(root, "reset", "-q")),
+        (rename, add_mine),
+    ],
+    ids=["new file", "committed by hand", "staged rename", "unstaged rename", "new file beside a rename"],
+)
+def test_finished_work_passes_whatever_else_happened(
+    job: Job, work: Callable[[Path], object], later: Callable[[Path], object]
+) -> None:
+    stop_before_the_commit(job, work)
+    later(job.root)
+    assert sessions_on_resume(job) == ["two"]
+    files = git(job.root, "ls-tree", "--name-only", "HEAD~").stdout.split()
+    assert ("one.py" if work is write_one else "GUIDE.md") in files
+    assert work is write_one or "README.md" not in files
+
+
+def test_finished_work_is_not_lost_to_a_new_file_when_the_dollars_are_used_up(job: Job) -> None:
+    def session(*args: Any, spending: Spending, **kwargs: Any) -> RunResult:
+        if spending.dollars:
+            return FAILED
+        write_one(job.root)
+        spending.dollars = 1.0
+        return DONE
+
+    config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"max_dollars": 1.0})})
+    for key, value in {"commit.gpgsign": "true", "gpg.format": "openpgp", "gpg.program": "false"}.items():
+        git(job.root, "config", key, value)
+    with pytest.raises(JobError, match="not committed"):
+        run_job(job, config, ScriptedModel([]), session=session)
+    git(job.root, "config", "commit.gpgsign", "false")
+    (job.root / ".DS_Store").write_text("")
+    assert "one" in run_job(job, config, ScriptedModel([]), session=session).passed
+    assert (job.root / "one.py").exists()
+
+
+def rename_and_stage(root: Path) -> None:
+    rename(root)
+    git(root, "add", "-A")
+
+
+def empty(root: Path) -> None:
+    (root / "README.md").write_text("")
+
+
+@pytest.mark.parametrize(
+    ("work", "later"),
+    [
+        (rename_and_stage, lambda root: git(root, "checkout", "-q", "HEAD", "--", "README.md")),
+        (empty, lambda root: (root / "README.md").unlink()),
+        (write_one, lambda root: (root / "one.py").chmod(0o755)),
+        (
+            lambda root: add_repo(root / "sub"),
+            lambda root: git(root / "sub", "commit", "-q", "--allow-empty", "-m", "second"),
+        ),
+        (nothing, nothing),
+        (nothing, add_mine),
+    ],
+    ids=["old name is back", "emptied, then deleted", "mode", "nested commit", "no changes", "no changes, new file"],
+)
+def test_a_feature_gets_a_new_session_without_the_work_as_it_was(
+    job: Job, work: Callable[[Path], object], later: Callable[[Path], object]
+) -> None:
+    stop_before_the_commit(job, work)
+    later(job.root)
+    assert sessions_on_resume(job) == ["one", "two"]
+
+
+def test_what_a_person_adds_between_two_stops_is_not_the_work(job: Job) -> None:
+    stop_before_the_commit(job, write_one)
+    add_mine(job.root)
+    stop_before_the_commit(job, nothing)
+    (job.root / "mine.txt").unlink()
+    assert sessions_on_resume(job) == ["two"]
+
+
+def test_each_feature_has_its_own_finished_work(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    def session(feature: TaskSpec, *args: Any, **kwargs: Any) -> RunResult:
+        (job.root / f"{feature.id}.py").write_text("x = 1\n")
+        return DONE
+
+    stop_before_the_commit(job, write_one)
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        stop_at(patch, "finish", 1, ends=False)
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=Workers(job)).passed == ["one", "two"]
+
+
+@pytest.mark.parametrize("planted", [0, 1])
+def test_a_saved_commit_is_never_read_as_an_option(job: Job, tmp_path: Path, planted: int) -> None:
+    file = tmp_path / "mine.txt"
+    file.write_text("mine")
+    names = ["HEAD", "HEAD"]
+    names[planted] = f"--output={file}"
+    assert changed_paths(job.root, *names) is None
+    assert file.read_text() == "mine"
+
+
+@pytest.mark.parametrize("thrown_away", [False, True])
+def test_any_change_counts_as_the_work_once_git_has_deleted_the_tree_of_it(job: Job, thrown_away: bool) -> None:
+    stop_before_the_commit(job, write_one)
+    tree = git(job.root, "write-tree").stdout.strip()
+    git(job.root, "reset", "-q")
+    git(job.root, "prune", "--expire=now")
+    assert git(job.root, "cat-file", "-e", tree).returncode != 0
+    if thrown_away:
+        discard_changes(job.root)
+    else:
+        add_mine(job.root)  # or the harness would write the same tree again
+    assert sessions_on_resume(job) == (["one", "two"] if thrown_away else ["two"])
+
+
+def test_any_change_counts_as_the_work_when_git_could_not_add_it(job: Job) -> None:
+    def work(root: Path) -> None:
+        write_one(root)
+        git(root, "init", "-q", "nested")
+
+    stop_before_the_commit(job, work)
+    shutil.rmtree(job.root / "nested")
+    assert sessions_on_resume(job) == ["two"]
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_a_stop_stages_the_finished_work_but_never_the_job_state(job: Job, tracked: bool) -> None:
+    if tracked:
+        git(job.root, "add", "--force", STATE_DIR)
+        git(job.root, "commit", "-qm", "state in git")
+    before = git(job.root, "ls-files", "--stage", STATE_DIR).stdout
+
+    def work(root: Path) -> None:
+        write_one(root)
+        (root / ".gitignore").write_text("!.harness/\n")
+        job.note("one", "changed", "the job state")
+
+    stop_before_the_commit(job, work)
+    assert git(job.root, "diff", "--cached", "--name-only").stdout.split() == [".gitignore", "one.py"]
+    assert git(job.root, "ls-files", "--stage", STATE_DIR).stdout == before
+    assert len(log(job)) == (2 if tracked else 1)
+
+
+@pytest.mark.parametrize("status", ["max_steps", "rate_limited", "reset"])
+def test_a_job_stopped_while_it_discards_goes_on_with_that(job: Job, status: Any) -> None:
+    lock = job.root / ".git" / "index.lock"
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / "failed.py").write_text("x = 1\n")
+        lock.touch()
+        return RunResult(status, reason="a reason", last_feedback=CHECKS_FAILED)
+
+    for _ in range(2):  # what is in the way is still there the first time it resumes
+        with pytest.raises(NotDiscardedError):
+            run_job(job, CONFIG, ScriptedModel([]), session=session)
+    lock.unlink()
+    workers = Workers(job, DONE, DONE)
+    summary = run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert summary.passed == ["one", "two"] and not summary.paused and workers.clean == [True, True]
+    assert job.features()[0].attempts == (2 if status == "max_steps" else 1)
+    assert "failed.py" not in git(job.root, "ls-files").stdout
+
+
+@pytest.mark.parametrize("end", [KeyboardInterrupt(), SandboxError("no sandbox"), RunResult("rate_limited")])
+def test_the_dollars_spent_on_a_feature_survive_a_stop(job: Job, end: Any) -> None:
+    found: list[float | None] = []
+
+    def session(*args: Any, spending: Spending, **kwargs: Any) -> RunResult:
+        found.append(spending.dollars)
+        assert spending.dollars is not None
+        spending.dollars += 0.25
+        result: RunResult | BaseException = {1: FAILED, 2: end, 3: end}.get(len(found), DONE)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    for _ in range(2):
+        with contextlib.suppress(KeyboardInterrupt, SandboxError):
+            run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=session).passed == ["one", "two"]
+    assert found == [0, 0.25, 0.5, 0.75, 0]  # the next feature has its own
+
+
+def test_a_feature_does_not_get_the_dollars_of_the_one_before(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    found: list[float | None] = []
+
+    def session(*args: Any, spending: Spending, **kwargs: Any) -> RunResult:
+        found.append(spending.dollars)
+        spending.dollars = 0.25
+        return DONE
+
+    stop_at(monkeypatch, "work", 1, ends=False)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+    run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert found == [0, 0]
+
+
+def test_the_record_decides_where_it_and_the_checkpoint_disagree(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    stop_at(monkeypatch, "finish", 0, ends=False)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE))
+    job.mark_failed("one", 2, "left by hand", left_for_person=True)
+    workers = Workers(job, DONE)
+    summary = run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert summary.left_for_person == {"one": "left by hand"} and workers.features == ["two"]
+
+
+def no_database(file: Path) -> None:
+    file.write_text("not a database, but long enough to be taken for one" * 100)
+
+
+def broken_pages(file: Path) -> None:
+    data = file.read_bytes()
+    file.write_bytes(data[:4096] + b"\xff" * (len(data) - 4096))
+
+
+def one_broken_page(file: Path) -> None:
+    """In a table that is only read in part to find the saved step."""
+    with contextlib.closing(sqlite3.connect(file)) as connection:
+        found = connection.execute("SELECT rootpage FROM sqlite_master WHERE name = 'writes'")
+        start = (found.fetchone()[0] - 1) * 4096
+    data = file.read_bytes()
+    file.write_bytes(data[:start] + b"\xff" * 4096 + data[start + 4096 :])
+
+
+def cut_off(file: Path) -> None:
+    file.write_bytes(file.read_bytes()[:5000])
+
+
+def execute(file: Path, sql: str) -> None:
+    with contextlib.closing(sqlite3.connect(file)) as connection:
+        connection.executescript(sql)
+
+
+def other_tables(file: Path) -> None:
+    execute(file, "DROP TABLE checkpoints; CREATE TABLE checkpoints (thread_id TEXT)")
+
+
+def unreadable_values(file: Path) -> None:
+    execute(file, "UPDATE checkpoints SET checkpoint = x'c1ff'")
+
+
+def other_version(file: Path) -> None:
+    execute(file, "UPDATE checkpoints SET thread_id = 'job-0'")
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        Path.unlink,
+        no_database,
+        broken_pages,
+        one_broken_page,
+        cut_off,
+        other_tables,
+        unreadable_values,
+        other_version,
+    ],
+)
+def test_a_job_without_a_usable_checkpoint_goes_on_from_its_record(job: Job, spoil: Callable[[Path], None]) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, FAILED, KeyboardInterrupt()))
+    spoil(job.checkpoint_file)
+    events: list[str] = []
+    workers = Workers(job, DONE, DONE)
+    emit = lambda name, _: events.append(name)  # noqa: E731
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers, emit=emit).passed == ["one", "two"]
+    assert [f.attempts for f in job.features()] == [2, 1] and workers.clean == [False, True]
+    assert ("checkpoint_lost" in events) == (spoil not in (Path.unlink, other_version))
+
+
+@dataclass
+class Planted:
+    loaded: ClassVar[int] = 0
+
+    def __post_init__(self) -> None:
+        Planted.loaded += 1
+
+
+def test_the_checkpoint_never_makes_the_harness_load_a_class(job: Job) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, KeyboardInterrupt()))
+    _, value = JsonPlusSerializer().dumps_typed({"answer": Planted()})
+    with contextlib.closing(sqlite3.connect(job.checkpoint_file)) as connection, connection:
+        connection.execute("UPDATE checkpoints SET checkpoint = ?", (value,))
+    before = Planted.loaded
+    run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE, DONE))
+    assert Planted.loaded == before
+
+
+def test_the_advice_for_an_unusable_checkpoint_names_every_file_of_it(job: Job) -> None:
+    message = str(unusable(job.checkpoint_file, sqlite3.OperationalError("attempt to write a readonly database")))
+    assert all(name in message for name in ("checkpoint.sqlite", "checkpoint.sqlite-wal", "checkpoint.sqlite-shm"))
+
+
+def test_a_checkpoint_in_use_is_kept_and_stops_the_job(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, KeyboardInterrupt()))
+    connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda file, **options: connect(file, timeout=0, **options))
+    with contextlib.closing(connect(job.checkpoint_file, isolation_level=None)) as other:
+        other.execute("PRAGMA locking_mode=EXCLUSIVE")
+        other.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(JobError, match=r"checkpoint\.sqlite cannot be used: database is locked"):
+            run_job(job, CONFIG, ScriptedModel([]), session=Workers(job))
+    assert run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE, DONE)).passed == ["one", "two"]
+
+
+@pytest.mark.parametrize("thrown_away", [False, True])
+def test_a_finished_session_is_only_repeated_without_its_work_when_the_step_after_it_was_not_saved(
+    job: Job, monkeypatch: pytest.MonkeyPatch, thrown_away: bool
+) -> None:
+    put, workers = SqliteSaver.put, Workers(job, DONE, DONE, DONE)
+
+    def full(*args: Any) -> Any:
+        if workers.features:
+            raise sqlite3.OperationalError("database or disk is full")
+        return put(*args)
+
+    with monkeypatch.context() as patch, pytest.raises(JobError, match="cannot be used: database or disk is full"):
+        patch.setattr(SqliteSaver, "put", full)
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    if thrown_away:
+        discard_changes(job.root)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one", "two"]
+    assert workers.features == (["one", "one", "two"] if thrown_away else ["one", "two"])
+
+
+def test_a_stop_right_after_a_session_repeats_none(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_git(*args: Any) -> str:
+        assert not workers.features, "nothing may run between the end of a session and its save"
+        return last_commit(*args)
+
+    workers = Workers(job, DONE)
+    stop_at(monkeypatch, "finish", 0, ends=False)
+    monkeypatch.setattr("harness.job.last_commit", no_git)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+
+
+def test_a_new_job_starts_with_a_clean_checkpoint(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    stop_at(monkeypatch, "finish", 0, ends=False)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE))
+    git(job.root, "stash", "-u")
+    for extra in ("-wal", "-shm"):  # a killed job leaves them
+        job.checkpoint_file.with_name(job.checkpoint_file.name + extra).touch()
+    job.start([spec("one")], start_over=True)
+    assert not list(job.state.glob("checkpoint*"))
+    workers = Workers(job, DONE)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one"] and workers.features == ["one"]
+
+
+def test_the_checkpoint_holds_no_messages_and_is_in_no_commit(job: Job) -> None:
+    during: list[str] = []
+
+    class Look(LocalRunner):
+        def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+            during.extend(file.name for file in job.state.glob("checkpoint*"))
+            return Outcome(0, "private-output")
+
+    write = call("write_file", path="one.py", content="NAME = 'private-content'\n")
+    model = ScriptedModel([write, call("run_command", command="ls"), say("the answer"), say("two")])
+    assert run_job(job, CONFIG, model, runner=Look()).passed == ["one", "two"]
+    assert sorted(during) == ["checkpoint.sqlite", "checkpoint.sqlite-shm", "checkpoint.sqlite-wal"]
+    saved = job.checkpoint_file.read_bytes()
+    assert b"the answer" in saved and b"private-" not in saved and b"Create the file" not in saved
+    assert STATE_DIR not in git(job.root, "log", "--all", "--name-only").stdout
+
+
+@pytest.mark.parametrize("extra", ["", "-wal", "-shm"])
+def test_the_agent_cannot_reach_the_checkpoint(job: Job, extra: str) -> None:
+    path = f"{STATE_DIR}/{job.checkpoint_file.name}{extra}"
+    model = ScriptedModel([call("write_file", path=path, content=""), call("read_file", path=path), say("done")])
+    result = run_session(spec("one"), Workspace(job.root), CONFIG, model, runner=LocalRunner())
+    errors = [str(m.content) for m in result.messages if m.type == "tool"]
+    assert len(errors) == 2 and all("managed by the harness" in e for e in errors)
 
 
 def test_a_job_stopped_while_it_saves_keeps_its_record(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -102,7 +102,7 @@ The first command in the sandbox builds a small Docker image with pytest, ruff a
 |---|---|
 | `harness ping` | Checks that the model of each role in `harness.toml` answers and can call tools, one line per role (the agent works only through tools). |
 | `harness run WORKSPACE --task T.toml [--task …]` | Starts a job and works through the tasks feature by feature. A feature that fails is tried once more from a clean start (`max_attempts`), then left for a person, and the job goes on. The end lists what became of each feature and why. Refuses to start if the workspace has uncommitted changes, or an unfinished job (`--start-over` replaces it). |
-| `harness run WORKSPACE --resume` | Continues an interrupted job. Features left for a person stay with that person: to try them again, start a new job with their tasks. |
+| `harness run WORKSPACE --resume` | Continues an interrupted job from its last saved step, without counting a new attempt. Ctrl-C stops a job at once. Features left for a person stay with that person: to try them again, start a new job with their tasks. |
 | `harness eval [--only bare,full] [--tasks …] [--repeat N]` | Runs the task suite for the configurations in [`evals.toml`](evals.toml) and writes a results table to `results/`. |
 | `harness trace RUN_DIR` | Prints a one-line summary of a trace and turns it into one HTML page. |
 | `harness lessons [RUNS_DIR] [--workspace W]` | Writes `failures.md` and proposes rules for repeated failures. |
