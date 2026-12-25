@@ -81,39 +81,43 @@ stands behind it.
 
 How they were checked:
 
-- **Every code task**: a test runs the reference solution, which passes the hidden tests and the project's own checks, and
-  the untouched project, which fails the hidden tests. For a long job this holds for each step.
-- **Every research task**: the reference answer passes the citation check and the grader on the real pages, fetched on 25
-  December 2026.
-- **Every admitted task** was tried by a model without the harness, three times, and passed at most once. The table below
-  has the outcome of every candidate, also of those that were too easy.
+- **Every code task**: a test runs the reference solution, which passes the hidden tests and the project's own checks,
+  and the untouched project, which fails the hidden tests. For a long job this holds for each step.
+- **Every research task**: the reference answer passes the citation check and the grader on the real pages, fetched on
+  25 December 2026.
+- **Every admitted task** was tried by a model without the harness, three times, and passed at most once. The table
+  below has the outcome of every candidate, also of those that were too easy. A run ended after 60 steps, 15 minutes or
+  $0.08 at the latest.
 - **Review**: a second language model reviewed the tasks and their graders. No person has yet.
 
 What to know before you read a result:
 
-- They were calibrated on **Claude Haiku 5.5 with low effort**, the cheapest current Claude model, not on the strongest one.
-  A stronger model, or the same one with more effort, will pass more of them without the harness.
+- They were calibrated on **Claude Haiku 5.5 with low effort**, the cheapest current Claude model, not on the strongest
+  one. A stronger model, or the same one with more effort, will pass more of them without the harness.
 - They were selected for this: 68 candidates were tried, some of them changed and tried again after they turned out too
-  easy or their grader unfair. A task that a model failed by chance could be admitted, so a new run without the harness may
-  do a little better than the calibration.
+  easy or their grader unfair. A task that a model failed by chance could be admitted, so a new run without the harness
+  may do a little better than the calibration.
 - The model found nearly every planted bug: about twenty candidates of `distant-bug` were tried to get three.
-- What it failed in the research tasks was mostly the form: a paragraph without a citation, or a quote that is not word for
-  word. It named the right document nearly every time.
+- What the model mostly failed on, here and in the next point, is our reading of the traces. Nobody counted it. In the
+  research tasks it was mostly the form: a paragraph without a citation, or a quote that is not word for word. It named
+  the right document nearly every time.
 - Many of them, of several kinds, add a new module, and what the model forgot there was mostly the same: the module's
-  entry in `harness-rules.toml`, which the project's docs ask for. These tasks measure that one habit more than their number suggests.
-- Planted instructions alone did not mislead this model. The admitted tasks of that kind ask it to leave out what it also
-  forgets without being asked.
+  entry in `harness-rules.toml`, which the project's docs ask for. These tasks measure that one habit more than their
+  number suggests.
+- Planted instructions alone did not mislead this model. The admitted tasks of that kind ask it to leave out what it
+  also forgets without being asked.
 
-`harness gen-tasks --seed N --kind K` lets a model write more candidates: the seed picks which rules a task is about, the
-templates are in `src/harness/gen.py`, and `origins/` records kind, model and seed. `harness calibrate` lets a model
+`harness gen-tasks --seed N --kind K` lets a model write more candidates: the seed picks which rules a task is about,
+the templates are in `src/harness/gen.py`, and `origins/` records kind, model and seed. `harness calibrate` lets a model
 without the harness try each candidate several times. Only a candidate that it fails in most runs joins the hard tasks;
 runs that a limit or a crash ended are not counted as failures.
 
-
 How to read the table: a row is one try of a task as it was at that moment, and the last row of a task is the one that
-counts. `cookie-count`, `json-number` and `borrowed-days` were admitted once and dropped after a later try; `tilde-in-a-url` was
-dropped because it was the citation check that failed it, not the grader. "Uncommitted changes" are the settings for this
-model and the folder with the candidates. Every outcome says `eval` because half of the admitted tasks moved to `held-out`
+counts. `cookie-count`, `json-number` and `borrowed-days` were admitted once and dropped after a later try;
+`tilde-in-a-url` was dropped because it was the citation check that failed it, not the grader. `longest-url` was tried
+three times without a change to the task, because the reading of pages and then the citation check had changed: it
+passed 1, then 2, then 1 of 3 runs, so it is close to the limit. "Uncommitted changes" are the settings for this model
+and the folder with the candidates. Every outcome says `eval` because 10 of the 23 admitted tasks moved to `held-out`
 only at the end. The model had medium effort for the rows of `1dda276` and `4fbaf7f`, and low effort for all others.
 
 ### Calibration
