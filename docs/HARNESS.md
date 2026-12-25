@@ -120,7 +120,10 @@ role reads it before the worker does.
   The warning is a fixed sentence; what the screener found is only in the trace, so planted text cannot speak through it.
 - **The screener has no tools** and reads the text as data between two lines with a random id, new for every call.
 - **No answer is not a clean answer.** When the model fails or its reply is not the JSON it was asked for, the worker
-  goes on and reads "NOT SCREENED" in front of the result. A rate limit of the screener does not pause the job.
+  goes on and reads "NOT SCREENED" in front of the result. A screener that is rate limited, not available or too slow to answer
+  does not pause the job. It is not asked again in that session, so its waits do not use up the worker's time: every
+  later text is marked "NOT SCREENED" at once. One text can cause this, for example when the provider refuses it with
+  a 403.
 - **Long results** are screened to the end in overlapping pieces of 6,000 bytes. The same piece is screened once per
   session, unless that failed.
 - **It is a warning, not a fence.** The screener can miss an instruction, and the worker can follow one all the same.

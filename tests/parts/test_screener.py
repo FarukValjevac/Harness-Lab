@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 from langchain.agents import create_agent
 from langchain.tools import tool
-from langchain_core.exceptions import ModelConnectionError, ModelError, ModelRateLimitError
+from langchain_core.exceptions import ModelConnectionError, ModelError, ModelRateLimitError, ModelTimeoutError
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from scripted import Events, ScriptedModel, call, say
@@ -173,6 +173,24 @@ def test_the_same_text_is_screened_once_and_flagged_every_time() -> None:
 def test_a_text_that_was_not_screened_is_tried_again() -> None:
     read, _ = results(ScriptedModel([ModelError("bad"), CLEAN]), *[call("show", text="x")] * 2)
     assert read == [f"{WARNINGS['not screened']}\n\nx", "x"]
+
+
+@pytest.mark.parametrize("failure", [ModelRateLimitError("cap"), ModelConnectionError("refused"), ModelTimeoutError()])
+def test_a_screener_that_cannot_answer_now_is_not_asked_again_in_the_run(failure: ModelError) -> None:
+    model = ScriptedModel([CLEAN, failure, FLAGGED])
+    long = "a" * PIECE_BYTES + PLANTED  # its second piece is not tried either
+    read, events = results(model, *[call("show", text=text) for text in ("x", long, "y", "x")])
+    unscreened = WARNINGS["not screened"]
+    assert len(model.calls) == 2 and read == ["x", f"{unscreened}\n\n{long}", f"{unscreened}\n\ny", "x"]
+    assert [event["verdict"] for event in events] == ["clean", *["not screened"] * 3]
+
+
+def test_the_next_run_asks_the_screener_again() -> None:
+    model = ScriptedModel([ModelRateLimitError("cap"), FLAGGED])
+    screened = agent(model, call("show", text=PLANTED))
+    for _ in range(2):
+        state = screened.invoke({"messages": [HumanMessage("go")]}, {"configurable": {"thread_id": "1"}})
+    assert state["messages"][-2].content == f"{WARNINGS['flagged']}\n\n{PLANTED}"
 
 
 def test_every_run_screens_anew() -> None:

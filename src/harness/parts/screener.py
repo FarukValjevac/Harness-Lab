@@ -14,7 +14,7 @@ from typing import Any, Literal
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ToolCallRequest
 from langchain_core.callbacks import dispatch_custom_event
-from langchain_core.exceptions import ModelError
+from langchain_core.exceptions import ModelConnectionError, ModelError, ModelRateLimitError, ModelTimeoutError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.runtime import Runtime
@@ -60,6 +60,8 @@ class Screening:
     """The instruction that was found, or why the text was not screened. For the trace, not for the agent."""
     reply: AIMessage | None = None
     """The model's reply that was read, to record what the screening cost."""
+    unavailable: bool = False
+    """The model gave no answer after a wait that every other text would have too."""
 
 
 class ScreenerReply(BaseModel):
@@ -85,7 +87,8 @@ def screen(model: BaseChatModel, text: str) -> Screening:
     try:
         reply = model.invoke(messages)
     except ModelError as exc:
-        return Screening("not screened", f"the screener could not be reached ({exc})")
+        waited = isinstance(exc, ModelRateLimitError | ModelConnectionError | ModelTimeoutError)
+        return Screening("not screened", f"the screener could not be reached ({exc})", unavailable=waited)
     screening = parse_screening(reply.text)
     return Screening(screening.verdict, screening.detail, reply)
 
@@ -100,7 +103,8 @@ class Screener(AgentMiddleware[Any, Any, Any]):
     """Puts a warning in front of a tool's result when `model` finds an instruction to the agent in it.
 
     The result itself always stays whole. When the model fails or its reply can't be read, the agent goes on and is
-    told that the text was not screened. The same text is screened once per run. Results of the `trusted` tools are
+    told that the text was not screened. A model that is rate limited, out of reach or too slow is not asked again in
+    the same run, so the agent's time is not spent on waiting. The same text is screened once per run. Results of the `trusted` tools are
     not screened: those that hand over your own guides. Belongs before the parts that add to a tool's result.
 
     `call_record(reply)` describes the screener's model call in the "screen" event, for example its cost.
@@ -118,9 +122,11 @@ class Screener(AgentMiddleware[Any, Any, Any]):
         self.trusted = trusted
         self.call_record = call_record
         self.screened: dict[str, Verdict] = {}
+        self.unavailable = False
 
     def before_agent(self, state: Any, runtime: Runtime[Any]) -> None:
         self.screened.clear()
+        self.unavailable = False
 
     def wrap_tool_call(self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], Any]) -> Any:
         return self._with_warnings(request, handler(request))
@@ -145,7 +151,11 @@ class Screener(AgentMiddleware[Any, Any, Any]):
     def _verdict(self, tool: str, text: str) -> Verdict:
         if text in self.screened:
             return self.screened[text]
-        result = screen(self.model, text)
+        if self.unavailable:
+            result = Screening("not screened", "the screener was not asked again after it could not be reached")
+        else:
+            result = screen(self.model, text)
+            self.unavailable = result.unavailable
         call = self.call_record(result.reply) if result.reply else None
         dispatch_custom_event(
             "screen", {"tool": tool, "verdict": result.verdict, "detail": result.detail, "call": call}

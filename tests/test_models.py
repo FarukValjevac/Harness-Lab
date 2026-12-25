@@ -9,7 +9,7 @@ import httpx
 import httpx2
 import pytest
 from langchain_anthropic import ChatAnthropic
-from langchain_core.exceptions import ModelError
+from langchain_core.exceptions import ModelError, ModelTimeoutError
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
@@ -310,7 +310,7 @@ def test_an_error_that_the_request_may_cause_is_not_unavailable(
 
     with pytest.raises(ModelError) as raised:
         ask(handler, **config)
-    assert type(raised.value) is ModelError
+    assert type(raised.value) is (ModelTimeoutError if isinstance(answer, Exception) else ModelError)
 
 
 @pytest.mark.parametrize("status", [401, 429, 503])

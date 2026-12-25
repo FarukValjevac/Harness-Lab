@@ -107,7 +107,7 @@ class Patient(BaseChatModel):
                         error = ModelError(f"HTTP {status}: {self._error_text(exc)}")
                         wait = min(asked or 2.0**attempt, self.max_wait_s)
                     elif isinstance(exc, ModelTimeoutError):  # may be the size of the task
-                        error, wait = ModelError(f"no answer in time from {self.endpoint}"), 2.0**attempt
+                        error, wait = ModelTimeoutError(f"no answer in time from {self.endpoint}"), 2.0**attempt
                     elif isinstance(exc, ModelConnectionError):
                         text = f"cannot reach {self.endpoint}: {self._error_text(exc)}"
                         error, wait = Unavailable(f"{text}; check that it runs and `base_url` is right"), 2.0**attempt
