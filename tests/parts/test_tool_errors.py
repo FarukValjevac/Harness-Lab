@@ -8,7 +8,7 @@ from langchain_core.messages import HumanMessage, ToolMessage
 from scripted import ScriptedModel, call, say
 
 from harness.parts import ToolErrors
-from harness.parts.tools import ToolError
+from harness.parts.tools import SandboxError, ToolError
 
 
 @tool
@@ -28,3 +28,16 @@ def test_a_tool_that_raises_returns_an_error_and_the_run_carries_on(run_async: b
         ("error: no such file", "error"),
     ]
     assert messages[-1].text == "gave up"
+
+
+def test_a_sandbox_that_cannot_run_ends_the_run() -> None:
+    @tool
+    def run_command() -> str:
+        """Runs a command."""
+        raise SandboxError("no docker")
+
+    model = ScriptedModel([call("run_command"), say("gave up")])
+    agent = create_agent(model, [run_command], middleware=[ToolErrors()])
+    with pytest.raises(SandboxError, match="no docker"):
+        agent.invoke({"messages": [HumanMessage("go")]})
+    assert len(model.calls) == 1

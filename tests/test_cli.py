@@ -16,9 +16,10 @@ from scripted import ScriptedModel, Step, call, say
 from harness import __version__
 from harness.cli import main
 from harness.config import Config, HarnessConfig
+from harness.evals import EvalStopped
 from harness.job import Job, JobSummary, run_job
-from harness.models import RateLimited
-from harness.parts.tools import ToolError
+from harness.models import Unavailable
+from harness.parts.tools import SandboxError
 from harness.repo import commit, git
 from harness.task import load_task
 from harness.tools.shell import LocalRunner, Outcome
@@ -242,7 +243,7 @@ def test_the_reviewers_table_names_its_model(
 @pytest.mark.parametrize("command", [["run", "ws", "--task", "task.toml"], [*EVAL, "--only", "bare"]])
 def test_a_reviewer_that_is_off_needs_no_key(ws: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]) -> None:
     def rate_limited(*_: Any, **__: Any) -> None:
-        raise RateLimited("started")
+        raise EvalStopped("started")
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr("harness.cli.run_eval", rate_limited)
@@ -323,7 +324,7 @@ def test_run_explains_that_the_checks_cannot_run(
 ) -> None:
     class Broken(LocalRunner):
         def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
-            raise ToolError("could not build the sandbox image")
+            raise SandboxError("could not build the sandbox image")
 
     ping_with(monkeypatch, call("write_file", path="one.py", content="x = 1\n"), say("done"))
     monkeypatch.setattr("harness.agent.make_runner", lambda _: Broken())
@@ -353,6 +354,14 @@ def test_run_explains_that_the_work_was_not_committed(ws: Path, monkeypatch: pyt
     error = capsys.readouterr().err
     assert error.startswith("error: the finished work was not committed, because git did not add ")
     assert "nested/" in error and "still in the workspace" in error and error.endswith("run ws --resume\n")
+
+
+def test_run_pauses_when_the_model_is_not_available(ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    ping_with(monkeypatch, Unavailable("HTTP 401: bad key; check the API key"))
+    monkeypatch.setattr("harness.cli.run_job", run_job)
+    assert main(["run", "ws", "--task", "task.toml"]) == 1
+    out = capsys.readouterr().out
+    assert "paused: HTTP 401: bad key; check the API key\nresume later: harness run ws --resume" in out
 
 
 def test_run_lists_the_features_left_for_a_person_and_why(

@@ -22,7 +22,7 @@ from harness.agent import CRASH, Emit, RunResult, run_session
 from harness.config import Config
 from harness.cost import Spending
 from harness.parts.check_gate import CHECKS_FAILED
-from harness.parts.tools import ToolError
+from harness.parts.tools import SandboxError
 from harness.repo import (
     KEEP_OUT_OF_NESTED,
     STATE_DIR,
@@ -62,6 +62,8 @@ class Feature(TaskSpec):
 
 
 FEATURES = TypeAdapter(list[Feature])
+PAUSES = {"rate_limited": "rate limit", "unavailable": "model not available"}
+"""The endings of a session that no feature causes: the job stops, and no attempt is counted."""
 
 
 @dataclass
@@ -143,7 +145,7 @@ class JobSummary(BaseModel):
     """Why each of them failed the last time."""
     remaining: list[str] = []
     paused: str = ""
-    """Why the job stopped early without failing (a provider's rate limit); resume it later."""
+    """Why the job stopped early without failing (see `PAUSES`); resume it later."""
 
 
 def memory_context(job: Job) -> str:
@@ -208,8 +210,8 @@ class Steps:
         try:
             # an empty context, or LangGraph would make the worker's graph a part of the job's
             result = Context().run(session)
-        except ToolError:
-            raise  # not the agent's fault: without a sandbox every feature would fail
+        except SandboxError:
+            raise  # not the agent's fault: every feature would fail
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
             self.emit("crash", {"error": error, "traceback": traceback.format_exc()})
@@ -225,7 +227,7 @@ class Steps:
     def after_work(self, state: JobState) -> Literal["finish", "hand_off", "pause", "fail"]:
         if state["status"] == "done":
             return "finish"
-        if state["status"] == "rate_limited":
+        if state["status"] in PAUSES:
             return "pause"
         if state["status"] == "reset" and state["resets"] < self.config.harness.max_resets:
             return "hand_off"
@@ -269,7 +271,7 @@ class Steps:
         """Not the agent's fault: no attempt is counted."""
         discard_changes(self.job.root)
         text = f"{state['reason']}\nResume the job later with --resume."
-        self.job.note(state["feature"], "paused (rate limit)", text)
+        self.job.note(state["feature"], f"paused ({PAUSES[state['status']]})", text)
 
 
 def job_graph(steps: Steps) -> CompiledStateGraph[JobState, None, JobState, JobState]:
@@ -308,5 +310,5 @@ def run_job(
         passed=[f.id for f in features if f.passes],
         left_for_person={f.id: f.failure for f in features if f.left_for_person},
         remaining=[f.id for f in features if f.open],
-        paused=state["reason"] if state.get("status") == "rate_limited" else "",
+        paused=state["reason"] if state.get("status") in PAUSES else "",
     )

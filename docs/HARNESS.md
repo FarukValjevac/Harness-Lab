@@ -47,7 +47,7 @@ flowchart LR
     work -- done --> finish --> pick
     work -- context full --> hand_off --> work
     work -- failed or crashed --> fail --> pick
-    work -- rate limit --> pause --> E
+    work -- rate limit or no model --> pause --> E
 ```
 
 - **`work`** gives the feature to a fresh worker: a new session that sees the task, the notes and the recent commits.
@@ -57,8 +57,14 @@ flowchart LR
 - **What became of a feature** is written from the job's record in `.harness/features.json`, never from what the worker
   says.
 
-These stop the job without counting an attempt: a rate limit, a sandbox that does not build, and finished work that
-cannot be saved or committed, which then stays in the workspace. `--resume` continues.
+These stop the job without counting an attempt, because no feature causes them; `--resume` continues:
+
+- a rate limit, and a model that is not available: no server, or HTTP 401, 402, 403 or 404. Other errors of the model
+  count as a failed attempt;
+- a sandbox that does not build;
+- finished work that cannot be saved or committed, which then stays in the workspace.
+
+An eval stops for the first two as well and keeps the runs it has finished.
 
 ## Choosing the parts
 
@@ -76,7 +82,7 @@ fixed order, because some orders are wrong. The other settings there tune a part
 | `Budget` | A session has no limit on steps, time or dollars; one that never answers crashes at LangGraph's recursion limit (9,999 graph steps, over a thousand model calls). `max_dollars` without it is an error. |
 | `LoopBreaker` | Nobody tells the model that it repeats a failing call. |
 | `TrimHistory` | The model reads its own long replies back in full. |
-| `ToolErrors` | An unexpected error in a tool ends the run with that error; an eval counts it as a failed run. Expected ones, such as a wrong path, still go back to the model. |
+| `ToolErrors` | An unexpected error in a tool ends the run with that error; an eval counts it as a failed run. Expected ones, such as a wrong path, still go back to the model. A sandbox that does not build ends the run either way. |
 | `ToolRepair` | A tool call written as text counts as the final answer, and so does text beside a call with broken JSON; without such text, that call is an empty reply. `harness ping` does not repair calls then either. A call of an unknown tool still gets an error back. |
 
 The evals measure what each part adds by leaving it out: a configuration in [`evals.toml`](../evals.toml) names what

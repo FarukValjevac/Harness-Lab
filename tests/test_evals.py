@@ -10,10 +10,10 @@ from scripted import ScriptedModel, call, say, used
 
 from harness.agent import RunResult, run_session
 from harness.config import Config, HarnessConfig, Part, SandboxConfig, load_config
-from harness.evals import EvalConfig, Outcome, load_configs, results_table, run_eval, write_results
+from harness.evals import EvalConfig, EvalStopped, Outcome, load_configs, results_table, run_eval, write_results
 from harness.grading import apply_edits, load_suite
 from harness.job import Job
-from harness.models import RateLimited
+from harness.parts.tools import SandboxError
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
@@ -250,15 +250,26 @@ def test_an_eval_says_how_many_attempts_it_allowed(tmp_path: Path) -> None:
     assert json.loads((tmp_path / "results.json").read_text())[0]["max_attempts"] == 2
 
 
-def test_eval_stops_on_a_rate_limit_and_keeps_finished_runs(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "stop",
+    [
+        RunResult("rate_limited", reason="rate limit: daily cap"),
+        RunResult("unavailable", reason="HTTP 401: bad key"),
+        SandboxError("could not build the sandbox image"),
+    ],
+    ids=["rate limit", "model", "sandbox"],
+)
+def test_eval_stops_on_what_no_run_causes_and_keeps_finished_runs(tmp_path: Path, stop: RunResult | Exception) -> None:
     def solve(spec: Any, ws: Workspace, *args: Any, **kwargs: Any) -> RunResult:
         if spec.id == "roman":
-            return RunResult("rate_limited", reason="rate limit: daily cap")
+            if isinstance(stop, Exception):
+                raise stop
+            return stop
         return RunResult("done", answer="done")
 
     config = Config(sandbox=SandboxConfig(kind="local"))
     configs = load_configs(ROOT / "evals.toml", config.harness, only=["bare"])
-    with pytest.raises(RateLimited, match="daily cap"):
+    with pytest.raises(EvalStopped, match=r"daily cap|bad key|could not build"):
         run_eval(
             SUITE,
             configs,

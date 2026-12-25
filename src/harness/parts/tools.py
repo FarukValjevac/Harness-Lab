@@ -13,6 +13,10 @@ class ToolError(ToolException):
     """An expected failure the agent should read and react to (bad path, command refused ...)."""
 
 
+class SandboxError(Exception):
+    """No command can run, whatever the agent does. Ends the run: the agent could only waste its steps on it."""
+
+
 def problems(exc: ValidationError, whole: str = "") -> list[str]:
     """What is wrong, one line per problem with where it is; `whole` names the input if it is wrong as a whole."""
     found = []

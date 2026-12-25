@@ -27,7 +27,7 @@ from langgraph.runtime import Runtime
 from harness.checks import standard_checks
 from harness.config import Config, Part
 from harness.cost import Spending
-from harness.models import RateLimited
+from harness.models import RateLimited, Unavailable
 from harness.parts import (
     Budget,
     CheckGate,
@@ -51,7 +51,9 @@ from harness.tools.files import Workspace, file_tools
 from harness.tools.shell import Runner, command_tool, make_runner
 from harness.tools.web import PageCache, web_tools
 
-Status = Literal["done", "max_steps", "timeout", "max_dollars", "model_error", "rate_limited", "reset", "crash"]
+Status = Literal[
+    "done", "max_steps", "timeout", "max_dollars", "model_error", "rate_limited", "unavailable", "reset", "crash"
+]
 
 CRASH: Status = "crash"
 """A session that raised. Only a job has this status: it catches the error and goes on."""
@@ -254,6 +256,8 @@ def run_agent(
             state |= ending("done", "final answer accepted", str(state["messages"][-1].text))
     except RateLimited as exc:
         state |= ending("rate_limited", str(exc))
+    except Unavailable as exc:
+        state |= ending("unavailable", str(exc))
     except ModelError as exc:
         state |= ending("model_error", str(exc))
     result = RunResult(

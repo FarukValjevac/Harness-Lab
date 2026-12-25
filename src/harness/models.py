@@ -3,7 +3,7 @@
 import os
 from collections.abc import Mapping
 
-from langchain_core.exceptions import ModelRateLimitError
+from langchain_core.exceptions import ModelConnectionError, ModelRateLimitError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from pydantic import SecretStr
@@ -22,6 +22,13 @@ class MissingKeyError(RuntimeError):
 
 class RateLimited(ModelRateLimitError):
     """The provider's rate limit needs a longer wait than allowed (a daily cap): pause and resume later."""
+
+
+class Unavailable(ModelConnectionError):
+    """No call can succeed until a person changes something: no server, or it refuses the key, account or model.
+
+    LangChain's type for a model that cannot be reached, so the parts know it too.
+    """
 
 
 def chat_model(config: ModelConfig, env: Mapping[str, str] = os.environ) -> BaseChatModel:

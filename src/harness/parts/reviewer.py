@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal, NotRequired
 
 from langchain_core.callbacks import dispatch_custom_event
-from langchain_core.exceptions import ModelError, ModelRateLimitError
+from langchain_core.exceptions import ModelConnectionError, ModelError, ModelRateLimitError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
@@ -84,7 +84,7 @@ def review(model: BaseChatModel, kind: Kind, task: str, work: str) -> Review:
     ]
     try:
         reply = model.invoke(messages)
-    except ModelRateLimitError:
+    except (ModelRateLimitError, ModelConnectionError):
         raise  # worth another try later; as a rejection the work would pass unreviewed in the end
     except ModelError as exc:
         return Review("reject", [f"The reviewer could not be reached ({exc})."])

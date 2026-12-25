@@ -17,8 +17,8 @@ from scripted import ScriptedModel, call, say, used
 from harness.agent import RunResult, run_session
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.job import Feature, Job, JobState, Steps, memory_context, run_job
-from harness.models import RateLimited
-from harness.parts.tools import ToolError
+from harness.models import RateLimited, Unavailable
+from harness.parts.tools import SandboxError, ToolError
 from harness.repo import JobError, commit, discard_changes, git, workspace_diff
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
@@ -177,9 +177,33 @@ def test_a_failed_feature_keeps_its_attempts_when_the_job_is_paused_and_resumed(
 
 
 def test_an_unbuildable_sandbox_stops_the_job_without_counting_an_attempt(job: Job) -> None:
-    with pytest.raises(ToolError, match="sandbox"):
-        run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, ToolError("no sandbox")))
-    assert job.features()[0].attempts == 0 and (job.root / "one-1.py").exists()
+    class Broken(LocalRunner):
+        def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+            raise SandboxError("no sandbox")
+
+    # a worker that keeps trying would use up its steps, and that counts
+    write, retry = call("write_file", path="one.py", content="x = 1\n"), call("run_command", command="ls")
+    model = ScriptedModel([write, *[retry] * 90])
+    with pytest.raises(SandboxError, match="no sandbox"):
+        run_job(job, CONFIG, model, runner=Broken())
+    assert job.features()[0].attempts == 0 and (job.root / "one.py").exists()
+
+
+def test_an_unavailable_model_stops_the_job_without_counting_an_attempt(job: Job) -> None:
+    refused = Unavailable("HTTP 401: bad key; check the API key")
+    summary = run_job(job, CONFIG, ScriptedModel([refused] * 4), runner=LocalRunner())
+    assert summary.paused == "HTTP 401: bad key; check the API key" and summary.remaining == ["one", "two"]
+    assert job.features()[0].attempts == 0 and not summary.left_for_person
+    assert "one · paused (model not available)" in job.progress_file.read_text()
+
+    assert run_job(job, CONFIG, ScriptedModel([say("one"), say("two")]), runner=LocalRunner()).passed == ["one", "two"]
+
+
+def test_an_unavailable_reviewer_stops_the_job_without_counting_an_attempt(job: Job) -> None:
+    worker = ScriptedModel([call("write_file", path="one.py", content="x = 1\n"), say("done")])
+    reviewer = ScriptedModel([Unavailable("cannot reach the server")])
+    summary = run_job(job, REVIEWED, worker, reviewer=reviewer, runner=LocalRunner())
+    assert summary.paused == "cannot reach the server" and job.features()[0].attempts == 0
 
 
 def test_a_job_from_before_attempts_were_limited_resumes(job: Job) -> None:

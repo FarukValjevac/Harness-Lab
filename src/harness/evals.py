@@ -20,11 +20,14 @@ from harness.agent import CRASH, RunResult, run_session
 from harness.config import Config, HarnessConfig, Part, toml_list, v1_settings
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
 from harness.job import Job, run_job
-from harness.models import RateLimited
-from harness.parts.tools import problems
+from harness.parts.tools import SandboxError, problems
 from harness.task import TaskSpec
 from harness.tools.shell import Runner, make_runner
 from harness.trace import Tracer, read_trace, run_meta
+
+
+class EvalStopped(Exception):
+    """Something that no configuration causes, such as a rate limit: a run would count as failed for no reason."""
 
 
 @dataclass(frozen=True)
@@ -115,7 +118,7 @@ def run_one(
             emit=tracer.emit,
         )
         if summary.paused:
-            raise RateLimited(summary.paused)
+            raise EvalStopped(summary.paused)
         failure = summary.left_for_person.get(task.id, "")
         if failure.startswith(CRASH):  # a crash is a failed run, not a skipped one
             grade = Grade(False, failure)
@@ -128,8 +131,10 @@ def run_one(
                 if answer_file.exists()
                 else Grade(False, "no answer")
             )
-    except RateLimited:
-        raise  # the provider's limit, not the agent's failure: stop the eval instead of counting a failed run
+    except EvalStopped:
+        raise
+    except SandboxError as exc:
+        raise EvalStopped(str(exc)) from exc
     except Exception as exc:  # and so is one of the harness itself
         grade = Grade(False, f"crash: {type(exc).__name__}: {exc}")
     records = read_trace(tracer.path) if tracer.path.exists() else []
