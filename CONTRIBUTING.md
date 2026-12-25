@@ -77,7 +77,8 @@ A task needs no harness code. The easy tasks show the format:
 - A hard task is also named in `practice/hard/splits.toml`, in either `eval` or `held-out`. The grader, solution and setup
   of a held-out task go into `practice/hard/held-out/`, in the same folders. `harness eval --split eval` runs one split.
 - **A research task** is `tasks/<id>.toml` with `kind = "research"` and `graders/<id>.toml` with the `facts` the
-  answer must contain. `research-python` is an example.
+  answer must contain. `research-python` is an example. A hard one also has a `reference`: a right answer with its
+  sources, for the judge.
 - `tests/test_grading.py` checks the easy code tasks, and every code task has to meet the same rule: its reference
   solution must pass its grader, and the untouched workspace must fail it. For a research task, check by hand that the
   facts are on the cited public page.

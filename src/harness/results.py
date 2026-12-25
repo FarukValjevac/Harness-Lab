@@ -9,6 +9,8 @@ from typing import Any
 
 from harness.trace import redact, secret_values
 
+UNGRADED = "?"
+
 
 @dataclass
 class Outcome:
@@ -32,6 +34,12 @@ class Outcome:
     """None: the cost of at least one call is not known."""
     finished: bool = False
     """The harness took the task as done, so none was left for a person. The hidden grader may still fail it."""
+    grade: str = ""
+    """The judge's, for a research answer: A, B, C, F or `UNGRADED`. Empty: the task has no reference answer."""
+    judge_score: float | None = None
+    """The grade as a number from 0 to 3. None: there is no grade."""
+    judge_dollars: float | None = 0.0
+    """What the judge cost, which is not in `dollars`. None: not known."""
 
 
 @dataclass(frozen=True)
@@ -39,6 +47,8 @@ class Measure:
     title: str
     of: Callable[[Outcome], float | None]
     show: Callable[[float], str]
+    skip_unknown: bool = False
+    """Leave out the runs without a value, instead of calling the average unknown."""
 
 
 MEASURES = {
@@ -49,7 +59,11 @@ MEASURES = {
     "calls": Measure("Model calls", lambda o: o.calls, "{:.1f}".format),
     "steps": Measure("Steps", lambda o: o.steps, "{:.1f}".format),
     "minutes": Measure("Time", lambda o: o.seconds / 60, "{:.1f} min".format),
+    "judge_score": Measure("Judge (0 to 3)", lambda o: o.judge_score, "{:.1f}".format, skip_unknown=True),
+    "judge_dollars": Measure("Judge cost", lambda o: o.judge_dollars, "${:.4f}".format),
 }
+JUDGED = ("judge_score", "judge_dollars")
+"""Shown only when the judge graded something."""
 TOTALS = ("dollars", "tokens", "calls", "steps", "minutes")
 
 
@@ -59,13 +73,15 @@ def _values(outcomes: list[Outcome], measure: str) -> list[float] | None:
     return known if len(known) == len(values) else None
 
 
-def _by_task(outcomes: list[Outcome]) -> list[list[Outcome]]:
+def _by_task(outcomes: list[Outcome], measure: str) -> list[list[Outcome]]:
+    if MEASURES[measure].skip_unknown:
+        outcomes = [o for o in outcomes if MEASURES[measure].of(o) is not None]
     return [[o for o in outcomes if o.task == task] for task in dict.fromkeys(o.task for o in outcomes)]
 
 
 def average(outcomes: list[Outcome], measure: str) -> float | None:
     """Every task counts the same, also when a stopped eval ran some of them more often."""
-    per_task = [_values(runs, measure) for runs in _by_task(outcomes)]
+    per_task = [_values(runs, measure) for runs in _by_task(outcomes, measure)]
     known = [fmean(values) for values in per_task if values]
     return fmean(known) if known and len(known) == len(per_task) else None
 
@@ -82,7 +98,7 @@ def noise(outcomes: list[Outcome], measure: str) -> float | None:
     runs of each task moves √N times less. None if a task ran only once.
     """
     spreads = []
-    for runs in _by_task(outcomes):
+    for runs in _by_task(outcomes, measure):
         values = _values(runs, measure)
         if values is None or len(values) < 2:
             return None
@@ -108,21 +124,27 @@ def _table(*rows: list[str]) -> list[str]:
     return [lines[0], "|" + "---|" * len(rows[0]), *lines[1:]]
 
 
-def _configuration(name: str, rows: list[Outcome]) -> list[str]:
+def _configuration(name: str, rows: list[Outcome], measures: list[str]) -> list[str]:
     return [
         name,
         f"**{_rate(rows)}** ({_with_noise(rows, 'pass_rate')})",
         _rate([o for o in rows if o.kind == "code"]),
         _rate([o for o in rows if o.kind == "research"]),
-        *(_with_noise(rows, measure) for measure in MEASURES if measure != "pass_rate"),
+        *(_with_noise(rows, measure) for measure in measures),
         str(sum(o.passthroughs for o in rows)),
         str(rows[0].max_attempts),
     ]
 
 
-def _totals(name: str, task: str, rows: list[Outcome]) -> list[str]:
+def _marks(rows: list[Outcome]) -> str:
+    """How each run went, and the grade of each that has one: `✓✗ AF`."""
+    marks = "".join("✓" if o.passed else "✗" for o in rows)
+    return " ".join([marks, *filter(None, ["".join(o.grade for o in rows)])])
+
+
+def _totals(name: str, task: str, rows: list[Outcome], measures: list[str]) -> list[str]:
     finished = f"{sum(o.finished for o in rows)}/{len(rows)}"
-    return [name, task, _rate(rows), finished, *(_shown(measure, total(rows, measure)) for measure in TOTALS)]
+    return [name, task, _rate(rows), finished, *(_shown(measure, total(rows, measure)) for measure in measures)]
 
 
 def _noise_lines(by_config: dict[str, list[Outcome]]) -> list[str]:
@@ -135,14 +157,25 @@ def _noise_lines(by_config: dict[str, list[Outcome]]) -> list[str]:
     return [explained] * (True in known) + [unknown] * (False in known)
 
 
+def _judge_lines(outcomes: list[Outcome]) -> list[str]:
+    if not any(o.grade for o in outcomes):
+        return []
+    ungraded = sum(o.grade == UNGRADED for o in outcomes)
+    left_out = f" {ungraded} answers could not be graded (`{UNGRADED}`) and are left out." if ungraded else ""
+    return [f"The judge graded the answers to tasks with a reference answer: A = 3, B = 2, C = 1, F = 0.{left_out}"]
+
+
 def results_table(outcomes: list[Outcome], meta: dict[str, Any], date: str | None = None, workers: int = 1) -> str:
     """`meta` says what produced the outcomes, as in their traces (see `run_meta`)."""
     date = date or datetime.now().strftime("%Y-%m-%d")
     tasks = list(dict.fromkeys(o.task for o in outcomes))
     configs = {name: [o for o in outcomes if o.config == name] for name in dict.fromkeys(o.config for o in outcomes)}
     runs = {(name, task): [o for o in rows if o.task == task] for name, rows in configs.items() for task in tasks}
-    marks = {key: "".join("✓" if o.passed else "✗" for o in rows) for key, rows in runs.items()}
+    marks = {key: _marks(rows) for key, rows in runs.items()}
     titles = {measure: MEASURES[measure].title for measure in MEASURES}
+    judged = _judge_lines(outcomes)
+    averages = [measure for measure in MEASURES if measure != "pass_rate" and (judged or measure not in JUDGED)]
+    totals = [*TOTALS, *(["judge_dollars"] if judged else [])]
     lines = [
         f"### Results · {meta['model']} via {meta['provider']} · {date}"
         + (f" · split {meta['split']}" if "split" in meta else "")
@@ -163,14 +196,15 @@ def results_table(outcomes: list[Outcome], meta: dict[str, Any], date: str | Non
                 "Passed",
                 "Code",
                 "Research",
-                *list(titles.values())[1:],
+                *(titles[measure] for measure in averages),
                 "Pass-throughs (total)",
                 "Max attempts",
             ],
-            *(_configuration(name, rows) for name, rows in configs.items()),
+            *(_configuration(name, rows, averages) for name, rows in configs.items()),
         ),
         "",
         *_noise_lines(configs),
+        *judged,
         "",
         "<details><summary>Per task</summary>",
         "",
@@ -179,13 +213,13 @@ def results_table(outcomes: list[Outcome], meta: dict[str, Any], date: str | Non
         "Totals of all runs:",
         "",
         *_table(
-            ["Harness", "Task", "Passed", "Without a person", *(titles[measure] for measure in TOTALS)],
+            ["Harness", "Task", "Passed", "Without a person", *(titles[measure] for measure in totals)],
             *(
                 row
                 for name, rows in configs.items()
                 for row in [
-                    *(_totals(name, task, runs[name, task]) for task in tasks if runs[name, task]),
-                    _totals(name, "**all**", rows),
+                    *(_totals(name, task, runs[name, task], totals) for task in tasks if runs[name, task]),
+                    _totals(name, "**all**", rows, totals),
                 ]
             ),
         ),

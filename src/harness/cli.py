@@ -316,8 +316,13 @@ def names_in(value: str) -> list[str] | None:
 
 
 def show_run(o: Outcome) -> None:
-    mark = "✓" if o.passed else "✗"
-    print(f"  {mark} {o.config:<12} {o.task:<20} {o.steps:>3} steps {o.seconds:>6.0f}s  {o.detail}")
+    mark, grade = "✓" if o.passed else "✗", f" · judge: {o.grade}" if o.grade else ""
+    print(f"  {mark} {o.config:<12} {o.task:<20} {o.steps:>3} steps {o.seconds:>6.0f}s  {o.detail}{grade}")
+
+
+def has_references(suite: Suite, tasks: list[str] | None) -> bool:
+    """Whether the judge has something to grade."""
+    return any(suite.research_grader(task.id).reference for task in suite.tasks(tasks) if task.kind == "research")
 
 
 def evaluate(args: argparse.Namespace) -> int:
@@ -346,6 +351,11 @@ def evaluate(args: argparse.Namespace) -> int:
     if (models := chat_models(config, {part for c in configs for part in c.harness.parts})) is None:
         return 2
     model, reviewer, screener = models
+    try:
+        judge_model = role_model(config, "judge") if has_references(suite, tasks) else None
+    except (MissingKeyError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     meta = run_meta(config, version_in_use(config, suite.workspace)) | ({"split": args.split} if args.split else {})
     out = eval_dir(args.runs, config.model().model)
     print(f"{len(configs)} configs × {len(suite.tasks(tasks))} tasks × {args.repeat} · traces in {out}")
@@ -374,6 +384,7 @@ def evaluate(args: argparse.Namespace) -> int:
             args.repeat,
             reviewer=reviewer,
             screener=screener,
+            judge_model=judge_model,
             progress=show_run,
             workers=args.workers,
             outcomes=finished,

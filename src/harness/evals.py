@@ -9,7 +9,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, get_args
@@ -19,11 +19,13 @@ from pydantic import BaseModel, ValidationError
 
 from harness.agent import CRASH, RunResult, run_session
 from harness.config import Config, HarnessConfig, Part, toml_list, v1_settings
+from harness.cost import call_record
 from harness.dispatch import dispatch
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
 from harness.job import Job, run_job
+from harness.judge import SCORES, judge
 from harness.parts.tools import SandboxError, problems
-from harness.results import Outcome
+from harness.results import UNGRADED, Outcome
 from harness.task import TaskSpec
 from harness.tools.shell import Runner, StoppableRunner, make_runner
 from harness.trace import Tracer, read_trace, summarize_trace
@@ -92,6 +94,7 @@ def run_one(
     session: Callable[..., RunResult] = run_session,
     reviewer: BaseChatModel | None = None,
     screener: BaseChatModel | None = None,
+    judge_model: BaseChatModel | None = None,
 ) -> Outcome:
     started, finished = time.monotonic(), False
     tracer = Tracer(run_dir, meta=meta)
@@ -134,7 +137,7 @@ def run_one(
         grade = Grade(False, f"crash: {type(exc).__name__}: {exc}")
     records = read_trace(tracer.path) if tracer.path.exists() else []
     spent = summarize_trace(records)
-    return Outcome(
+    outcome = Outcome(
         eval_config.name,
         task.id,
         task.kind,
@@ -148,6 +151,36 @@ def run_one(
         calls=spent.model_calls,
         dollars=None if spent.unknown_costs else spent.cost,
         finished=finished,
+    )
+    if judge_model and task.kind == "research" and (reference := suite.research_grader(task.id).reference):
+        answer_file = run_dir / "workspace/research" / f"{task.id}.md"
+        answer = answer_file.read_text() if answer_file.is_file() else ""
+        return judged(outcome, judge_model, task, reference, answer, config, tracer)
+    return outcome
+
+
+def judged(
+    outcome: Outcome,
+    model: BaseChatModel,
+    task: TaskSpec,
+    reference: str,
+    answer: str,
+    config: Config,
+    tracer: Tracer,
+) -> Outcome:
+    """The outcome with the judge's grade, and what that cost."""
+    if not answer.strip():
+        return replace(outcome, grade="F", judge_score=SCORES["F"])
+    result = judge(model, task.goal, reference, answer)
+    call = call_record(model, result.reply, config.prices) if result.reply else None
+    verdict = result.verdict
+    data = verdict.model_dump(exclude={"reason"}) if verdict else {"grade": ""}
+    tracer.emit("judge", {**data, "detail": verdict.reason if verdict else result.problem, "call": call})
+    return replace(
+        outcome,
+        grade=verdict.grade if verdict else UNGRADED,
+        judge_score=verdict.score if verdict else None,
+        judge_dollars=call["cost"] if call else None,
     )
 
 
@@ -163,6 +196,7 @@ def run_eval(
     session: Callable[..., RunResult] = run_session,
     reviewer: BaseChatModel | None = None,
     screener: BaseChatModel | None = None,
+    judge_model: BaseChatModel | None = None,
     progress: Callable[[Outcome], None] = lambda _: None,
     workers: int = 1,
     outcomes: list[Outcome] | None = None,
@@ -190,10 +224,8 @@ def run_eval(
         run_dir = out / eval_config.name / (task.id if repeat == 1 else f"{task.id}-{n}")
         # LangChain changes a model on its first call, which fails while another thread uses the same one
         own = model.model_copy()
-        own_reviewer, own_screener = (role and role.model_copy() for role in (reviewer, screener))
-        outcome = run_one(
-            suite, task, eval_config, config, own, run_dir, runner, meta, session, own_reviewer, own_screener
-        )
+        others = [role and role.model_copy() for role in (reviewer, screener, judge_model)]
+        outcome = run_one(suite, task, eval_config, config, own, run_dir, runner, meta, session, *others)
         with saving:
             if stopped:  # what the stop did to the end of a run is not its result
                 return
