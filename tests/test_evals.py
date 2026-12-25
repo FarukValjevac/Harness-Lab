@@ -357,9 +357,11 @@ def test_results_files_name_the_configurations_and_never_overwrite(tmp_path: Pat
 def test_a_results_file_names_the_version_and_the_model_of_every_role(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("PROXY_KEY", "key-in-the-path")
+    monkeypatch.setenv("MODEL_KEY", "key-in-the-name")
     screener = ModelConfig(
-        provider="openai-compatible", model="small", base_url="http://me:pass@box:1234/key-in-the-path/v1?token=abc"
+        provider="openai-compatible",
+        model="key-in-the-name",
+        base_url="http://me:pass@box:1234/key-in-the-path/v1?token=abc",
     )
     config = Config(models={"worker": ModelConfig(), "screener": screener})
     outcomes = [Outcome("bare", "a", "code", True, "", 3, 60)]
@@ -374,6 +376,6 @@ def test_a_results_file_names_the_version_and_the_model_of_every_role(
         "| reviewer | ollama | harness-coder | http://localhost:11434/v1 |",
         "| improver | ollama | harness-coder | http://localhost:11434/v1 |",
         "| judge | ollama | harness-coder | http://localhost:11434/v1 |",
-        "| screener | openai-compatible | small | http://box:1234/[redacted]/v1 |",
+        "| screener | openai-compatible | [redacted] | http://box:1234 |",
         "",
     ]

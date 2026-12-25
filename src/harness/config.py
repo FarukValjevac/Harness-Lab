@@ -100,12 +100,15 @@ class ModelConfig(Strict):
         raise ValueError("provider 'openai-compatible' needs base_url")
 
     def endpoint(self) -> str:
-        """The URL for traces, results and messages: without the parts that can hold a password or a key.
+        """The address for traces, results and messages.
 
+        Of a `base_url` only the scheme, host and port: every other part, the path too, can hold a password or a key.
         Empty if `base_url` is missing, which matters only once the role is used.
         """
-        url = urlsplit(self.base_url or PRESETS.get(self.provider, ("", None))[0])
-        return url._replace(netloc=url.netloc.rpartition("@")[2], query="", fragment="").geturl().rstrip("/")
+        if self.base_url:
+            url = urlsplit(self.base_url)
+            return f"{url.scheme}://{url.netloc.rpartition('@')[2]}"
+        return PRESETS.get(self.provider, ("", None))[0]
 
     def key_env(self) -> str | None:
         """The environment variable that holds this model's API key, if it needs one."""

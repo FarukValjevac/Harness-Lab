@@ -63,11 +63,13 @@ def test_diff_shows_what_changed_in_every_file(checkout: Path) -> None:
     assert diff("v001", "v001") == ""
 
 
+@pytest.mark.parametrize("base", ['based_on = "v001"\n', ""])
 def test_a_version_that_waits_for_approval_is_listed_as_such(
-    checkout: Path, capsys: pytest.CaptureFixture[str]
+    checkout: Path, capsys: pytest.CaptureFixture[str], base: str
 ) -> None:
-    record = checkout / "versions/v002/version.toml"
-    record.write_text(record.read_text().replace('approved_by = "Ada"\n', ""))
+    (checkout / "versions/v002/version.toml").write_text(
+        f'changed = "More steps."\nwhy = "x"\nproposed_by = "the improver"\nwhen = 2027-01-02\n{base}'
+    )
     assert main(["versions"]) == 0
     assert "v002 · 2027-01-02 · not approved · More steps." in capsys.readouterr().out
 
@@ -112,6 +114,43 @@ def test_the_version_in_use_has_the_same_settings_and_rules(checkout: Path) -> N
     assert version_in_use(TODAY, second) == __version__  # its rules with other settings
     assert version_in_use(config, checkout / "versions/v001") == __version__
     assert version_in_use(config, checkout) == __version__  # no AGENTS.md
+
+
+def test_a_workspace_whose_agents_md_cannot_be_read_has_no_version_name(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    second = checkout / "versions/v002"
+    config = load_config(second / "harness.toml", env={})
+    workspace = shutil.copytree(second, checkout / "workspace")
+    read_text = Path.read_text
+
+    def refuse(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path == workspace / "AGENTS.md":
+            raise PermissionError("no access")  # as chmod 0 does, except for root
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    assert version_in_use(config, workspace) == __version__
+
+
+def test_a_repository_without_a_commit_is_named_as_such(checkout: Path) -> None:
+    git(checkout, "init", "-q")
+    assert code_version() == "no commit"
+
+
+def test_changes_that_git_cannot_tell_are_named_as_unknown(checkout: Path) -> None:
+    ensure_repo(checkout)
+    commit_id = code_version()
+    (checkout / ".git/index").write_text("broken")
+    assert code_version() == f"{commit_id} + unknown changes"
+
+
+def test_a_new_file_counts_even_if_the_users_git_settings_hide_it(checkout: Path) -> None:
+    ensure_repo(checkout)
+    commit_id = code_version()
+    git(checkout, "config", "status.showUntrackedFiles", "no")
+    (checkout / "new.py").write_text("x = 1\n")
+    assert code_version() == f"{commit_id} + uncommitted changes"
 
 
 def test_other_settings_are_named_by_the_commit(checkout: Path) -> None:

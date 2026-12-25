@@ -167,17 +167,18 @@ A version is a folder in [`versions/`](../versions):
 - `version.toml`: what changed, why, who proposed it, who approved it (missing until somebody has), when, and the
   version it is based on. `v001` has no approval and no base: it is what was in use before.
 
-`harness versions` lists them, and `harness versions v001 v002` shows what changed between two. `v001` is where versions
-began. [`recipes/`](../recipes) holds how an improver finds the next one; `r001.md` is what `harness lessons` does, in
-words.
+`harness versions` lists them, `v001` as the start and any other without approval as not approved, and
+`harness versions v001 v002` shows what changed between two. [`recipes/`](../recipes) holds how an improver finds the
+next one; `r001.md` is based on what `harness lessons` does and says where it differs.
 
 Every results file and the first event of every trace name the harness version and, for each role, the provider, model
-and endpoint. A user name, password or query in an endpoint is left out. The version is the git commit of harness-lab,
-with `+ uncommitted changes` if there are any outside `results/`, or the version of the package without a repository. If
-the settings and the `AGENTS.md` of the run are exactly those of a version, its name stands in front: `v001 at 1a2b3c4`.
-Settings from environment variables count, and in an eval it is the settings before a configuration in `evals.toml` drops
-anything. An eval on `practice/easy`, the default suite, shows only the commit: its `AGENTS.md` is another one than the
-hard project's, which the versions hold.
+and endpoint. Of a `base_url` they name only the scheme, host and port, because the rest can hold a password or a key.
+The version is the git commit of harness-lab, with `+ uncommitted changes` if there are any outside `results/`, or
+`+ unknown changes` if git cannot tell. It is `no commit` in a repository without one, and the version of the package
+without a repository. If the settings and the `AGENTS.md` of the run are exactly those of a version, its name stands in
+front: `v001 at 1a2b3c4`. Settings from environment variables count, and in an eval it is the settings before a
+configuration in `evals.toml` drops anything. An eval on `practice/easy`, the default suite, shows only the commit: its
+`AGENTS.md` is another one than the hard project's, which the versions hold.
 
 ## Untrusted text
 

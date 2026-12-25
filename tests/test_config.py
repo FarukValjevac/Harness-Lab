@@ -159,15 +159,21 @@ def test_a_dollar_limit_needs_the_part_that_keeps_it(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("base_url", "endpoint"),
     [
-        ("https://me:s3cret@box:1234/v1/", "https://box:1234/v1"),
-        ("https://s3cret@box/v1", "https://box/v1"),
-        ("https://me:pa%2Fs3cret%40@box/v1", "https://box/v1"),
-        ("https://box/v1?key=s3cret#s3cret", "https://box/v1"),
+        ("https://me:s3cret@box:1234/v1/", "https://box:1234"),
+        ("https://s3cret@box/v1", "https://box"),
+        ("https://me:pa%2Fs3cret%40@box/v1", "https://box"),
+        ("https://box/v1?key=s3cret#s3cret", "https://box"),
+        ("https://box/s3cret/v1", "https://box"),
+        ("http://[::1]:1234/s3cret", "http://[::1]:1234"),
         (None, ""),
     ],
 )
 def test_the_endpoint_to_record_carries_no_credentials(base_url: str | None, endpoint: str) -> None:
     assert ModelConfig(provider="openai-compatible", base_url=base_url).endpoint() == endpoint
+
+
+def test_the_endpoint_of_a_preset_is_its_full_address() -> None:
+    assert ModelConfig(provider="openrouter").endpoint() == "https://openrouter.ai/api/v1"
 
 
 @pytest.mark.parametrize(

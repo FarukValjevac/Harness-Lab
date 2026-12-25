@@ -27,7 +27,7 @@ from harness.repo import STATE_DIR, JobError, NotDiscardedError
 from harness.task import SpecError, load_task
 from harness.tools.shell import STOP_SIGNALS, stopped_once
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
-from harness.versions import diff, load_version, version_in_use, version_names
+from harness.versions import FIRST, diff, load_version, version_in_use, version_names
 
 
 def at_least_one(value: str) -> int:
@@ -391,7 +391,7 @@ def show_versions(names: list[str]) -> int:
                 print_invalid(Path(name), exc)
                 status = 2
                 continue
-            waiting = "not approved" if record.based_on else "the start"
+            waiting = "the start" if name == FIRST else "not approved"
             approval = f"approved by {record.approved_by}" if record.approved_by else waiting
             print(f"{name} · {record.when} · {approval} · {record.changed}")
         return status
