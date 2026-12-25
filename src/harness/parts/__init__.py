@@ -16,6 +16,7 @@ from harness.parts.context_reset import ContextReset
 from harness.parts.guides import Guides
 from harness.parts.loop_breaker import LoopBreaker
 from harness.parts.reviewer import Reviewer
+from harness.parts.screener import Screener
 from harness.parts.tool_errors import ToolErrors
 from harness.parts.tool_repair import ToolRepair
 from harness.parts.trim_history import TrimHistory
@@ -31,6 +32,7 @@ __all__ = [
     "Guides",
     "LoopBreaker",
     "Reviewer",
+    "Screener",
     "ToolErrors",
     "ToolRepair",
     "TrimHistory",

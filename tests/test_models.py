@@ -1,6 +1,7 @@
+import hashlib
 import json
-from collections.abc import Callable, Iterator
-from itertools import pairwise
+from collections.abc import Callable, Iterable, Iterator
+from itertools import pairwise, repeat
 from pathlib import Path
 from typing import Any
 
@@ -8,14 +9,15 @@ import httpx
 import httpx2
 import pytest
 from langchain_anthropic import ChatAnthropic
-from langchain_core.exceptions import ModelError
+from langchain_core.exceptions import ModelAPIError, ModelError, ModelTimeoutError
 from langchain_core.messages import AIMessage
+from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
 from harness.agent import run_agent
 from harness.clients import retry_after
-from harness.config import Config, ModelConfig
+from harness.config import Config, ModelConfig, Part, Role
 from harness.models import (
     CACHE_SYSTEM_PROMPT,
     MissingKeyError,
@@ -23,8 +25,9 @@ from harness.models import (
     Unavailable,
     chat_model,
     role_model,
-    worker_and_reviewer,
+    session_models,
 )
+from harness.parts import ContextReset, Guides, ToolRepair, TrimHistory
 from harness.parts.tool_repair import argument_error, repaired
 from harness.tools.files import Workspace, WriteArgs, file_tools
 
@@ -98,16 +101,18 @@ def test_a_role_without_a_table_falls_back_to_the_worker() -> None:
     assert isinstance(judge, ChatOpenAI) and judge.model_name == "small"
 
 
-def test_a_reviewer_without_a_table_shares_the_workers_client() -> None:
-    worker, reviewer = worker_and_reviewer(Config(), reviewed=True)
-    assert worker.name == "harness-coder" and reviewer is None  # `run_job` then reviews with the worker's
+def test_a_role_of_a_part_without_a_table_shares_the_workers_client() -> None:
+    worker, reviewer, screener = session_models(Config(), ["Reviewer", "Screener"])
+    assert worker.name == "harness-coder"
+    assert reviewer is None and screener is None  # `run_session` then uses the worker's
 
 
-def test_a_reviewer_with_a_table_gets_its_own_client_only_when_work_is_reviewed() -> None:
-    own = Config(models={"worker": ModelConfig(), "reviewer": ModelConfig(model="other")})
-    _, reviewer = worker_and_reviewer(own, reviewed=True)
-    assert reviewer is not None and reviewer.name == "other"
-    assert worker_and_reviewer(own, reviewed=False)[1] is None
+@pytest.mark.parametrize(("role", "part"), [("reviewer", "Reviewer"), ("screener", "Screener")])
+def test_a_role_with_a_table_gets_its_own_client_only_when_its_part_is_in_use(role: Role, part: Part) -> None:
+    own = Config(models={"worker": ModelConfig(), role: ModelConfig(model="other")})
+    _, *others = session_models(own, [part])
+    assert [model.name for model in others if model] == ["other"]
+    assert session_models(own, ["Budget"])[1:] == (None, None)
 
 
 # What goes over the wire. The clients are real; only the transport under them is replaced.
@@ -305,7 +310,11 @@ def test_an_error_that_the_request_may_cause_is_not_unavailable(
 
     with pytest.raises(ModelError) as raised:
         ask(handler, **config)
-    assert type(raised.value) is ModelError
+    if isinstance(answer, Exception):
+        expected: type[ModelError] = ModelTimeoutError
+    else:
+        expected = ModelAPIError if answer in (500, 503) else ModelError
+    assert type(raised.value) is expected
 
 
 @pytest.mark.parametrize("status", [401, 429, 503])
@@ -405,3 +414,92 @@ def test_retry_after_accepts_seconds_and_http_dates() -> None:
     assert retry_after(headers("Wed, 21 Oct 2015 07:28:30 GMT"), now=lambda: 1445412480.0) == 30.0
     assert retry_after(headers("soon")) is None
     assert retry_after(httpx.Headers()) is None
+
+
+class Claude:
+    """Anthropic's API as far as it is strict: no temperature, and thinking only after what it was signed with."""
+
+    def __init__(self, *replies: list[dict[str, Any]], tokens: Iterable[int] = repeat(10)) -> None:
+        self.replies = iter(replies)
+        self.tokens = iter(tokens)
+        self.sent: list[dict[str, Any]] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.read())
+        assert "temperature" not in body
+        for i, message in enumerate(body["messages"]):
+            for block in message["content"] if isinstance(message["content"], list) else []:
+                assert block.get("signature") in (None, self.signature(body, i)), "the history was changed"
+        self.sent.append(body)
+        thinking = {"type": "thinking", "thinking": "", "signature": self.signature(body, len(body["messages"]))}
+        content = [thinking, *next(self.replies)]
+        usage = {"input_tokens": next(self.tokens), "output_tokens": 5}
+        head = {"id": "m1", "type": "message", "role": "assistant", "model": "claude-x"}
+        stop = "tool_use" if content[-1]["type"] == "tool_use" else "end_turn"
+        return httpx2.Response(200, json={**head, "content": content, "stop_reason": stop, "usage": usage})
+
+    @staticmethod
+    def signature(body: dict[str, Any], length: int) -> str:
+        before = body.get("system"), body.get("tools"), body["messages"][:length]
+        return hashlib.sha256(json.dumps(before).encode()).hexdigest()
+
+
+@tool
+def look() -> str:
+    """Look around."""
+    return "nothing"
+
+
+def use(call_id: str) -> dict[str, Any]:
+    return {"type": "tool_use", "id": call_id, "name": "look", "input": {}}
+
+
+def text(words: str) -> dict[str, Any]:
+    return {"type": "text", "text": words}
+
+
+def test_claude_gets_its_history_back_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    claude = Claude([text("word " * 1_000), use("a")], [use("b")], [text("done")])
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", lambda _, request: claude(request))
+    model = chat_model(ModelConfig(provider="anthropic", effort="low"), KEYS)
+    parts = [TrimHistory(), Guides(text="Look first."), ToolRepair()]
+    result = run_agent("t", model=model, tools=[look], system="s", parts=parts)
+    assert (result.status, result.answer) == ("done", "done"), result.reason
+    first = claude.sent[2]["messages"][1]["content"]
+    assert [block["type"] for block in first] == ["thinking", "text", "tool_use"]
+    assert first[1]["text"].strip() == ("word " * 1_000).strip()
+    assert len(claude.sent) == 3 and claude.sent[0]["output_config"] == {"effort": "low"}
+
+
+def test_claude_writes_the_handoff_note_on_its_unchanged_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    claude = Claude([use("a")], [text("word " * 1_000), use("b")], [text("half done")], tokens=[10, 90, 90])
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", lambda _, request: claude(request))
+    model = chat_model(ModelConfig(provider="anthropic"), KEYS)
+    parts = [TrimHistory(), Guides(text="Look first."), ContextReset(model, 80), ToolRepair()]
+    result = run_agent("t", model=model, tools=[look], system="s", parts=parts)
+    assert (result.status, result.answer) == ("reset", "half done")
+
+
+def test_a_refusal_is_an_error_and_not_an_empty_reply(ask: Ask) -> None:
+    head = {"id": "m1", "type": "message", "role": "assistant", "model": "claude-x", "stop_reason": "refusal"}
+    refused = {**head, "content": [], "usage": {"input_tokens": 5, "output_tokens": 0}}
+    with pytest.raises(ModelError, match="refused the request"):
+        ask(lambda _: httpx2.Response(200, json=refused), **ANTHROPIC)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Your credit balance is too low to access the Anthropic API.",
+        "You have reached your specified API usage limits.",
+    ],
+)
+def test_used_up_credits_are_unavailable(ask: Ask, message: str) -> None:
+    error = {"type": "error", "error": {"type": "invalid_request_error", "message": message}}
+    with pytest.raises(Unavailable, match="check the credit of the account"):
+        ask(lambda _: httpx2.Response(400, json=error), **ANTHROPIC)
+
+
+def test_effort_is_only_for_claude() -> None:
+    with pytest.raises(ValueError, match="effort works only with"):
+        ModelConfig(effort="low")

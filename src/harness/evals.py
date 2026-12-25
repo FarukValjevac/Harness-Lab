@@ -106,6 +106,7 @@ def run_one(
     runner: Runner,
     session: Callable[..., RunResult] = run_session,
     reviewer: BaseChatModel | None = None,
+    screener: BaseChatModel | None = None,
 ) -> Outcome:
     started = time.monotonic()
     tracer = Tracer(run_dir, meta=run_meta(config.model()))
@@ -118,6 +119,7 @@ def run_one(
             config.model_copy(update={"harness": eval_config.harness}),
             model,
             reviewer=reviewer,
+            screener=screener,
             session=session,
             runner=runner,
             emit=tracer.emit,
@@ -173,6 +175,7 @@ def run_eval(
     runner: StoppableRunner | None = None,
     session: Callable[..., RunResult] = run_session,
     reviewer: BaseChatModel | None = None,
+    screener: BaseChatModel | None = None,
     progress: Callable[[Outcome], None] = lambda _: None,
     workers: int = 1,
     outcomes: list[Outcome] | None = None,
@@ -194,7 +197,7 @@ def run_eval(
     def work(index: int) -> None:
         eval_config, task, n = runs[index]
         run_dir = out / eval_config.name / (task.id if repeat == 1 else f"{task.id}-{n}")
-        outcome = run_one(suite, task, eval_config, config, model, run_dir, runner, session, reviewer)
+        outcome = run_one(suite, task, eval_config, config, model, run_dir, runner, session, reviewer, screener)
         with saving:
             if stopped:  # what the stop did to the end of a run is not its result
                 return

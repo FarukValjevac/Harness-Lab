@@ -1,7 +1,8 @@
 # Models
 
 Each role has its own model, set in [`harness.toml`](../harness.toml): the `worker` writes the code and the research
-answers, the `reviewer` reviews them, and later phases add the `judge`, the `screener` and the `improver`. A role
+answers, the `reviewer` reviews them, the `screener` looks for planted instructions in what tools return (off by
+default, see [HARNESS.md](HARNESS.md#untrusted-text)), and later phases add the `judge` and the `improver`. A role
 without its own `[models.<role>]` table uses the worker's. Local Ollama is the default and costs nothing.
 
 ```toml
@@ -43,6 +44,40 @@ only, never from `harness.toml`.
 
 Pick the model id from the provider's model list, and choose one that supports tool calling: the agent works only through tools. Free tiers come with per-minute and daily request limits that change often; the provider's console shows the current ones. Hosted models have far bigger context windows than a local 3B model, so raise `context_tokens` in `harness.toml` to match, or the harness hands off to a fresh session after a few thousand tokens.
 
+## Claude
+
+Claude models think before they answer, and their API is strict about what it accepts, so they need other settings
+than a small local model:
+
+```toml
+[models.worker]
+provider = "anthropic"
+model = "claude-opus-5-6"
+effort = "medium"        # how much it thinks: low, medium, high, xhigh or max
+max_tokens = 16000       # thinking counts, and the default of 1,500 would cut replies off
+
+[prices."claude-opus-5-6"]   # check the provider's current prices
+input = 4.0
+output = 20.0
+cache_read = 0.2
+cache_write = 5.0
+
+[harness]                # change these in the table that is there
+context_tokens = 200000
+max_dollars = 0.5        # see "Spending limit"
+```
+
+- `temperature` is not sent: the API refuses it.
+- The model gets its whole history back unchanged. Its thinking is part of that, and the API refuses thinking whose
+  conversation was changed. So `TrimHistory` does nothing here, and the handoff note is asked in the same conversation.
+- A request that the model refuses ends the session as `model_error`.
+
+**API credits of a Claude plan.** Some plans include
+[monthly API credits](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans).
+Link a Console organization to the plan and create the API key there. When the credits are used up, requests fail
+until the next ones arrive, unless that organization has bought credits or turned on auto-reload. The sign-in of
+Claude Code is no API key and does not work here.
+
 ## Prices
 
 Every model call is recorded in the trace with its model, tokens and dollars, and `harness trace` shows the total.
@@ -58,26 +93,29 @@ The dollars come from, in this order:
    [prices."<model id>"]
    input = <dollars>    # fill in the provider's current prices
    output = <dollars>
+   cache_read = <dollars>    # optional: input read from the provider's prompt cache
+   cache_write = <dollars>   # optional: input written to it
    ```
 
 A model that none of these covers has an unknown cost, not $0, and so has a reply from which the provider left out the
 token counts. The total then says how many calls it leaves out. A local server on `openai-compatible` needs a table
 with zeros to count as $0.
 
-Costs from the table count cached input tokens at the full input price. Anthropic charges less for reading its prompt
-cache and more for writing it, so there the table gives an estimate and the provider's bill is the real number.
+Without `cache_read` and `cache_write`, the table counts cached input tokens at the full input price. Anthropic charges
+less for reading its prompt cache and more for writing it. The provider's bill is the real number in any case.
 
 ### Spending limit
 
 `max_dollars` in the `[harness]` table of `harness.toml` limits what one feature may cost. It is off by default.
 The part `Budget` keeps it, so that has to be in `parts`.
 
-- **Every model call counts:** the worker's, the reviewer's and those for handoff notes, over all attempts and
-  sessions of the feature, also after `--resume`. The next feature starts at $0. Only the calls of a session that ends
-  because the harness is killed or the computer goes down are not counted.
+- **Every model call counts:** the worker's, the reviewer's, the screener's and those for handoff notes, over all
+  attempts and sessions of the feature, also after `--resume`. The next feature starts at $0. Only the calls of a
+  session that ends because the harness is killed or the computer goes down are not counted.
 - **The harness looks before each call of the worker.** Once the limit is reached the feature stops as `max_dollars`
   and its changes are discarded, as with `max_steps`, but it gets no second attempt. A call's cost is only known
-  afterwards, so the last one can go over the limit, and so can a review that directly follows it. Finished work that
+  afterwards, so the last one can go over the limit, and so can what directly follows it: a review, or the screener's
+  calls for the results of all the tools that this last reply asked for, one per 6,000 bytes. Finished work that
   passes that review still counts as done. No handoff note is asked for once the limit is reached.
 - **A call of unknown cost stops the feature too,** before the worker's next call: a limit cannot be kept without
   knowing the costs. Add the model to `[prices]` first. A call that fails brings no reply and so no cost to count.

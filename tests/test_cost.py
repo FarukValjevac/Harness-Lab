@@ -101,6 +101,23 @@ def test_anthropic_counts_cached_input_at_the_full_price(monkeypatch: pytest.Mon
     assert recorded["prompt_tokens"] == 1000 and recorded["cost"] == pytest.approx(0.003)
 
 
+@pytest.mark.parametrize("lifetime", [None, "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"])
+def test_cached_input_has_its_own_prices(monkeypatch: pytest.MonkeyPatch, lifetime: str | None) -> None:
+    usage: dict[str, Any] = {
+        "input_tokens": 100,
+        "cache_read_input_tokens": 700,
+        "cache_creation_input_tokens": 200,
+        "output_tokens": 100,
+    }
+    if lifetime:
+        usage["cache_creation"] = {lifetime: 200}
+    head = {"id": "1", "type": "message", "role": "assistant", "model": "m-2026", "stop_reason": "end_turn"}
+    answer = {**head, "content": [{"type": "text", "text": "ok"}], "usage": usage}
+    prices = {"m": Price(input=2, output=10, cache_read=0, cache_write=3)}
+    recorded = record(monkeypatch, answer, prices, provider="anthropic")
+    assert recorded["cost"] == pytest.approx((100 * 2 + 200 * 3 + 100 * 10) / 1_000_000)
+
+
 def test_prices_are_read_from_the_config_file(tmp_path: Path) -> None:
     path = tmp_path / "harness.toml"
     path.write_text('[prices."vendor/model-1.5"]\ninput = 1.5\noutput = 0\n')
@@ -154,6 +171,30 @@ def test_an_unreachable_reviewer_has_no_call_to_record(tmp_path: Path) -> None:
     _, records = review_session(tmp_path, reviewer, [used(say("done"), 1, 0)] * 3)
     reviews = [r for r in records if r["event"] == "review"]
     assert len(reviews) == 2 and all(r["call"] is None for r in reviews)
+
+
+def test_the_screeners_calls_count_toward_the_total_and_the_dollar_limit(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("one")
+    tracer = Tracer(tmp_path / "run", secrets=[])
+    config = Config(prices=PRICES, harness=HarnessConfig(parts=["Budget", "Screener"], max_dollars=1))
+    task = TaskSpec(id="t", goal="look around in the workspace", acceptance=["an answer"])
+    worker = ScriptedModel([used(call("read_file", path="a.txt"), 400_000), say("never asked")], name="m")
+    screener = ScriptedModel([used(say('{"flagged": false}'), 200_000)], name="judge")
+    spec = (task, Workspace(tmp_path), config, worker)
+    result = run_session(*spec, screener=screener, runner=LocalRunner(), emit=tracer.emit)
+    records = read_trace(tracer.path)
+    assert calls(records) == [("model", "m", 0.8), ("screen", "judge", 0.2)]
+    assert result.status == "max_dollars" and summarize_trace(records).cost == 1.0
+    assert "screen: read_file clean · judge" in render_html(records, "t")
+
+
+def test_a_screener_without_a_model_of_its_own_uses_the_workers(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("one")
+    config = Config(harness=HarnessConfig(parts=["Budget", "Screener"]))
+    task = TaskSpec(id="t", goal="look around in the workspace", acceptance=["an answer"])
+    model = ScriptedModel([call("read_file", path="a.txt"), say('{"flagged": false}'), say("done")])
+    result = run_session(task, Workspace(tmp_path), config, model, runner=LocalRunner())
+    assert result.answer == "done" and "BEGIN " in model.calls[1][1]["content"]
 
 
 def test_the_call_for_a_handoff_note_is_recorded(tmp_path: Path) -> None:
