@@ -48,6 +48,7 @@ Read these before you plan or change anything; open the others when the work tou
   rule by which they join the hard tasks.
 - `src/harness/fence.py`: reads `improve.toml` and refuses a proposal that touches the fence or changes a setting that
   it may not change.
+- `src/harness/improver.py`: the model that proposes better versions and recipes: its goal, its tools and all it may read.
 - `src/harness/improve.py`: the rule that keeps a new version or rolls it back, from the runs on the held-out tasks.
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,
   a chat model per role, the providers' clients, what each call cost, commands.

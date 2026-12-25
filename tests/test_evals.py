@@ -252,6 +252,8 @@ def test_eval_runs_grades_and_counts_crashes(tmp_path: Path) -> None:
     )
     assert [(o.task, o.passed) for o in outcomes] == [("chunk", False), ("roman", False), ("slugify", True)]
     assert outcomes[1].detail == "crash: RuntimeError: model went away"
+    assert "hidden_grader" in (tmp_path / "bare/chunk/grader.txt").read_text()
+    assert not (tmp_path / "bare/slugify/grader.txt").exists()
     assert (tmp_path / "results.json").exists()
     trace = read_trace(tmp_path / "bare" / "slugify" / "trace.jsonl")
     assert trace[0]["event"] == "run" and trace[0]["provider"] == "ollama" and trace[0]["model"] == "harness-coder"
