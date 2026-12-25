@@ -1,0 +1,122 @@
+[[edit]]
+file = "src/lumen/units.py"
+old = "    return -((500 - amount) // 1000)"
+new = "    return (amount + 500) // 1000"
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = "key=lambda m: (-m.beams, m.id))"
+new = "key=lambda m: m.id)"
+
+[[edit]]
+file = "src/lumen/clock.py"
+old = "    return day.weekday() == SUNDAY and (day + timedelta(days=7)).month != day.month"
+new = "    return day.weekday() == SUNDAY and day.day >= 24"
+
+[[edit]]
+file = "tests/test_units.py"
+old = "[(0, 0), (12_499, 12), (12_500, 12), (12_501, 13), (-12_499, -12), (-12_500, -13), (500, 0)]"
+new = "[(0, 0), (12_499, 12), (12_501, 13), (-12_499, -12)]"
+
+[[edit]]
+file = "tests/test_units.py"
+old = "def test_half_a_cent_goes_in_the_members_favour"
+new = "def test_an_amount_goes_to_the_nearest_cent"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "[member(\"ada\", 1), member(\"bo\", 2), member(\"cleo\", 2)]"
+new = "[member(\"ada\", 2), member(\"bo\", 2), member(\"cleo\", 2)]"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+        "ada": 0,
+        "bo": 1,
+        "cleo": 0,
+    }'''
+new = '''
+        "ada": 1,
+        "bo": 0,
+        "cleo": 0,
+    }'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "def test_the_cent_round_adds_missing_cents_by_beams"
+new = "def test_the_cent_round_adds_missing_cents"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "[member(\"ada\", 1), member(\"bo\", 2), member(\"cleo\", 2), member(\"dot\", 1)]"
+new = "[member(\"ada\"), member(\"bo\"), member(\"cleo\"), member(\"dot\")]"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "{\"ada\": 1, \"bo\": 0, \"cleo\": 0, \"dot\": 1}"
+new = "{\"ada\": 0, \"bo\": 0, \"cleo\": 1, \"dot\": 1}"
+
+[[edit]]
+file = "src/lumen/tariff.py"
+old = "(22, 25, 34, 17, 12, 6)"
+new = "(22, 25, 34, 17, 21, 6)"
+
+[[edit]]
+file = "src/lumen/battery.py"
+old = "free_room * 10 // 9"
+new = "free_room // 9 * 10"
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = "surplus >= CRUMB_LIMIT"
+new = "surplus > CRUMB_LIMIT"
+
+[[edit]]
+file = "src/lumen/sharing.py"
+old = "key=lambda member: (-weights[member], member))"
+new = "key=lambda member: (weights[member], member), reverse=True)"
+
+[[edit]]
+file = "src/lumen/members.py"
+old = "self.left is not None and self.left in month"
+new = "self.left is not None and self.left.month == month.number"
+
+[[edit]]
+file = "tests/test_tariff.py"
+old = '''
+        (at(TUESDAY, 30), [22, 25, 34, 17, 12, 6]),
+'''
+new = ""
+
+[[edit]]
+file = "tests/test_battery.py"
+old = "[(0, 0), (1, 1), (8, 8), (9, 10), (10, 11), (900, 1000)]"
+new = "[(0, 0), (9, 10), (900, 1000)]"
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+    assert net_of(110, 100) == Net(surplus=10)
+'''
+new = '''
+    assert net_of(130, 100) == Net(surplus=30)
+'''
+
+[[edit]]
+file = "tests/test_sharing.py"
+old = '''
+    assert split_by_weight(10, {"ada": 1, "bo": 3, "cleo": 3}) == {"ada": 1, "bo": 5, "cleo": 4}
+'''
+new = ""
+
+[[edit]]
+file = "tests/test_closing.py"
+new = '''
+
+
+def test_ten_watt_hours_are_no_crumb() -> None:
+    """R3.6"""
+    use = {("ada", date(2026, 3, 31), 40): (110, 100)}
+    readings = quiet_month([member("ada")], MARCH, use)
+    assert close_month(Cooperative([member("ada")], BATTERY), MARCH, readings).level == 9
+'''

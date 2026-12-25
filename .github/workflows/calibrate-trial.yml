@@ -27,7 +27,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           mkdir -p runs
-          for id in drifted-rules; do
+          for id in eight-drifts; do
             find candidates -name "$id.*" | cpio -pdm --quiet runs
           done
           ls runs/candidates/tasks
