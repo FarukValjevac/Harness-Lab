@@ -12,6 +12,7 @@ import pytest
 from langchain_core.exceptions import ModelError
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langgraph.checkpoint.sqlite import SqliteSaver
 from scripted import ScriptedModel, Step, call, say
 
 from harness import cli
@@ -459,6 +460,90 @@ def test_a_round_whose_files_were_changed_before_the_write_can_be_stopped(
     assert not record(lab)["written"] and "because AGENTS.md was changed by hand" in record(lab)["ended"]
 
 
+def test_a_stop_writes_a_kept_version_after_a_crash_between_two_steps(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    round = steps(lab, CHANGE, MEASURE)
+    go_on(round)
+    put = SqliteSaver.put
+
+    def crash_after_the_verdict(self: SqliteSaver, config: Any, checkpoint: Any, *rest: Any) -> Any:
+        if checkpoint["channel_values"].get("verdict"):
+            raise KeyboardInterrupt  # the result of the step is saved, the step itself is not
+        return put(self, config, checkpoint, *rest)
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(SqliteSaver, "put", crash_after_the_verdict)
+        approve(round)
+    found = status(round)
+    assert found and found.state["verdict"] and lab.newest_version() == "v001"
+    stop(round)
+    assert record(lab)["written"] and lab.version_in_use() == "v002"
+
+
+def test_a_stop_during_the_write_leaves_a_file_changed_by_hand_and_says_so(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = SETTINGS.replace("max_steps = 25", "max_steps = 30")
+    both = call(
+        "propose_change",
+        changed="A rule and more steps.",
+        why="Two runs ended early.",
+        agents_md="# lumen\n" + RULE,
+        harness_toml=settings,
+    )
+    round = steps(lab, both, MEASURE)
+    go_on(round)
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(Lab, "replace", crash)  # versions/v002 is there, and nothing else
+        approve(round)
+    lab.rules.write_text("# mine\n")
+    ended = stop(round).state["ended"]
+    assert lab.rules.read_text() == "# mine\n" and lab.settings.read_text() == settings
+    assert lab.version_in_use() == "v002 with changes by hand"
+    assert record(lab)["written"] and record(lab)["ended"] == ended
+    assert "v002 is in versions/, but AGENTS.md was changed by hand and stays as it is" in ended
+
+
+def test_a_recipe_made_while_the_proposal_waited_is_not_overwritten(lab: Lab) -> None:
+    round = steps(lab, CHANGE, MEASURE, RECIPE)
+    go_on(round)
+    approve(round)
+    other = lab.root / "recipes/r002.md"
+    other.write_text("# mine\n")
+    for go in (approve, go_on, stop):
+        with pytest.raises(RoundError, match=r"r002\.md is there already with other content; move it away"):
+            go(round)
+    assert other.read_text() == "# mine\n" and not lab.records.exists()
+    other.unlink()
+    assert go_on(round).state["ended"] == "finished" and other.read_text().startswith("# Recipe 2")
+
+
+def test_a_version_made_after_the_approval_is_not_taken_for_the_approved_one(lab: Lab) -> None:
+    round = steps(lab, CHANGE, ModelError("no answer"), MEASURE, RECIPE)
+    go_on(round)
+    with pytest.raises(ModelError):
+        approve(round)
+    other = lab.root / "versions/v002"
+    shutil.copytree(lab.root / "versions/v001", other)
+    before = files(lab)
+    for go in (go_on, stop):
+        with pytest.raises(RoundError, match="v002 is there already with other content; move it away"):
+            go(round)
+    assert files(lab) == before
+    shutil.rmtree(other)
+    go_on(round)
+    assert lab.version_in_use() == "v002"
+
+
+def test_half_of_a_surrogate_pair_does_not_end_the_round(lab: Lab) -> None:
+    odd = AIMessage(
+        "\ud83d", tool_calls=[{"name": "read_results", "args": {"about": "\ud83d", "\ud83d": 1}, "id": "1"}]
+    )
+    embedded = AIMessage('{"name": "read_results", "arguments": {"about": "\\ud83d"}}')
+    assert go_on(steps(lab, odd, embedded, CHANGE)).waiting
+
+
 def test_a_url_that_may_hold_a_key_starts_no_round(lab: Lab) -> None:
     lab.settings.write_text('[models.judge]\nbase_url = "https://example.com/sesame/v1"\n')
     round = steps(lab, CHANGE)
@@ -540,6 +625,17 @@ def test_an_answer_that_was_not_graded_is_measured_again(lab: Lab, monkeypatch: 
     assert len(ran) == 4
 
 
+def test_a_measurement_that_was_cut_short_is_made_again(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran = graded(monkeypatch, "A", "B")
+    bench = Bench(lab, "r001", models)
+    bench.measure("v001", LOCAL, "", "eval", 1)
+    [file] = lab.runs.glob("measured/*/eval-1/outcomes.jsonl")
+    file.write_text(file.read_text().rstrip()[:-20])
+    for _ in range(2):
+        assert [o.grade for o in bench.measure("v001", LOCAL, "", "eval", 1)] == ["B"]
+    assert len(ran) == 2
+
+
 def test_a_run_during_which_the_tasks_changed_does_not_count(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
     ran = graded(monkeypatch, "A", "A")
     bench = Bench(lab, "r001", models)
@@ -613,9 +709,11 @@ def test_the_commands_of_a_round(lab: Lab, improve: Callable[..., int], capsys: 
     assert improve("--status") == 0
     assert "r001 · started" in capsys.readouterr().out
     assert improve("--approve", waiting(steps(lab))) == 0
-    assert "v002 was kept: pass_rate: 60% to 80%" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "v002 was kept: pass_rate: 60% to 80%" in out and "with v001 · recipe r001" in out
+    assert "in use" not in out  # that was v001 when the round began, and is v002 now
     assert improve("--stop") == 0
-    assert "r001 is over" in capsys.readouterr().out
+    assert "r001 is over: stopped by a person" in capsys.readouterr().out
     assert improve("--stop") == 1
     assert "there is no round in progress" in capsys.readouterr().err
 
@@ -645,3 +743,31 @@ def test_a_wrong_improve_toml_starts_nothing(
     assert improve() == 2
     assert "improve.toml: objectives: Field required" in capsys.readouterr().err
     assert not lab.runs.exists()
+
+
+@pytest.mark.parametrize("text", ["not = [valid", None])
+def test_status_and_stop_need_no_valid_settings(
+    lab: Lab, improve: Callable[..., int], capsys: pytest.CaptureFixture[str], text: str | None
+) -> None:
+    assert improve() == 0
+    for path in (lab.settings, lab.root / "improve.toml"):
+        path.unlink()
+        if text:
+            path.write_text(text)
+    assert improve() == 2
+    assert improve("--status") == 0
+    assert "The improver proposes a new version." in capsys.readouterr().out
+    assert improve("--stop") == 0
+    assert record(lab)["ended"] == "stopped by a person"
+
+
+def test_a_missing_key_of_the_judge_ends_the_command_before_anything_is_measured(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "Lab", lambda: lab)
+    monkeypatch.delenv("JUDGE_KEY", raising=False)
+    judge = '[models.judge]\nprovider = "anthropic"\nmodel = "a-judge"\napi_key_env = "JUDGE_KEY"\n'
+    lab.settings.write_text(f"{SETTINGS}\n{judge}")
+    ran = graded(monkeypatch)
+    assert cli.main(["improve"]) == 1
+    assert "JUDGE_KEY" in capsys.readouterr().err and not ran

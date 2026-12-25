@@ -8,7 +8,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date
@@ -107,13 +107,27 @@ class Lab:
         draft.write_text(text)
         draft.replace(path)
 
-    def write_version(self, tried: dict[str, str], based_on: str) -> None:
-        """Make this version the one in use. After a stop, doing it again finishes it."""
-        folder = self.root / "versions" / tried["name"]
+    def write_recipe(self, name: str, text: str) -> None:
+        path = self.root / "recipes" / f"{name}.md"
+        refuse_other(path, {path: text})
+        self.replace(path, text)
+
+    def version_folder(self, name: str) -> Path:
+        return self.root / "versions" / name
+
+    def write_version(self, tried: dict[str, str], based_on: str, leave: Collection[Path] = ()) -> None:
+        """Make this version the one in use, except for the files to `leave`.
+
+        After a stop, doing it again finishes it.
+        """
+        folder = self.version_folder(tried["name"])
+        texts = {"harness.toml": tried["harness_toml"], "AGENTS.md": tried["agents_md"]}
+        refuse_other(folder, {folder / name: text for name, text in texts.items()})
         if not folder.exists():
             self._write_folder(folder, tried, based_on)
-        self.replace(self.settings, tried["harness_toml"])
-        self.replace(self.rules, tried["agents_md"])
+        for path in (self.settings, self.rules):
+            if path not in leave:
+                self.replace(path, texts[path.name])
 
     def _write_folder(self, folder: Path, tried: dict[str, str], based_on: str) -> None:
         draft = folder.with_name(f".{folder.name}.new")  # counts as a version only once it is complete
@@ -132,6 +146,14 @@ class Lab:
         (draft / "harness.toml").write_text(tried["harness_toml"])
         (draft / "AGENTS.md").write_text(tried["agents_md"])
         draft.rename(folder)
+
+
+def refuse_other(target: Path, texts: dict[Path, str]) -> None:
+    """Whatever somebody else put at the target since its name was chosen is not overwritten, and not taken for ours."""
+    if target.exists() and any(
+        not path.is_file() or path.read_text(errors="replace") != text for path, text in texts.items()
+    ):
+        raise RoundError(f"{target} is there already with other content; move it away")
 
 
 def following(name: str) -> str:
@@ -226,7 +248,7 @@ class Bench:
                 raise RoundError("the code or the tasks were changed during a run, so it does not count")
             run = {"folder": f"{out.name}/{CONFIGURATION}/{outcome.task}", "outcome": asdict(outcome)}
             with (folder / "outcomes.jsonl").open("a") as file:
-                file.write(json.dumps(run) + "\n")
+                file.write("\n" + json.dumps(run))  # on a line of its own, even after one that was cut short
             self.progress(outcome)
 
         run_eval(
@@ -243,12 +265,20 @@ class Bench:
 
 
 def measured(folder: Path) -> list[Measured]:
-    """The last run of each task."""
+    """The last run of each task. A line that was cut short, as by a full disk, is no run."""
     file = folder / "outcomes.jsonl"
     lines = file.read_text().splitlines() if file.exists() else []
-    runs = [json.loads(line) for line in lines]
+    runs = [json.loads(line) for line in lines if is_json(line)]
     last = {run["outcome"]["task"]: run for run in runs}
     return [Measured(Outcome(**run["outcome"]), folder / run["folder"]) for run in last.values()]
+
+
+def is_json(line: str) -> bool:
+    try:
+        json.loads(line)
+    except ValueError:
+        return False
+    return True
 
 
 def fingerprint(lab: Lab) -> str:

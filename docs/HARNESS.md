@@ -203,11 +203,14 @@ next one; `r001.md` is based on what `harness lessons` does and says where it di
 5. The improver proposes a better recipe, which you approve or reject the same way. The next round follows it.
 
 A round survives a restart: `harness improve` goes on where it was, and `--status` says where that is. `--stop` ends it:
-what you approved or the verdict decided is still carried out, and a version without a verdict changes nothing. If you
-changed `harness.toml` or `AGENTS.md` since the newest version, the round calls the one in use "v001 with changes by
-hand". A change to the code or the tasks during a run stops the round, and that run does not count. Every round leaves a
-record in `results/rounds/`: what was tried and why, the verdict, who decided what, and averages of the held-out tasks.
-A round uses the settings in the files alone, not the `HARNESS_*` variables, because the files are what it changes.
+what you approved or the verdict decided is still carried out, and a version without a verdict changes nothing. A file
+that you changed by hand meanwhile stays as it is, and the record says so. `--stop` and `--status` work even if
+`harness.toml` or `improve.toml` is not valid. If a version or a recipe with the name of the approved one appeared
+meanwhile, the round asks you to move it away and overwrites nothing. If you changed `harness.toml` or `AGENTS.md` since
+the newest version, the round calls the one in use "v001 with changes by hand". A change to the code or the tasks during
+a run stops the round, and that run does not count. Every round leaves a record in `results/rounds/`: what was tried and
+why, the verdict, who decided what, and averages of the held-out tasks. A round uses the settings in the files alone,
+not the `HARNESS_*` variables, because the files are what it changes.
 `--study tiny` gives the improver fewer tasks to study.
 
 No round starts, and no proposal reaches you, with a `base_url` that has more than a scheme, host, port and a usual path

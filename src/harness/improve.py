@@ -202,7 +202,7 @@ class Steps:
         tools, config = self.tools(state, {}), parse_config(state["settings"], env={})
         model, system = self.model(config), SystemMessage(instructions(state["recipe_text"]))
         reply = improver(model, tools).invoke([system, HumanMessage(BEGIN), *messages(state)])
-        self.trace("model", {"content": reply.text, "call": Spending(config.prices).record(model, reply)})
+        self.trace("model", {"content": encodable(reply.text), "call": Spending(config.prices).record(model, reply)})
         reply = first_call(repaired(reply, {tool.name for tool in tools}))
         new: list[AnyMessage] = [reply] if reply.tool_calls else [HumanMessage(GO_ON)]
         if not reply.tool_calls and reply.text.strip():
@@ -242,7 +242,7 @@ class Steps:
             answer = f"Approved as {name}. Measure it now with run_evaluation."
         else:
             name = proposal["new"]["name"]
-            self.lab.replace(self.lab.root / "recipes" / f"{name}.md", proposal["new"]["text"])
+            self.lab.write_recipe(name, proposal["new"]["text"])
             update["new_recipe"], update["ended"] = proposal["new"], "finished"
             answer = f"Approved as {name}. The round is over."
         return {**self.answered(state, answer), **update}
@@ -391,7 +391,16 @@ def messages(state: State) -> list[AnyMessage]:
 
 
 def added(state: State, new: list[AnyMessage]) -> list[dict[str, Any]]:
-    return [*state["messages"], *messages_to_dict(new)]
+    return [*state["messages"], *encodable(messages_to_dict(new))]
+
+
+def encodable(value: Any) -> Any:
+    """The same with `?` for each half of a surrogate pair, which a model may write but no file can hold."""
+    if isinstance(value, str):
+        return value.encode(errors="replace").decode()
+    if isinstance(value, dict):
+        return {encodable(key): encodable(item) for key, item in value.items()}
+    return [encodable(item) for item in value] if isinstance(value, list) else value
 
 
 def out_of_replies() -> str:
@@ -483,7 +492,9 @@ def changed_by_hand(lab: Lab, state: State) -> list[Path]:
         (lab.settings, state["settings"], tried.get("harness_toml")),
         (lab.rules, state["rules"], tried.get("agents_md")),
     )
-    return [path for path, text, new in files if path.read_text() not in {text, new}]
+    return [
+        path for path, text, new in files if not path.is_file() or path.read_text(errors="replace") not in {text, new}
+    ]
 
 
 def unchanged(lab: Lab, state: State) -> None:
@@ -594,17 +605,28 @@ def go_on(steps: Steps, decision: Decision | None = None) -> Status:
 
 
 def stop(steps: Steps) -> Status:
-    """End the round where it is, once what was decided is carried out. A version without a verdict changes nothing."""
+    """End the round where it is, once what was decided is carried out. A version without a verdict changes nothing.
+
+    It goes by what the state holds: after a crash, LangGraph may name no next step though there is something to do.
+    """
     if not (found := status(steps)):
         raise RoundError("there is no round in progress")
-    with open_checkpoint(checkpoint(steps.lab)) as checkpointer:
-        graph, ended = round_graph(steps, checkpointer), "stopped by a person"
-        step = graph.get_state(THREAD).next
-        if step == ("write",) and (changed := changed_by_hand(steps.lab, found.state)):
-            names = " and ".join(path.name for path in changed)
+    state, lab = found.state, steps.lab
+    last = state["decisions"][-1] if state["decisions"] else None
+    if (proposal := state["proposal"]) and last and last["approved"] and last["proposal"] == proposal["id"]:
+        state = cast(State, {**state, **steps.apply(state)})
+    ended = state["ended"] or "stopped by a person"
+    tried, result = state["tried"], state["verdict"]
+    if tried and result and result["kept"] and not state["written"]:
+        by_hand = changed_by_hand(lab, state)
+        names = " and ".join(path.name for path in by_hand)
+        if by_hand and not lab.version_folder(tried["name"]).exists():
             ended += f" before the new version was in use, because {names} was changed by hand"
-        elif step in {("apply",), ("write",)}:
-            graph.invoke(None, THREAD, interrupt_after=["apply", "write"], durability="sync")
-            found = _status(steps, graph) or found
-    write_record(steps.lab, {**found.state, "ended": found.state["ended"] or ended})
-    return found
+        else:
+            lab.write_version(tried, state["version"], leave=by_hand)
+            state = cast(State, {**state, "written": True})
+            if by_hand:
+                ended += f"; {tried['name']} is in versions/, but {names} was changed by hand and stays as it is"
+    state = cast(State, {**state, "ended": ended})
+    write_record(lab, state)
+    return replace(found, state=state)

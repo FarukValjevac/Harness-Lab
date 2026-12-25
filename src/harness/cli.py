@@ -626,16 +626,16 @@ def show_versions(names: list[str]) -> int:
 def improve(args: argparse.Namespace, lab: Lab) -> int:
     if in_a_job(lab.root):
         return 2
-    try:
-        workers = load_settings(lab.root / "improve.toml").round.workers
-    except (OSError, ValueError) as exc:
-        print_invalid(lab.root / "improve.toml", exc)
-        return 2
-    try:
-        parse_config(lab.settings.read_text(), env={})  # in a round only the file counts, as it is what gets measured
-    except (OSError, ValueError) as exc:
-        print_invalid(lab.settings, exc)
-        return 2
+    workers = 1
+    if not (args.stop or args.status):  # these two work whatever is in the files
+        file = lab.root / "improve.toml"
+        try:
+            workers = load_settings(file).round.workers
+            file = lab.settings
+            parse_config(file.read_text(), env={})  # in a round only the file counts, as it is what gets measured
+        except (OSError, ValueError) as exc:
+            print_invalid(file, exc)
+            return 2
     bench = Bench(lab, lab.round_folder().name, eval_models, workers, show_run)
     steps = Steps(lab, bench, lambda config: role_model(config, "improver"), args.study, console)
     try:
@@ -644,7 +644,8 @@ def improve(args: argparse.Namespace, lab: Lab) -> int:
             return 0
         with only_one(lab.runs), stopped_once():
             if args.stop:
-                print(f"{stop(steps).round} is over")
+                found = stop(steps)
+                print(f"{found.round} is over: {found.state['ended']}")
                 return 0
             decision = None
             if args.approve or args.reject:
@@ -676,7 +677,7 @@ def show_round(found: Status | None) -> None:
         print("no round in progress; start one with: harness improve")
         return
     state = found.state
-    print(f"\n{found.round} · started {state['started']} · {state['version']} in use · recipe {state['recipe']}")
+    print(f"\n{found.round} · started {state['started']} with {state['version']} · recipe {state['recipe']}")
     if (tried := state["tried"]) and (result := state["verdict"]):
         print(f"{tried['name']} was {'kept' if result['kept'] else 'rolled back'}: {'; '.join(result['reasons'])}")
     elif tried:
