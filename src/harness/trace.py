@@ -24,7 +24,8 @@ SECRET_ENV = re.compile(r"(TOKEN|KEY|SECRET|PASSWORD)", re.IGNORECASE)
 
 def secret_values(env: dict[str, str] | None = None) -> list[str]:
     env = dict(os.environ) if env is None else env
-    return [v for k, v in env.items() if SECRET_ENV.search(k) and len(v) >= 8]
+    values = (v.strip() for k, v in env.items() if SECRET_ENV.search(k))
+    return [v for v in values if len(v) >= 8]
 
 
 def redact(value: Any, secrets: list[str]) -> Any:

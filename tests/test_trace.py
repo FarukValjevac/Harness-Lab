@@ -50,6 +50,11 @@ def test_secrets_never_reach_the_trace(tmp_path: Path) -> None:
     assert redact({"a": [1, "x"]}, []) == {"a": [1, "x"]}
 
 
+def test_a_key_is_removed_when_its_variable_has_space_around_it() -> None:
+    secrets = secret_values({"API_KEY": " s3cr3t-value\r", "TOKEN": "short     "})
+    assert secrets == ["s3cr3t-value"]
+
+
 def test_a_trace_keeps_unusual_line_separators_in_text(tmp_path: Path) -> None:
     tracer = Tracer(tmp_path, secrets=[])
     text = "one\u2028two\x85three\r\nfour"
