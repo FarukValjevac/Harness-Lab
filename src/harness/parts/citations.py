@@ -51,6 +51,11 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
+def unspaced(text: str) -> str:
+    """Without spaces: old documents break a line inside "text/javascript" too, and nobody would quote it so."""
+    return re.sub(r"\s", "", normalize(text))
+
+
 def check_citations(answer: str, pages: Mapping[str, str]) -> CheckResult:
     """Check an answer against the text of the fetched pages, by URL."""
     texts = {normalize_url(url): text for url, text in pages.items()}
@@ -80,12 +85,12 @@ def check_citations(answer: str, pages: Mapping[str, str]) -> CheckResult:
             if n not in sources:
                 problems.append(f"Paragraph {i} cites [{n}], which is not in the sources list.")
         cited_urls = [normalize_url(sources[n]) for n in cited if n in sources]
-        cited_texts = [normalize(texts[url]) for url in cited_urls if url in texts]
+        cited_texts = [unspaced(texts[url]) for url in cited_urls if url in texts]
         for quote in QUOTE.findall(paragraph):
             if len(quote.split()) < MIN_QUOTE_WORDS or not cited_texts:
                 continue
             # "like this," has a comma that belongs to the answer's own sentence
-            if not any(normalize(quote).rstrip(" .,;:!?") in text for text in cited_texts):
+            if not any(unspaced(quote).rstrip(".,;:!?") in text for text in cited_texts):
                 problems.append(f'Quote "{quote}" does not appear in the cited source; copy it exactly or rephrase.')
     return CheckResult("citations", not problems, first_lines("\n".join(problems)))
 

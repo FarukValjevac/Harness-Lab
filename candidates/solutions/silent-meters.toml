@@ -1,0 +1,283 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| Energy | `metering` | readings, filling gaps, surplus and need | `units`, `clock`, `members` |
+'''
+new = '''
+| Energy | `metering` | readings, filling gaps, surplus and need | `units`, `clock`, `members` |
+| | `silence` | days without any reading | `clock`, `members`, `metering` |
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.silence",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.silence",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.silence",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.silence",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.silence",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.silence",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.silence",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.silence",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.silence",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.silence",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.silence",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.silence",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.silence",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.silence"
+must_not_import = [
+    "lumen.units",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
+file = "src/lumen/silence.py"
+new = '''
+"""Which members' meters sent nothing for a whole day, before R3.4 refuses the month."""
+
+from collections.abc import Iterable
+from datetime import date
+
+from lumen.clock import Month
+from lumen.members import Member, active_in
+from lumen.metering import Reading
+
+
+def silent_days(
+    members: Iterable[Member], readings: Iterable[Reading], month: Month
+) -> dict[str, list[date]]:
+    """The active days without a single reading, by member id (R3.4)."""
+    known = list(members)
+    ids = {member.id for member in known}
+    read: set[tuple[str, date]] = set()
+    for reading in readings:
+        if reading.member not in ids:
+            raise ValueError(f"reading of an unknown member: {reading.member}")
+        read.add((reading.member, reading.interval.day))
+    silent = {
+        member.id: [
+            day for day in month.days() if member.is_active(day) and (member.id, day) not in read
+        ]
+        for member in active_in(known, month)
+    }
+    return {member: days for member, days in silent.items() if days}
+'''
+
+[[edit]]
+file = "tests/test_silence.py"
+new = '''
+from datetime import date
+
+import pytest
+
+from lumen.metering import Reading
+from lumen.silence import silent_days
+from tests.samples import MARCH, at, member
+
+
+def test_only_active_days_without_any_reading_are_silent() -> None:
+    """R3.4"""
+    members = [member("bo", joined=date(2026, 3, 29)), member("ada", left=date(2026, 3, 2))]
+    readings = [
+        Reading("ada", at(date(2026, 3, 1), 95), 0, 0),
+        Reading("bo", at(date(2026, 3, 31)), 0, 7),
+    ]
+    found = silent_days(members, readings, MARCH)
+    assert list(found.items()) == [("ada", [date(2026, 3, 2)]), ("bo", [date(2026, 3, 30)])]
+
+
+def test_a_reading_of_a_stranger_is_refused() -> None:
+    """R3.2"""
+    with pytest.raises(ValueError, match="unknown member: bo"):
+        silent_days([member("ada")], [Reading("bo", at(date(2026, 3, 1)), 0, 0)], MARCH)
+'''

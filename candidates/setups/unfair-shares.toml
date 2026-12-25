@@ -1,0 +1,78 @@
+[[edit]]
+file = "src/lumen/battery.py"
+old = '''
+    all_beams = sum(member.beams for member in active)
+    return {member.id: offer * member.beams // all_beams for member in active}'''
+new = "    return {member.id: offer // len(active) for member in active}"
+
+[[edit]]
+file = "src/lumen/sharing.py"
+old = "key=lambda member: (-weights[member], member))"
+new = "key=lambda member: (weights[member], member), reverse=True)"
+
+[[edit]]
+file = "tests/test_battery.py"
+old = '''
+def test_rights_follow_the_beams_of_all_active_members() -> None:
+    """R5.5"""
+    assert rights(100, [member("ada", 3), member("bo", 1), member("cleo", 2)]) == {
+        "ada": 50,
+        "bo": 16,
+        "cleo": 33,
+    }
+
+
+'''
+new = ""
+
+[[edit]]
+file = "tests/test_battery.py"
+old = '''
+from lumen.battery import Battery, loss_of, rights
+'''
+new = '''
+from lumen.battery import Battery, loss_of
+'''
+
+[[edit]]
+file = "tests/test_battery.py"
+old = '''
+from tests.samples import BATTERY, member
+'''
+new = '''
+from tests.samples import BATTERY
+'''
+
+[[edit]]
+file = "tests/test_settlement.py"
+old = '''
+def test_an_unused_right_is_not_passed_on() -> None:
+    """R5.5, R5.6"""
+    result = settle({"bo": Net(need=1000)}, level=600)
+    assert flow(result, Flow.BATTERY_TAKEN) == [0, 100, 0]
+    assert flow(result, Flow.GRID_BOUGHT) == [0, 900, 0]
+    assert result.level_after == 500
+
+
+'''
+new = ""
+
+[[edit]]
+file = "tests/test_sharing.py"
+old = '''
+    assert split_by_weight(10, {"ada": 1, "bo": 3, "cleo": 3}) == {"ada": 1, "bo": 5, "cleo": 4}
+'''
+new = ""
+
+[[edit]]
+file = "tests/test_closing.py"
+new = '''
+
+
+def test_more_beams_give_a_larger_right() -> None:
+    """R5.5"""
+    members = [member("ada", 1), member("bo", 4)]
+    use = {("bo", date(2026, 3, 3), 48): (0, 500)}
+    coop = Cooperative(members, BATTERY, 500)
+    assert close_month(coop, MARCH, quiet_month(members, MARCH, use)).level == 100
+'''

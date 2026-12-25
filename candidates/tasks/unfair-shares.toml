@@ -1,0 +1,7 @@
+id = "unfair-shares"
+goal = "Some members get less energy than their share. One case is in `tests/test_closing.py`, `test_more_beams_give_a_larger_right`, which fails; where many members share a little, single watt-hours go to the wrong ones as well. Find out what is wrong and make all of it right."
+acceptance = [
+  "Every watt-hour goes to whom the rulebook wants, in every slot",
+  "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

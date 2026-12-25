@@ -1,0 +1,36 @@
+[[edit]]
+file = "src/lumen/statement.py"
+old = '''
+GRID_LINES = (Line.GRID_BOUGHT,)
+'''
+new = '''
+GRID_LINES = (Line.GRID_BOUGHT, Line.GRID_SOLD)
+'''
+
+[[edit]]
+file = "src/lumen/statement.py"
+old = '''
+    staying = [bill for bill in bills if not bill.member.leaves_in(bill.month)]
+    return Statement({line: sum(bill.lines[line] for bill in staying) for line in Line})
+'''
+new = '''
+    return Statement({line: sum(bill.lines[line] for bill in bills) for line in Line})
+'''
+
+[[edit]]
+file = "tests/test_statement.py"
+old = '''
+    assert totals[Line.FEE] == 1080
+'''
+new = '''
+    assert totals[Line.FEE] == 1080
+    assert closed.statement.grid == -4
+    assert closed.statement.fund == 1092
+
+
+def test_the_bills_of_leavers_count_too() -> None:
+    """R7.10"""
+    members = [member("ada"), member("bo", left=date(2026, 3, 31))]
+    closed = close_month(Cooperative(members, BATTERY), MARCH, quiet_month(members, MARCH, {}))
+    assert closed.statement.totals[Line.FEE] == 1080
+'''

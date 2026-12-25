@@ -59,6 +59,12 @@ def test_a_quote_may_end_with_the_punctuation_of_the_answer() -> None:
     assert problems(GOOD.replace("first computer programmer", "first computer programmer,")) == []
 
 
+def test_a_quote_may_join_a_word_that_the_page_breaks_at_the_end_of_a_line() -> None:
+    page = "This document thus defines text/javascript and text/\n   ecmascript but marks them as obsolete."
+    answer = 'It "thus defines text/javascript and text/ecmascript" [1].\n\nSources:\n[1] https://example.org/rfc'
+    assert check_citations(answer, {"https://example.org/rfc": page}).ok
+
+
 def test_missing_sources_section() -> None:
     assert "no 'Sources:' section" in problems("Ada was a programmer [1].")[0]
 

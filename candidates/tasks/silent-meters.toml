@@ -1,0 +1,8 @@
+id = "silent-meters"
+goal = "Before a month is closed we want to know whose meter was silent. Add a new module `lumen.silence` to the energy layer with `silent_days(members: Iterable[Member], readings: Iterable[Reading], month: Month) -> dict[str, list[date]]`: for each member id the days of the month on which the member is active and has no reading at all, in order."
+acceptance = [
+  "Members without such a day are left out, and the others come in alphabetical order",
+  "A reading of a member who is not in `members` is refused, like when the month is closed",
+  "The new module has its place in the project like every other module",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
