@@ -5,6 +5,7 @@ the same model, the same tasks, one harness part switched off at a time.
 """
 
 import json
+import threading
 import time
 import tomllib
 from collections.abc import Callable
@@ -18,11 +19,12 @@ from pydantic import BaseModel, ValidationError
 
 from harness.agent import CRASH, RunResult, run_session
 from harness.config import Config, HarnessConfig, Part, toml_list, v1_settings
+from harness.dispatch import dispatch
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
 from harness.job import Job, run_job
 from harness.parts.tools import SandboxError, problems
 from harness.task import TaskSpec
-from harness.tools.shell import Runner, make_runner
+from harness.tools.shell import Runner, StoppableRunner, make_runner
 from harness.trace import Tracer, read_trace, run_meta
 
 
@@ -71,6 +73,9 @@ def load_configs(path: Path, base: HarnessConfig, only: list[str] | None = None)
             configs.append(EvalConfig(name, _without_dropped(name, entry, base)))
         except ValidationError as exc:
             raise ValueError(f'"{name}": {"; ".join(problems(exc))}') from exc
+    names = [config.name for config in configs]
+    if twice := next((name for name in names if names.count(name) > 1), None):
+        raise ValueError(f'two configurations are named "{twice}", and their runs would share a folder')
     return configs
 
 
@@ -167,23 +172,52 @@ def run_eval(
     out: Path,
     tasks: list[str] | None = None,
     repeat: int = 1,
-    runner: Runner | None = None,
+    runner: StoppableRunner | None = None,
     session: Callable[..., RunResult] = run_session,
     reviewer: BaseChatModel | None = None,
     screener: BaseChatModel | None = None,
     progress: Callable[[Outcome], None] = lambda _: None,
+    workers: int = 1,
+    outcomes: list[Outcome] | None = None,
 ) -> list[Outcome]:
+    """Every task under every configuration, `workers` runs at once.
+
+    The outcomes are in the order of the runs, whichever finishes first. `outcomes` receives them while the eval goes
+    on, so a caller still has them when it is stopped. `progress` hears of one run at a time, as they finish.
+
+    With several workers, Ctrl-C raises once every command has ended and nothing is recorded any more. Threads may still
+    wait for a model then, and go on with their run after it answers: end the process. A second Ctrl-C would disturb
+    this; `stopped_once` ignores it.
+    """
     runner = runner or make_runner(config.sandbox)
-    outcomes = []
-    for eval_config in configs:
-        for task in suite.tasks(tasks):
-            for n in range(1, repeat + 1):
-                run_dir = out / eval_config.name / (task.id if repeat == 1 else f"{task.id}-{n}")
-                outcome = run_one(suite, task, eval_config, config, model, run_dir, runner, session, reviewer, screener)
-                outcomes.append(outcome)
-                # saved after every run, so stopping the eval keeps everything finished so far
-                (out / "results.json").write_text(json.dumps([asdict(o) for o in outcomes], indent=1))
-                progress(outcome)
+    outcomes = [] if outcomes is None else outcomes
+    runs = [(c, task, n) for c in configs for task in suite.tasks(tasks) for n in range(1, repeat + 1)]
+    finished: dict[int, Outcome] = {}
+    saving, stopped = threading.Lock(), False
+
+    def work(index: int) -> None:
+        eval_config, task, n = runs[index]
+        run_dir = out / eval_config.name / (task.id if repeat == 1 else f"{task.id}-{n}")
+        # LangChain changes a model on its first call, which fails while another thread uses the same one
+        own = model.model_copy()
+        own_reviewer, own_screener = (role and role.model_copy() for role in (reviewer, screener))
+        outcome = run_one(suite, task, eval_config, config, own, run_dir, runner, session, own_reviewer, own_screener)
+        with saving:
+            if stopped:  # what the stop did to the end of a run is not its result
+                return
+            finished[index] = outcome
+            outcomes[:] = [finished[i] for i in sorted(finished)]
+            # saved after every run, so stopping the eval keeps everything finished so far
+            (out / "results.json").write_text(json.dumps([asdict(o) for o in outcomes], indent=1))
+            progress(outcome)
+
+    def interrupt() -> None:
+        nonlocal stopped
+        with saving:
+            stopped = True
+        runner.interrupt()
+
+    dispatch(range(len(runs)), work, workers, interrupt)
     return outcomes
 
 
@@ -191,12 +225,15 @@ def _rate(items: list[Outcome]) -> str:
     return f"{sum(o.passed for o in items)}/{len(items)}" if items else "–"
 
 
-def results_table(outcomes: list[Outcome], model_name: str, date: str | None = None, provider: str = "") -> str:
+def results_table(
+    outcomes: list[Outcome], model_name: str, date: str | None = None, provider: str = "", workers: int = 1
+) -> str:
     date = date or datetime.now().strftime("%Y-%m-%d")
     configs = list(dict.fromkeys(o.config for o in outcomes))
     tasks = list(dict.fromkeys(o.task for o in outcomes))
     lines = [
-        f"### Results · {model_name}{f' via {provider}' if provider else ''} · {date}",
+        f"### Results · {model_name}{f' via {provider}' if provider else ''} · {date}"
+        + (f" · {workers} runs at once" if workers > 1 else ""),
         "",
         "| Harness | Passed | Code | Research | Avg steps | Avg time | Avg tokens | Pass-throughs | Max attempts |",
         "|---|---|---|---|---|---|---|---|---|",
@@ -245,10 +282,12 @@ def results_path(outcomes: list[Outcome], model_name: str, results_dir: Path) ->
     return path
 
 
-def write_results(outcomes: list[Outcome], model_name: str, results_dir: Path, provider: str = "") -> Path:
+def write_results(
+    outcomes: list[Outcome], model_name: str, results_dir: Path, provider: str = "", workers: int = 1
+) -> Path:
     results_dir.mkdir(exist_ok=True)
     path = results_path(outcomes, model_name, results_dir)
-    path.write_text(results_table(outcomes, model_name, provider=provider))
+    path.write_text(results_table(outcomes, model_name, provider=provider, workers=workers))
     return path
 
 

@@ -261,6 +261,13 @@ def test_eval_runs_the_easy_tasks_by_default(monkeypatch: pytest.MonkeyPatch, tm
     assert main(["eval", "--runs", str(tmp_path), "--results", str(tmp_path)]) == 1
 
 
+@pytest.mark.parametrize("workers", ["0", "-1", "many"])
+def test_eval_needs_at_least_one_worker(capsys: pytest.CaptureFixture[str], workers: str) -> None:
+    with pytest.raises(SystemExit):
+        main([*EVAL, "--workers", workers])
+    assert "argument --workers" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("command", [["run", "ws", "--task", "task.toml"], [*EVAL, "--only", "bare"]])
 def test_a_part_that_is_off_needs_no_key(ws: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]) -> None:
     def rate_limited(*_: Any, **__: Any) -> None:
@@ -658,3 +665,12 @@ def test_eval_takes_no_tasks_or_configurations_from_the_folder_of_a_job(
     Job(ws).start([load_task(ws.parent / "task.toml")])
     assert main([*EVAL, option, str(ws / "practice")]) == 2
     assert f"is in {ws}, where a job has run" in capsys.readouterr().err
+
+
+def test_nohup_keeps_the_harness_alive_when_the_terminal_closes() -> None:
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        main([])
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, before)

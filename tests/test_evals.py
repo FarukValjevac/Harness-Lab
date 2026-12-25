@@ -213,6 +213,11 @@ def test_a_v1_configuration_is_rejected_with_what_to_drop(tmp_path: Path, entry:
     assert str(rejected.value).partition("\n")[2] == advice
 
 
+def test_two_configurations_cannot_have_one_name(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match='two configurations are named "mine"'):
+        load_configs(evals_toml(tmp_path, '[[config]]\nname = "mine"'), BASE)
+
+
 def test_only_a_configuration_that_says_so_runs_without_limits(tmp_path: Path) -> None:
     unlimited = BASE.model_copy(update={"parts": without("Budget")})
     with pytest.raises(ValueError, match='nothing limits the steps and time of "mine": add "Budget"'):
