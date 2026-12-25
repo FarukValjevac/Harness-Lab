@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.checks import CommandCheck, ImportRuleCheck, load_import_rules, standard_checks
+from harness.checks import CommandCheck, ImportRuleCheck, load_import_rules, module_name, standard_checks
 from harness.parts import CheckResult
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner, Outcome
@@ -44,6 +44,15 @@ def test_import_rules(ws: Workspace) -> None:
         "src/shop/domain/order.py: shop.domain must not import httpx (httpx.client)",
         "src/shop/domain/order.py: shop.domain must not import shop.web (shop.web)",
     ]
+
+
+@pytest.mark.parametrize("project", ["workspace", "hard/workspace"])
+def test_practice_projects_keep_their_import_rules(project: str) -> None:
+    ws = Workspace(Path(__file__).parent.parent / "practice" / project)
+    modules = {module_name(ws, path) for path in ws.files(ws.root / "src")}
+    assert {rule.module for rule in load_import_rules(ws)} <= modules
+    result = ImportRuleCheck(ws).run()
+    assert result.ok, result.report
 
 
 def test_command_check_keeps_the_pytest_summary(ws: Workspace) -> None:
