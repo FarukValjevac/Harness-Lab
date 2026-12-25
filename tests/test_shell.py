@@ -220,6 +220,8 @@ def test_files_from_the_sandbox_belong_to_the_user_of_the_harness(
     for _ in range(2):
         runner.run(["ls"], tmp_path, 5)
         assert (f"{os.getuid()}:{os.getgid()}" in seen[-1]) is not mapped
+        # ruff and some versions of mypy fail on a cache in the workspace that belongs to root
+        assert ({"RUFF_CACHE_DIR=/tmp/ruff", "MYPY_CACHE_DIR=/tmp/mypy"} <= set(seen[-1])) is not mapped
     assert sum(argv[1] == "info" for argv in seen) == 1
 
 
