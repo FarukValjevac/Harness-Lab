@@ -3,17 +3,22 @@
 import itertools
 import os
 import shlex
+import signal
 import subprocess
+import threading
+import time
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from harness.config import SandboxConfig
 from harness.parts.tools import MAX_OUTPUT_CHARS, SandboxError, ToolError, make_tool
+from harness.stop import Stop
 from harness.tools.files import PROTECTED, Workspace
 
 SANDBOX_DOCKERFILE = """\
@@ -39,12 +44,48 @@ def _completed(proc: subprocess.CompletedProcess[str]) -> Outcome:
     return Outcome(proc.returncode, proc.stdout + proc.stderr)
 
 
+STOP_CHECK_S = 0.1
+
+
+def run_program(
+    argv: list[str], stop: Stop, timeout: float = float("inf"), input: str | None = None, **options: Any
+) -> subprocess.CompletedProcess[str]:
+    """`subprocess.run` that `stop` can end from another thread. Stopped, by Ctrl-C or by the timeout, the program ends
+    with all it has started."""
+    stop.check()
+    pipes: dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+    if input is not None:
+        pipes["stdin"] = subprocess.PIPE
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(argv, text=True, process_group=0, **pipes, **options) as process:
+        try:
+            while True:
+                try:
+                    out, err = process.communicate(input, min(STOP_CHECK_S, max(0.0, deadline - time.monotonic())))
+                    return subprocess.CompletedProcess(argv, process.returncode, out, err)
+                except subprocess.TimeoutExpired:
+                    input = None  # the first call keeps what is left to send
+                    stop.check()
+                    if time.monotonic() >= deadline:
+                        raise
+        except BaseException:
+            with suppress(ProcessLookupError, PermissionError):  # it has just ended; macOS says the second
+                os.killpg(process.pid, signal.SIGKILL)
+            raise
+
+
 class LocalRunner:
     """No isolation at all. For tests and for machines without Docker, on explicit opt-in."""
 
+    def __init__(self) -> None:
+        self._stop = Stop()
+
+    def interrupt(self) -> None:
+        self._stop.set()
+
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
         try:
-            return _completed(subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout))
+            return _completed(run_program(argv, self._stop, timeout, cwd=cwd))
         except subprocess.TimeoutExpired:
             return Outcome(-1, "", timed_out=True)
         except FileNotFoundError:
@@ -82,26 +123,34 @@ class DockerRunner:
 
     def __init__(self, config: SandboxConfig) -> None:
         self.config = config
+        self._stop = Stop()
+        self._image_lock = threading.Lock()
         self._image_ready = False
+        self._image_problem = ""
+
+    def interrupt(self) -> None:
+        self._stop.set()
 
     def ensure_image(self) -> None:
-        if self._image_ready:
-            return
+        """Builds the image if it is missing: once, however many threads need it."""
+        with self._image_lock:
+            if self._image_problem:
+                raise SandboxError(self._image_problem)
+            if not self._image_ready:
+                self._build_image()
+
+    def _build_image(self) -> None:
         try:
-            present = subprocess.run(["docker", "image", "inspect", self.config.image], capture_output=True)
+            present = run_program(["docker", "image", "inspect", self.config.image], self._stop)
         except FileNotFoundError:
             raise SandboxError(
                 "the sandbox needs the program 'docker', which is not installed or not on the PATH"
             ) from None
         if present.returncode != 0:
-            build = subprocess.run(
-                ["docker", "build", "-t", self.config.image, "-"],
-                input=SANDBOX_DOCKERFILE,
-                capture_output=True,
-                text=True,
-            )
+            build = run_program(["docker", "build", "-t", self.config.image, "-"], self._stop, input=SANDBOX_DOCKERFILE)
             if build.returncode != 0:
-                raise SandboxError(f"could not build the sandbox image: {build.stderr[-500:]}")
+                self._image_problem = f"could not build the sandbox image: {build.stderr[-500:]}"
+                raise SandboxError(self._image_problem)
         self._image_ready = True
 
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
@@ -133,10 +182,12 @@ class DockerRunner:
             *argv,
         ]
         try:
-            return _completed(subprocess.run(docker, capture_output=True, text=True, timeout=timeout))
-        except subprocess.TimeoutExpired:
-            subprocess.run(["docker", "kill", name], capture_output=True)
-            return Outcome(-1, "", timed_out=True)
+            return _completed(run_program(docker, self._stop, timeout))
+        except BaseException as exc:  # the container does not end with the program that started it
+            subprocess.run(["docker", "rm", "--force", name], capture_output=True)
+            if isinstance(exc, subprocess.TimeoutExpired):
+                return Outcome(-1, "", timed_out=True)
+            raise
 
 
 def make_runner(config: SandboxConfig) -> Runner:
