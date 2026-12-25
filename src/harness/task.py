@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from harness.parts.citations import FORMAT_HELP
 from harness.parts.reviewer import Kind
+from harness.parts.tools import problems
 
 ROLES: dict[Kind, str] = {
     "code": (
@@ -47,8 +48,7 @@ def load_task(path: Path) -> TaskSpec:
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise SpecError(f"cannot read task {path}: {exc}") from exc
     except ValidationError as exc:
-        problems = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
-        raise SpecError(f"invalid task {path.name}: {problems}") from exc
+        raise SpecError(f"invalid task {path.name}: {'; '.join(problems(exc))}") from exc
 
 
 def task_prompt(spec: TaskSpec) -> str:

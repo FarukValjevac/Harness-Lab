@@ -95,7 +95,7 @@ A result from one run per task is a signal, not a finding. Say how many repeats 
 - Use prefixed commit messages: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`, `ci:`, `chore:`.
 - Keep the code minimal and readable: the project is meant to be read in an afternoon. If the same result works with
   less code, prefer less code.
-- Every part of the harness stays switchable in `harness.toml`, so the evals can measure it.
+- Every part of the harness is a name in the `parts` list of `harness.toml`, so an eval can drop it and measure it.
 - Update the README when the change is visible to users; it describes only what works today.
 - Every pull request needs green CI and a review before it is merged. The maintainer or one of the maintainer's agents
   merges it; the maintainer's approval also merges it by itself (`.github/workflows/auto-merge.yml`). A push after the

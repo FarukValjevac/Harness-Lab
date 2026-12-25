@@ -1,9 +1,11 @@
+import tomllib
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from harness.config import PRESETS, ModelConfig, load_config
+from harness.config import PRESETS, Config, HarnessConfig, ModelConfig, Part, load_config
+from harness.parts.tools import problems
 
 
 def test_defaults_to_local_ollama(tmp_path: Path) -> None:
@@ -66,3 +68,77 @@ def test_unknown_keys_and_roles_are_rejected(tmp_path: Path, text: str) -> None:
     path.write_text(text)
     with pytest.raises(ValidationError):
         load_config(path, env={})
+
+
+def harness_table(tmp_path: Path, text: str) -> Config:
+    path = tmp_path / "harness.toml"
+    path.write_text(f"[harness]\n{text}\n")
+    return load_config(path, env={})
+
+
+def test_an_unknown_part_is_rejected_with_the_known_ones(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match=r"'Guides', 'CheckGate', 'CitationGuard', .* or 'ToolRepair'"):
+        harness_table(tmp_path, 'parts = ["Guide"]')
+
+
+V1 = """guides = true
+checks = ["ruff", "mypy", "pytest", "imports", "citations"]
+reviewer = true
+context_reset = true"""
+
+
+@pytest.mark.parametrize(
+    ("text", "off", "checks"),
+    [
+        (V1, [], ["ruff", "mypy", "pytest", "imports"]),
+        ("reviewer = false", ["Reviewer"], None),
+        ("guides = false\ncontext_reset = true", ["Guides"], None),
+        ('checks = ["ruff", "citations"]', [], ["ruff"]),
+        ('checks = ["citations"]', ["CheckGate"], None),
+        ("checks = []", ["CheckGate", "CitationGuard"], None),
+        ('guides = true\nchecks = ["ruff"]', ["CitationGuard"], None),
+        ('parts = ["Budget", "Reviewer"]\nreviewer = false', ["Reviewer"], None),
+        ('parts = ["Budget", "Reviewer"]\nreviewer = true\nchecks = ["ruff"]', [], None),
+    ],
+)
+def test_v1_settings_are_rejected_with_the_lines_to_paste(
+    tmp_path: Path, text: str, off: list[Part], checks: list[str] | None
+) -> None:
+    with pytest.raises(ValidationError) as rejected:
+        harness_table(tmp_path, text)
+    [problem] = problems(rejected.value)
+    what, *lines = problem.splitlines()
+    assert what.startswith("harness: replace `") and "a part that is not in the list is off" in what
+    pasted = tomllib.loads("\n".join(lines))
+    parts = ["Budget", "Reviewer"] if text.startswith("parts") else HarnessConfig().parts
+    assert pasted.pop("parts") == [part for part in parts if part not in off]
+    assert pasted == ({} if checks is None else {"checks": checks})
+    harness_table(tmp_path, "\n".join(lines))  # what it says to write is accepted
+
+
+def test_no_checks_beside_a_parts_list_leaves_the_citations_on(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError) as rejected:
+        harness_table(tmp_path, 'parts = ["CheckGate", "CitationGuard"]\nchecks = []')
+    [problem] = problems(rejected.value)
+    assert problem.endswith('\nparts = ["CitationGuard"]')
+
+
+def test_every_v1_setting_is_named_at_once(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="replace `guides`, `reviewer`, `context_reset`, `checks` with"):
+        harness_table(tmp_path, V1)
+
+
+@pytest.mark.parametrize(("text", "where"), [("harness = 3", "harness"), ("[harness]\nchecks = 3", "harness.checks")])
+def test_a_value_of_the_wrong_type_is_named(tmp_path: Path, text: str, where: str) -> None:
+    path = tmp_path / "harness.toml"
+    path.write_text(text)
+    with pytest.raises(ValidationError) as rejected:
+        load_config(path, env={})
+    [problem] = problems(rejected.value)
+    assert problem.startswith(f"{where}: Input should be a valid ")
+
+
+def test_a_dollar_limit_needs_the_part_that_keeps_it(tmp_path: Path) -> None:
+    assert harness_table(tmp_path, 'parts = ["Budget"]\nmax_dollars = 1').harness.max_dollars == 1
+    with pytest.raises(ValidationError, match='max_dollars needs "Budget" in `parts`'):
+        harness_table(tmp_path, 'parts = ["Guides"]\nmax_dollars = 1')

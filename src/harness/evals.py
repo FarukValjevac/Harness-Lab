@@ -11,15 +11,17 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from langchain_core.language_models import BaseChatModel
+from pydantic import BaseModel, ValidationError
 
 from harness.agent import RunResult, run_session
-from harness.config import Config, HarnessConfig
+from harness.config import Config, HarnessConfig, Part, toml_list, v1_settings
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
 from harness.job import Job, run_job
 from harness.models import RateLimited
+from harness.parts.tools import problems
 from harness.task import TaskSpec
 from harness.tools.shell import Runner, make_runner
 from harness.trace import Tracer, read_trace, run_meta
@@ -46,14 +48,42 @@ class Outcome:
     """Times the reviewer let work through without approval, because its rounds were used up."""
 
 
+class Dropped(BaseModel):
+    """The setting that only an eval's entry has."""
+
+    drop: list[Part] = []
+
+
 def load_configs(path: Path, base: HarnessConfig, only: list[str] | None = None) -> list[EvalConfig]:
+    """The configurations to compare: `base` without the parts in `drop`, and with any other setting replaced."""
     entries = tomllib.loads(path.read_text())["config"]
     configs = []
     for entry in entries:
         name = entry.pop("name")
-        if not only or name in only:
-            configs.append(EvalConfig(name, HarnessConfig.model_validate({**base.model_dump(), **entry})))
+        if only and name not in only:
+            continue
+        try:
+            configs.append(EvalConfig(name, _without_dropped(name, entry, base)))
+        except ValidationError as exc:
+            raise ValueError(f'"{name}": {"; ".join(problems(exc))}') from exc
     return configs
+
+
+def _without_dropped(name: str, entry: dict[str, Any], base: HarnessConfig) -> HarnessConfig:
+    drop = Dropped.model_validate(entry).drop
+    old, off, line = v1_settings(entry)
+    if old:
+        parts = [part for part in get_args(Part) if part in drop or part in off]
+        what = f'"{name}": replace {", ".join(old)} with the following (every other part in harness.toml stays on)'
+        raise ValueError("\n".join([what, toml_list("drop", parts), *line]))
+    settings = {**base.model_dump(), **{key: value for key, value in entry.items() if key != "drop"}}
+    parts = HarnessConfig.model_validate(settings).parts
+    if "Budget" not in parts and "Budget" not in drop:  # an eval runs unattended
+        raise ValueError(
+            f'nothing limits the steps and time of "{name}": '
+            'add "Budget" to `parts`, or to `drop` if that is what you want to measure'
+        )
+    return HarnessConfig.model_validate({**settings, "parts": [part for part in parts if part not in drop]})
 
 
 def run_one(

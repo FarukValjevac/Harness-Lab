@@ -70,6 +70,7 @@ cache and more for writing it, so there the table gives an estimate and the prov
 ### Spending limit
 
 `max_dollars` in the `[harness]` table of `harness.toml` limits what one feature may cost. It is off by default.
+The part `Budget` keeps it, so that has to be in `parts`.
 
 - **Every model call counts:** the worker's, the reviewer's and those for handoff notes, over all sessions of the
   feature. The next feature starts at $0, and so does one that continues with `--resume`.

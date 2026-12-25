@@ -32,13 +32,24 @@ kind = "docker"
 timeout_s = 120
 
 [harness]
-# Every part can be switched off, which is how the evals measure what each part adds.
-guides = true            # AGENTS.md map + docs on request
-checks = ["ruff", "mypy", "pytest", "imports", "citations"]
-check_after_edit = true
-reviewer = true
+# The parts of the harness. Leave one out to switch it off: that is how the evals measure what each part adds.
+# The order here changes nothing. The code runs the parts in a fixed order, because some orders are wrong: the
+# reviewer, for example, must not judge work before the cheaper checks have passed.
+parts = [
+    "Guides",            # AGENTS.md map + docs on request
+    "CheckGate",         # code: the agent finishes only when the checks below pass
+    "CitationGuard",     # research: the agent finishes only when its citations hold
+    "Reviewer",          # a second model reviews the finished work and can send it back
+    "ContextReset",      # hand off to a fresh session before the context overflows
+    "Budget",            # keeps the limits below; without it a session has none
+    "LoopBreaker",       # tells the model to change its approach when it repeats a failing call
+    "TrimHistory",       # cuts the model's own long replies in what it reads back
+    "ToolErrors",        # hands an unexpected tool error to the model; without it the run crashes
+    "ToolRepair",        # accepts tool calls that small models write as text or with broken JSON
+]
+checks = ["ruff", "mypy", "pytest", "imports"]
+check_after_edit = true  # run the fast checks after every edit too
 memory = true            # progress notes and commits from earlier sessions
-context_reset = true     # hand off to a fresh session before the context overflows
 context_tokens = 8192    # must match OLLAMA_CONTEXT_LENGTH (Ollama defaults to 4096)
 # Limits per task: small models rarely recover after this, and evals stay short.
 max_steps = 25
