@@ -10,7 +10,7 @@ from conftest import call_tool
 from harness.config import SandboxConfig
 from harness.job import Job
 from harness.parts.tools import SandboxError
-from harness.repo import discard_changes
+from harness.repo import commit, discard_changes
 from harness.task import TaskSpec
 from harness.tools.files import PROTECTED, Workspace
 from harness.tools.shell import (
@@ -126,8 +126,6 @@ def test_git_metadata_and_job_state_are_read_only_in_the_sandbox(tmp_path: Path,
     specs = [TaskSpec(id="one", goal="Create the file one.py", acceptance=["the file exists"])]
     if started:
         job.start(specs)
-        for extra in ("", "-wal", "-shm"):
-            job.checkpoint_file.with_name(job.checkpoint_file.name + extra).touch()
     (tmp_path / "test_ok.py").write_text("def test_ok() -> None:\n    assert True\n")
     runner = DockerRunner(SandboxConfig())
     outcome = runner.run(["python", "-c", PROTECTED_PROBE], tmp_path, 60)
@@ -138,7 +136,9 @@ def test_git_metadata_and_job_state_are_read_only_in_the_sandbox(tmp_path: Path,
         assert result.exit_code == 0, result.output
     for name in (".git", ".harness"):
         assert (tmp_path / name).stat().st_uid == os.getuid()
-    job.start(specs)
+    if started:
+        commit(tmp_path, "feat: work from the sandbox")
+    job.start(specs, start_over=started)
     assert (tmp_path / ".git" / "HEAD").is_file() and job.next_open() is not None
 
 
@@ -155,6 +155,22 @@ def test_a_failed_attempt_with_files_from_the_sandbox_can_be_discarded(tmp_path:
     assert {path.stat().st_uid for path in tmp_path.rglob("*")} == {os.getuid()}
     discard_changes(tmp_path)
     assert not (tmp_path / "pkg").exists()
+
+
+@pytest.mark.docker
+@pytest.mark.skipif(not docker_available(), reason="Docker is not running")
+def test_a_workspace_with_caches_of_root_still_passes_the_checks(tmp_path: Path) -> None:
+    (tmp_path / "test_ok.py").write_text("def test_ok() -> None:\n    assert True\n")
+    runner = DockerRunner(SandboxConfig())
+    runner.ensure_image()
+    as_root = "ruff check . && mypy . && pytest -q"
+    mount = f"{tmp_path}:/workspace"
+    subprocess.run(
+        ["docker", "run", "--rm", "-v", mount, "-w", "/workspace", runner.config.image, "sh", "-c", as_root], check=True
+    )
+    for argv in (["ruff", "check", "."], ["mypy", "."], ["pytest", "-q"]):
+        result = runner.run(argv, tmp_path, 60)
+        assert result.exit_code == 0, result.output
 
 
 @pytest.fixture
@@ -179,23 +195,33 @@ def test_docker_mounts_the_absolute_workspace_path(
 
 
 @pytest.mark.parametrize(
-    ("options", "mapped"),
-    [('["name=seccomp,profile=builtin"]', False), ('["name=rootless"]', True), ('["name=userns"]', True)],
+    ("answer", "mapped"),
+    [
+        ('Ubuntu 24.04.1 LTS ["name=seccomp,profile=builtin"]', False),
+        ('Ubuntu 24.04.1 LTS ["name=rootless"]', True),
+        ('Ubuntu 24.04.1 LTS ["name=userns"]', True),
+        ('Docker Desktop ["name=seccomp,profile=unconfined"]', True),
+        (None, True),
+    ],
 )
 def test_files_from_the_sandbox_belong_to_the_user_of_the_harness(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: str, mapped: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str | None, mapped: bool
 ) -> None:
     seen: list[list[str]] = []
 
     def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         seen.append(argv)
-        return subprocess.CompletedProcess(argv, 0, options if argv[1] == "info" else "", "")
+        if argv[1] != "info":
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, int(answer is None), answer or "", "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     runner = DockerRunner(SandboxConfig())
     for _ in range(2):
         runner.run(["ls"], tmp_path, 5)
         assert (f"{os.getuid()}:{os.getgid()}" in seen[-1]) is not mapped
+        # ruff and some versions of mypy fail on a cache in the workspace that belongs to root
+        assert ({"RUFF_CACHE_DIR=/tmp/ruff", "MYPY_CACHE_DIR=/tmp/mypy"} <= set(seen[-1])) is not mapped
     assert sum(argv[1] == "info" for argv in seen) == 1
 
 
