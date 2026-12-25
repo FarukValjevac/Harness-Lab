@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import without
 from langchain_core.exceptions import ModelError
 from langchain_core.messages import AIMessage
 from langchain_core.messages.tool import invalid_tool_call
@@ -203,7 +204,7 @@ def test_a_reviewer_that_is_off_needs_no_key(ws: Path, monkeypatch: pytest.Monke
 
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setattr("harness.cli.run_eval", rate_limited)
-    (ws.parent / "harness.toml").write_text(f"{REVIEWER}\n[harness]\nreviewer = false\n")
+    (ws.parent / "harness.toml").write_text(f'{REVIEWER}\n[harness]\nparts = ["Budget"]\n')
     assert main(command) == (0 if command[0] == "run" else 1)
 
 
@@ -301,7 +302,7 @@ def test_an_answer_that_cannot_be_saved_is_still_in_the_trace(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     ping_with(monkeypatch, say("Ada was a programmer."))
-    config = Config(harness=HarnessConfig(checks=[], reviewer=False))
+    config = Config(harness=HarnessConfig(parts=without("CitationGuard", "Reviewer")))
     monkeypatch.setattr("harness.cli.load_config", lambda: config)
     workspace, task = tmp_path / "ws", tmp_path / "task.toml"
     workspace.mkdir()

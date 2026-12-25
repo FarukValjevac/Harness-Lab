@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from harness.config import PRESETS, ModelConfig, load_config
+from harness.config import PRESETS, Config, ModelConfig, load_config
 
 
 def test_defaults_to_local_ollama(tmp_path: Path) -> None:
@@ -66,3 +66,36 @@ def test_unknown_keys_and_roles_are_rejected(tmp_path: Path, text: str) -> None:
     path.write_text(text)
     with pytest.raises(ValidationError):
         load_config(path, env={})
+
+
+def harness_table(tmp_path: Path, text: str) -> Config:
+    path = tmp_path / "harness.toml"
+    path.write_text(f"[harness]\n{text}\n")
+    return load_config(path, env={})
+
+
+def test_an_unknown_part_is_rejected_with_the_known_ones(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match=r"'Guides', 'CheckGate', 'CitationGuard', .* or 'ToolRepair'"):
+        harness_table(tmp_path, 'parts = ["Guide"]')
+
+
+@pytest.mark.parametrize(
+    ("text", "advice"),
+    [
+        ("reviewer = false", r'replace reviewer with `parts = \[...\]`: name "Reviewer" there to switch it on'),
+        (
+            "guides = true\ncontext_reset = true",
+            r'replace guides, context_reset .*: name "Guides", "ContextReset"',
+        ),
+        ('checks = ["ruff", "citations"]', r'take "citations" out of `checks`: "CitationGuard" in `parts'),
+    ],
+)
+def test_v1_switches_are_rejected_with_what_to_write_instead(tmp_path: Path, text: str, advice: str) -> None:
+    with pytest.raises(ValidationError, match=advice):
+        harness_table(tmp_path, text)
+
+
+def test_a_dollar_limit_needs_the_part_that_keeps_it(tmp_path: Path) -> None:
+    assert harness_table(tmp_path, 'parts = ["Budget"]\nmax_dollars = 1').harness.max_dollars == 1
+    with pytest.raises(ValidationError, match='max_dollars needs "Budget" in `parts`'):
+        harness_table(tmp_path, 'parts = ["Guides"]\nmax_dollars = 1')

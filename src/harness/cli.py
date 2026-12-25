@@ -162,7 +162,7 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
         return 2
     if (config := settings()) is None or in_a_job(runs):
         return 2
-    if (models := chat_models(config, reviewed=config.harness.reviewer)) is None:
+    if (models := chat_models(config, reviewed="Reviewer" in config.harness.parts)) is None:
         return 2
     model, reviewer = models
     if not resume:
@@ -242,7 +242,7 @@ def evaluate(args: argparse.Namespace) -> int:
         return 2
     suite = load_suite(args.suite)
     configs = load_configs(args.configs, config.harness, split(args.only))
-    if (models := chat_models(config, reviewed=any(c.harness.reviewer for c in configs))) is None:
+    if (models := chat_models(config, reviewed=any("Reviewer" in c.harness.parts for c in configs))) is None:
         return 2
     model, reviewer = models
     out = eval_dir(args.runs, config.model().model)

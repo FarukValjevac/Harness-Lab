@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import without
 from langchain_core.messages import AIMessage
 from langchain_core.messages.tool import invalid_tool_call, tool_call
 from pydantic import BaseModel
@@ -16,7 +17,7 @@ from harness.config import Config, HarnessConfig
 from harness.cost import call_record
 from harness.job import Job
 from harness.models import RateLimited
-from harness.parts import AnswerGate, Budget, ContextReset
+from harness.parts import AnswerGate, Budget, ContextReset, LoopBreaker, ToolErrors, ToolRepair, TrimHistory
 from harness.parts.answer_gate import GateState
 from harness.parts.trim_history import MAX_HISTORY_CHARS
 from harness.task import TaskSpec
@@ -71,7 +72,7 @@ def test_tool_problems_go_back_to_the_model() -> None:
         AIMessage("", invalid_tool_calls=[invalid_tool_call(name="add", args="{a: 1", id="c", error=None)]),
         say("gave up"),
     ]
-    result, model = run(bad)
+    result, model = run(bad, parts=[ToolRepair()])
     errors = [m["content"] for m in model.calls[-1] if m["role"] == "tool"]
     assert "unknown tool 'multiply'" in errors[0]
     assert "invalid arguments for add: a:" in errors[1]
@@ -128,7 +129,7 @@ def test_a_run_that_ends_before_its_first_call_has_a_start_too() -> None:
 
 
 def test_repeating_a_failing_call_triggers_a_change_of_approach() -> None:
-    result, model = run([call("add", a=-1, b=1), call("add", a=-1, b=1), call("add", a=2, b=3), say("5")])
+    result, model = run([*[call("add", a=-1, b=1)] * 2, call("add", a=2, b=3), say("5")], parts=[LoopBreaker()])
     assert result.ok
     assert "same failing call 2 times" in model.calls[2][-1]["content"]
     assert all("same failing call" not in m.get("content", "") for m in model.calls[1])
@@ -144,7 +145,7 @@ def test_giving_the_same_rejected_answer_again_is_called_out() -> None:
 
 def test_long_replies_are_cut_in_the_history() -> None:
     long = "its " * 2000
-    result, model = run([say(long), say("5")], parts=[Judge(lambda a: None if a == "5" else "no")])
+    result, model = run([say(long), say("5")], parts=[TrimHistory(), Judge(lambda a: None if a == "5" else "no")])
     assert result.ok
     kept = model.calls[1][2]["content"]
     assert len(kept) < MAX_HISTORY_CHARS + 100 and "of your reply cut" in kept
@@ -208,7 +209,8 @@ def test_ctrl_c_stops_a_gate() -> None:
 def test_calls_that_cannot_run_are_traced_as_failed() -> None:
     seen: list[Any] = []
     wrong = AIMessage("", invalid_tool_calls=[invalid_tool_call(name="add", args='"src"', id="c")])
-    run([call("multiply", a=1), wrong, say("5")], emit=lambda name, data: seen.append(data.get("ok")))
+    script = [call("multiply", a=1), wrong, say("5")]
+    run(script, parts=[ToolRepair()], emit=lambda name, data: seen.append(data.get("ok")))
     assert [ok for ok in seen if ok is not None] == [False, False]
 
 
@@ -218,12 +220,37 @@ def test_a_bug_in_a_tool_does_not_end_the_run() -> None:
 
     model = ScriptedModel([call("add", a=1, b=1), say("gave up")])
     tools = [make_tool("add", "Add", AddArgs, broken)]
-    assert run_agent("t", model=model, tools=tools, system="s").ok
+    assert run_agent("t", model=model, tools=tools, system="s", parts=[ToolErrors()]).ok
     assert model.calls[1][-1]["content"] == "error: add failed unexpectedly: ZeroDivisionError: oops"
 
 
+def test_without_tool_errors_a_bug_in_a_tool_ends_the_run_with_that_error() -> None:
+    def broken(a: int, b: int) -> str:
+        raise ZeroDivisionError("oops")
+
+    tools = [make_tool("add", "Add", AddArgs, broken)]
+    with pytest.raises(ZeroDivisionError, match="oops"):
+        run_agent("t", model=ScriptedModel([call("add", a=1, b=1)]), tools=tools, system="s")
+
+
+@pytest.mark.parametrize("parts", [[], [ToolErrors()]], ids=["no parts", "tool errors"])
+def test_without_tool_repair_an_unknown_tool_is_still_an_error_to_read(parts: list[Any]) -> None:
+    seen: list[Any] = []
+    result, model = run(
+        [call("multiply", a=1), say("5")], parts=parts, emit=lambda name, data: seen.append(data.get("ok"))
+    )
+    assert result.ok and False in seen
+    assert model.calls[1][-1]["content"] == "Error: multiply is not a valid tool, try one of [add]."
+
+
+def test_without_tool_repair_a_call_with_broken_arguments_gets_the_nudge() -> None:
+    broken = AIMessage("", invalid_tool_calls=[invalid_tool_call(name="add", args="{a: 1", id="c", error=None)])
+    result, model = run([broken, say("5")])
+    assert result.ok and "Call a tool, or give your final answer" in model.calls[1][-1]["content"]
+
+
 def test_a_tool_call_written_as_text_runs() -> None:
-    result, model = run([say('{"name": "add", "arguments": {"a": 2, "b": 3}}'), say("5")])
+    result, model = run([say('{"name": "add", "arguments": {"a": 2, "b": 3}}'), say("5")], parts=[ToolRepair()])
     assert result.ok and result.steps == 2
     assert model.calls[1][-1]["content"] == "5"
 
@@ -232,7 +259,7 @@ def test_every_repeat_of_a_failing_call_is_counted() -> None:
     stuck: list[Any] = []
     run(
         [call("add", a=-1, b=1)] * 4,
-        parts=[Budget(4)],
+        parts=[LoopBreaker(), Budget(4)],
         emit=lambda name, data: stuck.append(data) if name == "stuck" else None,
     )
     assert stuck == [{"step": 2, "repeats": 2}, {"step": 3, "repeats": 3}, {"step": 4, "repeats": 4}]
@@ -276,7 +303,7 @@ CODE = TaskSpec(id="one", goal="Create the file one.py", acceptance=["the file e
 def test_research_format_reaches_the_model_with_guides_off(tmp_path: Path) -> None:
     spec = TaskSpec(id="ada", kind="research", goal="Who was Ada Lovelace?", acceptance=["cited answer"])
     model = ScriptedModel([say("Ada was a programmer.")])
-    config = Config(harness=HarnessConfig(guides=False, checks=[], reviewer=False))
+    config = Config(harness=HarnessConfig(parts=without("Guides", "CitationGuard", "Reviewer")))
     run_session(spec, Workspace(tmp_path), config, model)
     system, task = model.calls[0]
     assert "Sources:" not in system["content"]
@@ -316,7 +343,7 @@ def test_guides_reach_the_model_the_trace_and_the_handoff_note(tmp_path: Path) -
     (tmp_path / "AGENTS.md").write_text("- src/: code")
     model = ScriptedModel([used(call("list_files"), 9_000), say("note")])
     traced: list[Any] = []
-    config = Config(harness=HarnessConfig(checks=[], reviewer=False))
+    config = Config(harness=HarnessConfig(parts=without("Reviewer"), checks=[]))
     run_session(
         CODE,
         Workspace(tmp_path),
@@ -337,7 +364,7 @@ def test_the_agent_can_read_the_docs_but_not_the_harness_files(tmp_path: Path) -
     (tmp_path / "AGENTS.md").symlink_to(tmp_path / ".harness" / "progress.md")
     (tmp_path / "docs" / "notes.md").symlink_to(tmp_path / ".harness" / "progress.md")
     model = ScriptedModel([call("read_doc", name="style"), call("read_doc", name="notes"), say("done")])
-    config = Config(harness=HarnessConfig(checks=[], reviewer=False))
+    config = Config(harness=HarnessConfig(parts=without("Reviewer"), checks=[]))
     run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner())
     system = model.calls[0][0]["content"]
     assert "private notes" not in system and system.endswith("read_doc: style.")
@@ -353,7 +380,7 @@ def test_a_check_that_cannot_run_after_an_edit_is_an_error_to_read(tmp_path: Pat
             raise ToolError("could not build the sandbox image")
 
     model = ScriptedModel([call("write_file", path="one.py", content="x = 1\n")])
-    config = Config(harness=HarnessConfig(checks=["ruff"], reviewer=False))
+    config = Config(harness=HarnessConfig(parts=without("Reviewer"), checks=["ruff"]))
     run_session(CODE, Workspace(tmp_path), config, model, runner=Broken())
     assert model.calls[1][-1]["content"] == "error: could not build the sandbox image"
 
@@ -361,7 +388,7 @@ def test_a_check_that_cannot_run_after_an_edit_is_an_error_to_read(tmp_path: Pat
 def test_guides_can_be_switched_off(tmp_path: Path) -> None:
     (tmp_path / "AGENTS.md").write_text("- src/: code")
     model = ScriptedModel([call("read_doc", name="x"), say("done")])
-    config = Config(harness=HarnessConfig(checks=[], reviewer=False, guides=False))
+    config = Config(harness=HarnessConfig(parts=without("Guides", "Reviewer"), checks=[]))
     run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner())
     assert "AGENTS.md" not in model.calls[0][0]["content"]
     assert "unknown tool 'read_doc'" in model.calls[1][-1]["content"]
@@ -371,7 +398,8 @@ def test_research_guide_is_the_answer_format_not_the_code_map(tmp_path: Path) ->
     (tmp_path / "AGENTS.md").write_text("- src/: code")
     spec = TaskSpec(id="ada", kind="research", goal="Who was Ada Lovelace?", acceptance=["cited answer"])
     model = ScriptedModel([say("Ada was a programmer.")])
-    run_session(spec, Workspace(tmp_path), Config(harness=HarnessConfig(checks=[], reviewer=False)), model)
+    config = Config(harness=HarnessConfig(parts=without("CitationGuard", "Reviewer")))
+    run_session(spec, Workspace(tmp_path), config, model)
     system = model.calls[0][0]["content"]
     assert system.startswith("You are a careful researcher") and "Sources:\n[1]" in system
     assert "- src/: code" not in system
@@ -384,12 +412,12 @@ def test_research_guide_is_the_answer_format_not_the_code_map(tmp_path: Path) ->
 )
 def test_every_limit_comes_from_the_settings(tmp_path: Path, setting: dict[str, Any], status: str) -> None:
     model = ScriptedModel([call("list_files"), say("done")])  # its cost is unknown
-    config = Config(harness=HarnessConfig(checks=[], reviewer=False, **setting))
+    config = Config(harness=HarnessConfig(parts=without("Reviewer"), checks=[], **setting))
     assert run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner()).status == status
 
 
 def test_a_full_context_at_the_step_limit_still_hands_off(tmp_path: Path) -> None:
     model = ScriptedModel([used(call("list_files"), 1_000_000), say("note")])
-    config = Config(harness=HarnessConfig(checks=[], reviewer=False, max_steps=1))
+    config = Config(harness=HarnessConfig(parts=without("Reviewer"), checks=[], max_steps=1))
     result = run_session(CODE, Workspace(tmp_path), config, model, runner=LocalRunner())
     assert (result.status, result.answer) == ("reset", "note")

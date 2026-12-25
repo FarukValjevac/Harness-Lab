@@ -41,7 +41,8 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,
   a chat model per role, the providers' clients, what each call cost, commands.
 - `practice/`: the eval suite: `workspace/` project, `tasks/`, hidden `graders/`, reference `solutions/`.
-- `harness.toml`: settings, every part switchable. `evals.toml`: the configurations an eval compares.
+- `harness.toml`: settings and the list of `parts` in use. `evals.toml`: the configurations an eval compares, each
+  with the parts it drops.
 - `results/`: eval results, written by `harness eval`, with `results/README.md` explaining them. `runs/`: traces,
   ignored by git.
 - `docs/`: how the harness works (`HARNESS.md`), models (`MODELS.md`), v2 (`V2_SPEC.md`, `PLAN_V2.md`), code standards
@@ -62,7 +63,8 @@ Read these before you plan or change anything; open the others when the work tou
 
 - Ruff (line length 120) and mypy strict; every function typed.
 - Tests never call a real model or the network; Docker tests are marked `docker`.
-- Every harness part stays switchable in `harness.toml`, so evals can measure it.
+- Every harness part is a name in the `parts` list of `harness.toml`, so an eval can drop it. A new part also needs a
+  probe in `tests/test_evals.py` that shows its effect.
 - A practice task needs a task, a hidden grader and a reference solution; `tests/test_grading.py` checks code tasks.
 - Results in `results/` and the README come only from real runs; never edit or invent numbers.
 - Commits and pull request titles: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`, `ci:`, `chore:`, imperative,

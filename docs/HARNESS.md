@@ -1,7 +1,7 @@
 # The harness
 
-How harness-lab v1 works: what each part does and where its code is. In v2 each part becomes a LangChain middleware
-in [`parts/`](../src/harness/parts) (see [V2_SPEC.md](V2_SPEC.md)).
+How harness-lab works: what each part does and where its code is. What steers, checks or limits the agent is a
+LangChain middleware in [`parts/`](../src/harness/parts) (see [V2_SPEC.md](V2_SPEC.md)).
 
 > **Agent = model + harness.** The model writes the code. The harness decides what the model sees, what it may do,
 > how its work is checked, and what happens when it goes wrong.
@@ -35,4 +35,24 @@ flowchart LR
 | **Evals** | A practice project with 8 coding and 4 research tasks, hidden graders, and a runner that compares harness configurations. | [`evals.py`](../src/harness/evals.py), [`grading.py`](../src/harness/grading.py), [`practice/`](../practice) |
 | **Lessons** | Classifies failures across traces and proposes `AGENTS.md` rules for repeated ones; a human accepts them. | [`lessons.py`](../src/harness/lessons.py) |
 
-Every part can be switched off in [`harness.toml`](../harness.toml). That is how the evals measure what each one adds.
+## Choosing the parts
+
+`parts` in the `[harness]` table of [`harness.toml`](../harness.toml) lists the middleware a session uses, by class
+name. Leave a name out to switch that part off. The order of the list changes nothing: the code runs the parts in a
+fixed order, because some orders are wrong. The other settings there tune a part (`checks`, `review_rounds`,
+`max_steps`) or the job (`memory`, `max_resets`), and do nothing when their part is left out.
+
+| Left out | What happens |
+|---|---|
+| `Guides` | The prompt has no map of the workspace and no guide to a research answer, and there is no `read_doc` tool. |
+| `CheckGate`, `CitationGuard`, `Reviewer` | Nobody checks the code, the citations or the finished work. |
+| `ContextReset` | A session goes on until a limit ends it, however full the context is. |
+| `Budget` | A session has no limit on steps, time or dollars. `max_dollars` without it is an error. |
+| `LoopBreaker` | Nobody tells the model that it repeats a failing call. |
+| `TrimHistory` | The model reads its own long replies back in full. |
+| `ToolErrors` | An unexpected error in a tool ends the run with that error; an eval counts it as a failed run. Expected ones, such as a wrong path, still go back to the model. |
+| `ToolRepair` | A tool call written as text counts as the final answer, and one with broken JSON as an empty reply. A call of an unknown tool still gets an error back. |
+
+The evals measure what each part adds by leaving it out: a configuration in [`evals.toml`](../evals.toml) names what
+it drops, such as `drop = ["Reviewer"]`. An eval runs unattended, so a configuration without `Budget` is an error
+unless its own `drop` names it.

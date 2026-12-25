@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
+from pydantic import TypeAdapter
 
 from harness.agent import RunResult, run_session
-from harness.config import Config, HarnessConfig
+from harness.config import Config, HarnessConfig, Part
 from harness.grading import Grade, Suite, fresh_copy, grade_code, grade_research
 from harness.job import Job, run_job
 from harness.models import RateLimited
@@ -46,13 +47,26 @@ class Outcome:
     """Times the reviewer let work through without approval, because its rounds were used up."""
 
 
+PARTS = TypeAdapter(list[Part])
+
+
 def load_configs(path: Path, base: HarnessConfig, only: list[str] | None = None) -> list[EvalConfig]:
+    """The configurations to compare: `base` without the parts in `drop`, and with any other setting replaced."""
     entries = tomllib.loads(path.read_text())["config"]
     configs = []
     for entry in entries:
         name = entry.pop("name")
-        if not only or name in only:
-            configs.append(EvalConfig(name, HarnessConfig.model_validate({**base.model_dump(), **entry})))
+        if only and name not in only:
+            continue
+        drop = PARTS.validate_python(entry.pop("drop", []))
+        settings = {**base.model_dump(), **entry}
+        if "Budget" not in settings["parts"] and "Budget" not in drop:  # an eval runs unattended
+            raise ValueError(
+                f'nothing limits the steps and time of "{name}": '
+                'add "Budget" to `parts`, or to `drop` if that is what you want to measure'
+            )
+        settings["parts"] = [part for part in settings["parts"] if part not in drop]
+        configs.append(EvalConfig(name, HarnessConfig.model_validate(settings)))
     return configs
 
 

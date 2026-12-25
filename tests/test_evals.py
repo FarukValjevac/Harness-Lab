@@ -1,29 +1,184 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
-from scripted import ScriptedModel, call, say
+from conftest import without
+from langchain_core.messages import AIMessage
+from pydantic import ValidationError
+from scripted import ScriptedModel, call, say, used
 
-from harness.agent import RunResult
-from harness.config import Config, HarnessConfig, SandboxConfig
+from harness.agent import RunResult, run_session
+from harness.config import Config, HarnessConfig, Part, SandboxConfig, load_config
 from harness.evals import EvalConfig, Outcome, load_configs, results_table, run_eval, write_results
 from harness.grading import apply_edits, load_suite
+from harness.job import Job
 from harness.models import RateLimited
+from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
+from harness.tools.shell import Outcome as Output
 from harness.trace import read_trace
 
 ROOT = Path(__file__).parent.parent
 SUITE = load_suite(ROOT / "practice")
 
 
-def test_configs_override_the_base_harness() -> None:
-    configs = {c.name: c.harness for c in load_configs(ROOT / "evals.toml", HarnessConfig())}
-    assert configs["full"] == HarnessConfig()
-    assert configs["bare"].checks == [] and not configs["bare"].reviewer and not configs["bare"].guides
-    assert configs["no-reviewer"].checks == HarnessConfig().checks and not configs["no-reviewer"].reviewer
-    assert [c.name for c in load_configs(ROOT / "evals.toml", HarnessConfig(), only=["bare"])] == ["bare"]
+BASE = HarnessConfig(checks=["imports"])  # the check that needs no program
+CONFIGS = load_configs(ROOT / "evals.toml", BASE)
+
+DROPPED: dict[str, set[Part]] = {
+    "bare": {"Guides", "CheckGate", "CitationGuard", "Reviewer", "ContextReset"},
+    "full": set(),
+    "no-guides": {"Guides"},
+    "no-checks": {"CheckGate", "CitationGuard"},
+    "no-reviewer": {"Reviewer"},
+    "no-reset": {"ContextReset"},
+}
+"""What each configuration has meant since the first results: a changed one can't be compared with them."""
+
+
+def test_configurations_differ_only_in_the_parts_they_drop() -> None:
+    assert {c.name: set(BASE.parts) - set(c.harness.parts) for c in CONFIGS} == DROPPED
+    assert all(c.harness.model_copy(update={"parts": BASE.parts}) == BASE for c in CONFIGS)
+    assert [c.name for c in load_configs(ROOT / "evals.toml", BASE, only=["bare"])] == ["bare"]
+
+
+def test_the_harness_toml_of_the_repository_uses_every_part() -> None:
+    assert set(load_config(ROOT / "harness.toml", env={}).harness.parts) == set(get_args(Part))
+
+
+class Session:
+    """One session on a script, with an approving reviewer."""
+
+    def __init__(self, ws: Path, harness: HarnessConfig, *script: AIMessage, kind: Any = "code") -> None:
+        spec = TaskSpec(id="one", kind=kind, goal="Create the file one.py", acceptance=["the file exists"])
+        Job(ws).start([spec])
+        model = ScriptedModel(script)
+        self.reviewer = ScriptedModel([say('{"verdict": "approve"}')])
+        self.events: list[str] = []
+        self.result = run_session(
+            spec,
+            Workspace(ws),
+            Config(harness=harness),
+            model,
+            reviewer=self.reviewer,
+            runner=BrokenRunner(),
+            emit=lambda name, data: self.events.append(name),
+        )
+        self.read = "\n".join(str(message["content"]) for sent in model.calls for message in sent)
+        """Everything the model was sent."""
+
+
+class BrokenRunner(LocalRunner):
+    def run(self, argv: list[str], cwd: Path, timeout: float) -> Output:
+        raise ZeroDivisionError("a bug")
+
+
+def guides(ws: Path, harness: HarnessConfig) -> bool:
+    (ws / "AGENTS.md").write_text("Use tabs.")
+    return "Use tabs." in Session(ws, harness, say("done")).read
+
+
+def check_gate(ws: Path, harness: HarnessConfig) -> bool:
+    (ws / "harness-rules.toml").write_text('[[imports]]\nmodule = "one"\nmust_not_import = ["httpx"]\n')
+    session = Session(ws, harness, call("write_file", path="one.py", content="import httpx\n"), say("done"))
+    return "these checks fail" in session.read
+
+
+def citation_guard(ws: Path, harness: HarnessConfig) -> bool:
+    return "you have not read any source yet" in Session(ws, harness, say("Ada."), kind="research").read
+
+
+def reviewer(ws: Path, harness: HarnessConfig) -> bool:
+    session = Session(ws, harness, call("write_file", path="one.py", content="x = 1\n"), say("done"))
+    return bool(session.reviewer.calls)
+
+
+def context_reset(ws: Path, harness: HarnessConfig) -> bool:
+    return Session(ws, harness, used(call("list_files"), 1_000_000), say("note")).result.status == "reset"
+
+
+def budget(ws: Path, harness: HarnessConfig) -> bool:
+    limited = harness.model_copy(update={"max_steps": 1})
+    return Session(ws, limited, call("list_files"), say("done")).result.status == "max_steps"
+
+
+def loop_breaker(ws: Path, harness: HarnessConfig) -> bool:
+    return "same failing call 2 times" in Session(ws, harness, *[call("read_file", path="missing.py")] * 2).read
+
+
+def trim_history(ws: Path, harness: HarnessConfig) -> bool:
+    long = call("list_files").model_copy(update={"content": "its " * 2000})
+    return "characters of your reply cut" in Session(ws, harness, long).read
+
+
+def tool_errors(ws: Path, harness: HarnessConfig) -> bool:
+    try:
+        return "ZeroDivisionError: a bug" in Session(ws, harness, call("run_command", command="ls")).read
+    except ZeroDivisionError:
+        return False
+
+
+def tool_repair(ws: Path, harness: HarnessConfig) -> bool:
+    return "tool" in Session(ws, harness, say('{"name": "list_files", "arguments": {}}')).events
+
+
+EFFECTS: dict[Part, Callable[[Path, HarnessConfig], bool]] = {
+    "Guides": guides,
+    "CheckGate": check_gate,
+    "CitationGuard": citation_guard,
+    "Reviewer": reviewer,
+    "ContextReset": context_reset,
+    "Budget": budget,
+    "LoopBreaker": loop_breaker,
+    "TrimHistory": trim_history,
+    "ToolErrors": tool_errors,
+    "ToolRepair": tool_repair,
+}
+"""For each part, whether a session shows its effect."""
+
+
+@pytest.mark.parametrize("part", get_args(Part))
+@pytest.mark.parametrize("config", CONFIGS, ids=lambda config: config.name)
+def test_a_configuration_has_the_effect_of_a_part_unless_it_drops_it(
+    tmp_path: Path, config: EvalConfig, part: Part
+) -> None:
+    assert EFFECTS[part](tmp_path, config.harness) == (part not in DROPPED[config.name])
+
+
+@pytest.mark.parametrize("part", get_args(Part))
+def test_every_part_can_be_dropped(tmp_path: Path, part: Part) -> None:
+    assert not EFFECTS[part](tmp_path, BASE.model_copy(update={"parts": without(part)}))
+
+
+def test_the_order_of_the_list_does_not_matter(tmp_path: Path) -> None:
+    (tmp_path / "harness-rules.toml").write_text('[[imports]]\nmodule = "one"\nmust_not_import = ["httpx"]\n')
+    write = call("write_file", path="one.py", content="import httpx\n")
+    backwards = BASE.model_copy(update={"parts": BASE.parts[::-1]})
+    session = Session(tmp_path, backwards, write, say("done"))
+    assert "these checks fail" in session.read and not session.reviewer.calls  # the cheap checks still come first
+
+
+def evals_toml(tmp_path: Path, entry: str) -> Path:
+    path = tmp_path / "evals.toml"
+    path.write_text(f'[[config]]\nname = "mine"\n{entry}\n')
+    return path
+
+
+@pytest.mark.parametrize("entry", ['drop = ["reviewer"]', "reviewer = false"], ids=["wrong name", "v1 switch"])
+def test_a_configuration_that_names_no_part_is_rejected(tmp_path: Path, entry: str) -> None:
+    with pytest.raises(ValidationError, match="Reviewer"):
+        load_configs(evals_toml(tmp_path, entry), BASE)
+
+
+def test_only_a_configuration_that_says_so_runs_without_limits(tmp_path: Path) -> None:
+    unlimited = BASE.model_copy(update={"parts": without("Budget")})
+    with pytest.raises(ValueError, match='nothing limits the steps and time of "mine": add "Budget"'):
+        load_configs(evals_toml(tmp_path, 'drop = ["Guides"]'), unlimited)
+    [config] = load_configs(evals_toml(tmp_path, 'drop = ["Budget"]'), BASE)
+    assert config.harness.parts == without("Budget")
 
 
 def test_eval_runs_grades_and_counts_crashes(tmp_path: Path) -> None:
@@ -83,7 +238,7 @@ def test_eval_counts_work_the_reviewer_let_through(tmp_path: Path) -> None:
     let_through = [write, say("one"), reject, say("two"), reject, say("three")]
     outcomes = run_eval(
         SUITE,
-        [EvalConfig("reviewed", HarnessConfig(checks=[], check_after_edit=False))],
+        [EvalConfig("reviewed", HarnessConfig(parts=without("CheckGate")))],
         Config(sandbox=SandboxConfig(kind="local")),
         model=ScriptedModel([*approved, *let_through]),
         out=tmp_path,

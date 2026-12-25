@@ -1,30 +1,27 @@
-# Harness configurations compared by `harness eval`. Each entry overrides [harness] in harness.toml.
-# "bare" is the model with tools and nothing else; "full" is everything; the rest remove one part each.
+# Harness configurations compared by `harness eval`. Each one is harness.toml's [harness] without the parts in `drop`;
+# any other setting in an entry replaces the one in harness.toml.
+# "bare" drops everything that guides or judges the agent. It keeps the limits and what makes a small model's tool
+# calls work: loop breaker, trimmed history, tool errors and tool repair. "full" drops nothing, the rest one thing each.
 
 [[config]]
 name = "bare"
-guides = false
-checks = []
-check_after_edit = false
-reviewer = false
-context_reset = false
+drop = ["Guides", "CheckGate", "CitationGuard", "Reviewer", "ContextReset"]
 
 [[config]]
 name = "full"
 
 [[config]]
 name = "no-guides"
-guides = false
+drop = ["Guides"]
 
 [[config]]
 name = "no-checks"
-checks = []
-check_after_edit = false
+drop = ["CheckGate", "CitationGuard"]
 
 [[config]]
 name = "no-reviewer"
-reviewer = false
+drop = ["Reviewer"]
 
 [[config]]
 name = "no-reset"
-context_reset = false
+drop = ["ContextReset"]

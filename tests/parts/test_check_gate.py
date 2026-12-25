@@ -8,7 +8,7 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware
 from langchain.tools import tool
 from langchain_core.messages import HumanMessage
-from scripted import ScriptedModel, call, say
+from scripted import Events, ScriptedModel, call, say
 
 from harness.parts import Check, CheckGate, CheckResult, ToolErrors
 from harness.tools.files import Workspace, file_tools
@@ -87,6 +87,13 @@ def test_an_edit_that_the_tool_refuses_is_not_checked(tmp_path: Path) -> None:
 
 def test_checks_after_an_edit_can_be_switched_off() -> None:
     _, model = run([Scripted("imports", "", fast=True)], call("write_file", path="a.py"), say("done"), edit_tools=())
+    assert model.calls[1][-1]["content"] == "wrote a.py"
+
+
+def test_without_checks_every_answer_is_accepted_and_nothing_is_reported() -> None:
+    events, model = Events(), ScriptedModel([call("write_file", path="a.py"), say("done")])
+    result = agent(model, CheckGate([])).invoke({"messages": [HumanMessage("go")]}, {"callbacks": [events]})
+    assert result["messages"][-1].text == "done" and events.seen == []
     assert model.calls[1][-1]["content"] == "wrote a.py"
 
 

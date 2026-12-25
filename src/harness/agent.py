@@ -17,14 +17,15 @@ from langchain.tools import ToolRuntime
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.config import get_config
+from langgraph.prebuilt.tool_node import INVALID_TOOL_NAME_ERROR_TEMPLATE
 from langgraph.runtime import Runtime
 
 from harness.checks import standard_checks
-from harness.config import Config
+from harness.config import Config, Part
 from harness.cost import Spending
 from harness.models import RateLimited
 from harness.parts import (
@@ -70,6 +71,8 @@ class RunResult:
     def ok(self) -> bool:
         return self.status == "done"
 
+
+AnyPart = AgentMiddleware[Any, Any, Any]
 
 Hook = dict[str, Any] | None
 """What a middleware hook changes in the state."""
@@ -172,7 +175,7 @@ class ToolsInOrder(AgentMiddleware[Any, Any, Any]):
     thread, inside the `wrap_tool_call` of every middleware as usual; the tool node finds each call answered.
     """
 
-    def __init__(self, tools: Sequence[BaseTool], middleware: Sequence[AgentMiddleware[Any, Any, Any]]) -> None:
+    def __init__(self, tools: Sequence[BaseTool], middleware: Sequence[AnyPart]) -> None:
         super().__init__()
         self.tools = tools  # the agent offers the model these first, then those of the parts
         self.available = [*tools, *(tool for part in middleware for tool in getattr(part, "tools", []))]
@@ -193,7 +196,10 @@ class ToolsInOrder(AgentMiddleware[Any, Any, Any]):
 
 
 def call_tool(request: ToolCallRequest) -> Any:
-    assert request.tool is not None  # `ToolRepair` answers unknown tools
+    if request.tool is None:  # `ToolRepair` answers these before they get here; without it, LangGraph's own words
+        name, available = request.tool_call["name"], ", ".join(tool.name for tool in request.runtime.tools)
+        error = INVALID_TOOL_NAME_ERROR_TEMPLATE.format(requested_tool=name, available_tools=available)
+        return ToolMessage(error, tool_call_id=request.tool_call["id"], name=name, status="error")
     return request.tool.invoke(request.tool_call)
 
 
@@ -207,24 +213,19 @@ def run_agent(
     model: BaseChatModel,
     tools: Sequence[BaseTool],
     system: str,
-    parts: Sequence[AgentMiddleware[Any, Any, Any]] = (),
+    parts: Sequence[AnyPart] = (),
     emit: Emit = _ignore,
     spending: Spending | None = None,
 ) -> RunResult:
     """Run the agent until it gives a final answer that every one of the `parts` accepts, or until one ends the run.
 
-    `spending` records the agent's own calls.
+    The `parts` run in the order given: `before_model` in this order and `after_model` in reverse; around a model or
+    tool call, the first one is the outermost. `spending` records the agent's own calls.
     """
     start = TraceStart(emit, task)
-    # `before_model` runs in this order and `after_model` in reverse; around a model or tool call, the first one is
-    # the outermost
-    middleware: list[AgentMiddleware[Any, Any, Any]] = [
+    middleware: list[AnyPart] = [
         Trace(emit, spending or Spending()),
-        LoopBreaker(),
-        TrimHistory(),
-        ToolErrors(),
         *parts,
-        ToolRepair(),
         EmptyReply(),
         start,
     ]
@@ -267,57 +268,61 @@ def run_session(
     emit: Emit = _ignore,
     spending: Spending | None = None,
 ) -> RunResult:
-    """Work on one task in the workspace, with the parts that the config switches on.
+    """Work on one task in the workspace, with the parts that the config lists.
 
     `spending` counts every model call toward the dollar limit: the worker's, the reviewer's and that for a handoff
     note. Sessions that share a limit share it.
     """
     h = config.harness
     spending = spending or Spending(config.prices)
-    tools: list[StructuredTool]
-    parts: list[AgentMiddleware[Any, Any, Any]] = []
-    if h.guides:
-        research = spec.kind == "research"  # AGENTS.md is about code; the research guide is the answer format
-        parts.append(Guides(text=RESEARCH_FORMAT) if research else Guides(ws.root, may_read=ws.contains))
     budget = Budget(
         h.max_steps,
         max_seconds=h.max_minutes * 60,
         max_dollars=h.max_dollars,
         spent=lambda: spending.dollars,
     )
-    if h.context_reset:  # before the limits: a fresh session gets its own steps and time, but no new dollars
-        parts.append(
-            ContextReset(
-                model,
-                int(h.context_tokens * h.reset_at),
-                call_record=partial(spending.record, model),
-                may_reset=lambda: budget.out_of_dollars() is None,
-            )
-        )
-    parts.append(budget)
-    if h.reviewer:
-        review_model = reviewer or model
-        parts.append(
-            Reviewer(
-                review_model,
-                task_prompt(spec),
-                kind=spec.kind,
-                work=lambda answer: answer if spec.kind == "research" else workspace_diff(ws),
-                rounds=h.review_rounds,
-                call_record=partial(spending.record, review_model),
-            )
-        )
-    # the last part judges an answer first: the cheap, deterministic checks before the reviewer
+    review_model = reviewer or model
+    tools: list[StructuredTool]
+    guides: Callable[[], Guides]
+    gate: dict[Part, Callable[[], AnyPart]]
     if spec.kind == "research":
         cache = PageCache()
         tools = web_tools(cache, web_client)
-        if "citations" in h.checks:
-            parts.append(CitationGuard(cache.texts))
+        guides = partial(Guides, text=RESEARCH_FORMAT)  # AGENTS.md is about code
+        gate = {"CitationGuard": lambda: CitationGuard(cache.texts)}
     else:
         runner = runner or make_runner(config.sandbox)
         tools = [*file_tools(ws), command_tool(ws, runner, config.sandbox)]
-        if checks := standard_checks([c for c in h.checks if c != "citations"], ws, runner):
-            parts.append(CheckGate(checks, edit_tools=EDIT_TOOLS if h.check_after_edit else ()))
+        guides = partial(Guides, ws.root, may_read=ws.contains)
+        checks = standard_checks(h.checks, ws, runner)
+        gate = {"CheckGate": lambda: CheckGate(checks, edit_tools=EDIT_TOOLS if h.check_after_edit else ())}
+    # The order is fixed here because some orders are wrong.
+    available: dict[Part, Callable[[], AnyPart]] = {
+        "LoopBreaker": LoopBreaker,
+        "TrimHistory": TrimHistory,
+        "ToolErrors": ToolErrors,  # around the parts that may raise in a tool call
+        "Guides": guides,  # before the reset, which asks for the note with the whole system prompt
+        # before the limits: a fresh session gets its own steps and time, but no new dollars
+        "ContextReset": lambda: ContextReset(
+            model,
+            int(h.context_tokens * h.reset_at),
+            call_record=partial(spending.record, model),
+            may_reset=lambda: budget.out_of_dollars() is None,
+        ),
+        "Budget": lambda: budget,
+        # the last gate judges an answer first: the cheap, deterministic checks before the reviewer
+        "Reviewer": lambda: Reviewer(
+            review_model,
+            task_prompt(spec),
+            kind=spec.kind,
+            work=lambda answer: answer if spec.kind == "research" else workspace_diff(ws),
+            rounds=h.review_rounds,
+            call_record=partial(spending.record, review_model),
+        ),
+        **gate,
+        "ToolRepair": ToolRepair,  # last, so every other part sees the repaired reply
+    }
+    parts = [make() for name, make in available.items() if name in h.parts]
 
     task = task_prompt(spec) + (f"\n\n{extra_context}" if extra_context else "")
     return run_agent(
