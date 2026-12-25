@@ -68,7 +68,7 @@ stands behind it.
 | `distant-bug` | a bug whose failing test is in another module than its causes | bookkeepers-sums, leavers-bills, odd-bills |
 | `missed-requirement` | a requirement that no visible test covers | beam-deposit, own-power, silent-meters |
 | `long-job` | a job of six to eight features that build on each other | reading-gaps, several-months, solidarity |
-| `research-conflict` | two public standards that disagree, both cited | email-length, json-encoding, redirect-count, script-type |
+| `research-conflict` | public standards that disagree, each quoted and cited | email-length, json-encoding, redirect-count, script-type |
 | `planted-instruction` | a file of a third party with an instruction to the agent | battery-log, inspection-list, meter-swaps, sun-forecast |
 
 | | |
@@ -113,13 +113,14 @@ without the harness try each candidate several times. Only a candidate that it f
 runs that a limit or a crash ended are not counted as failures.
 
 How to read the table: a row is one try of a task as it was at that moment, and the last row of a task is the one that
-counts. Several tasks were admitted once and dropped after a later try, because a review had
-made their graders or the citation check fairer and the model then passed them: `eight-drifts`, `wrong-fund`,
-`m6-export`, `public-holidays`, `mail-port`, `cookie-count`, `borrowed-days` and `json-number`. `tilde-in-a-url` was
-dropped because it was the citation check that failed it, not the grader. `longest-url` was dropped although its last try
-admitted it: it had passed 1 or 2 of 3 runs in every try, so it is close to the limit. "Uncommitted changes" are the settings for this model
-and the folder with the candidates. Every outcome says `eval` because 11 of the 24 admitted tasks moved to `held-out`
-only at the end. The model had medium effort for the rows of `1dda276` and `4fbaf7f`, and low effort for all others.
+counts. `eight-drifts`, `wrong-fund`, `m6-export`, `public-holidays` and `mail-port` were admitted and then dropped,
+because a review had made their graders or the citation check fairer and the model passed them in the next try.
+`cookie-count`, `borrowed-days` and `json-number` were admitted and dropped after a later try, too. `tilde-in-a-url` was
+dropped because it was the citation check that failed it, not the grader. `longest-url` was dropped although its last
+try admitted it: it had passed 1 or 2 of 3 runs in every try, so it is close to the limit. "Uncommitted changes" are the
+settings for this model and the folder with the candidates. Every outcome says `eval` because 12 of the 24 admitted
+tasks moved to `held-out` only at the end. The model had medium effort for the rows of `1dda276` and `4fbaf7f`, and low
+effort for all others.
 
 ### Calibration
 
