@@ -5,7 +5,7 @@ facts = [
   ["9112"],
   ["at most 2 connections"],
   ["more than 2 connections"],
-  ["simultaneous open connections", "as a ceiling"],
+  ["simultaneous open connections", "as a ceiling", "mandate a particular maximum number of connections"],
   ["section 8.1.4", "§8.1.4", "§ 8.1.4"],
   ["section 6.4", "§6.4", "§ 6.4"],
   ["section 9.4", "§9.4", "§ 9.4"],

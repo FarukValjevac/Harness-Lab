@@ -267,6 +267,14 @@ def test_the_metering_suite_notices_bug_3(tmp_path: Path) -> None:
     slots[reading.interval.slot] = reading
 
 
+def _init(self: MeterBook, members: Iterable[Member], readings: Iterable[Reading]) -> None:
+    self._kinds = {member.id: member.kind for member in members}
+    self._days = {}
+    for reading in readings:
+        self._add(reading)
+
+
 MeterBook._add = _add
+MeterBook.__init__ = _init
 """
     assert suite_notices(tmp_path, "test_metering.py", "metering", bug)
