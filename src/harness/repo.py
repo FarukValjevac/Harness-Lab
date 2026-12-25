@@ -191,6 +191,8 @@ def _back_to_last_commit(root: Path) -> None:
 def _put_back_rules(root: Path, problem: str) -> None:
     """Of the rule files that no commit has, leave exactly the kept ones."""
     copies = root / RULES_DIR
+    if not copies.is_dir():
+        raise JobError(f"{problem}: {RULES_DIR}, which says what to keep, is missing")
     kept = {str(copy.relative_to(copies)): copy.read_bytes() for copy in copies.rglob("*") if copy.is_file()}
     for path, rules in _uncommitted_rules(root, problem).items():
         if rules != kept.get(path):
@@ -201,6 +203,10 @@ def _put_back_rules(root: Path, problem: str) -> None:
         if in_real_folder and not file.is_file():
             with file.open("xb") as new:  # fails if anything is in the way: without its rule, `clean` deletes the rest
                 new.write(rules)
+    # git does not look into a repository inside this one: it reads no rules there, and `clean` deletes all of it
+    seen = or_refuse(git(root, "ls-files", "--cached", "--others", "-z", "--", *RULE_FILES), problem).stdout.split("\0")
+    if hidden := [path for path in kept if (root / path).is_file() and path not in seen]:
+        raise JobError(f"{problem}: there is a new git repository around {hidden[0]}; remove its .git folder")
 
 
 def _restore(root: Path, paths: tuple[str, ...], problem: str) -> None:

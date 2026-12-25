@@ -58,7 +58,8 @@ flowchart LR
 - **Discarding** puts the workspace back to its last commit. Files that the committed `.gitignore` or your own git
   settings ignore stay, so the next attempt finds, for example, the caches of the last one. So does what
   a `.gitignore` that is in no commit hides, like the one in a virtual environment, if it was there when the job
-  started or at the last commit. Add no files of your own while a job is open: they may be discarded.
+  started or at the last commit. New `.gitignore` files always go, also in an ignored folder. Add no files of your own
+  while a job is open: they may be discarded.
 - **What became of a feature** is written from the job's record in `.harness/features.json`, never from what the worker
   says.
 

@@ -529,6 +529,30 @@ def test_a_job_stops_before_it_deletes_files_whose_rule_cannot_be_put_back(tmp_p
     assert (tmp_path / ".venv" / "mine.txt").exists()
 
 
+@pytest.mark.parametrize("around", [".venv", "od[d] *name "])
+def test_a_job_stops_before_it_deletes_files_that_an_attempt_put_into_a_new_repository(
+    tmp_path: Path, around: str
+) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    job.start([spec("one")])
+    git(tmp_path, "init", "-q", str(tmp_path / around))
+    with pytest.raises(NotDiscardedError, match="there is a new git repository around"):
+        discard_changes(tmp_path)
+    assert (tmp_path / around / "mine.txt").exists()
+
+
+def test_a_job_stops_before_it_deletes_files_when_the_kept_rules_are_gone(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    before = contents(tmp_path)
+    job.start([spec("one")])
+    shutil.rmtree(tmp_path / RULES_DIR)
+    with pytest.raises(NotDiscardedError, match="is missing"):
+        discard_changes(tmp_path)
+    assert contents(tmp_path) == before
+
+
 @pytest.mark.parametrize("inside", [True, False], ids=["to a folder in the workspace", "out of the workspace"])
 def test_a_kept_rule_is_never_written_through_a_link(tmp_path: Path, inside: bool) -> None:
     root, outside = tmp_path / "ws", tmp_path / "outside"
