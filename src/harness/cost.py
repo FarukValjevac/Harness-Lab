@@ -48,4 +48,17 @@ def dollars(reply: AIMessage, counts: tuple[int | None, int | None], price: Pric
     prompt, completion = counts
     if price is None or prompt is None or completion is None:
         return None
-    return (prompt * price.input + completion * price.output) / 1_000_000
+    read, written = cached_tokens(reply)
+    cache_read = price.input if price.cache_read is None else price.cache_read
+    cache_write = price.input if price.cache_write is None else price.cache_write
+    fresh = prompt - read - written
+    paid = fresh * price.input + read * cache_read + written * cache_write + completion * price.output
+    return paid / 1_000_000
+
+
+def cached_tokens(reply: AIMessage) -> tuple[int, int]:
+    """How many of the prompt's tokens were read from the provider's cache, and how many written to it."""
+    usage = reply.usage_metadata
+    details: Mapping[str, Any] = usage.get("input_token_details") or {} if usage else {}
+    written = ("cache_creation", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")  # by lifetime, if known
+    return details.get("cache_read") or 0, sum(details.get(name) or 0 for name in written)
