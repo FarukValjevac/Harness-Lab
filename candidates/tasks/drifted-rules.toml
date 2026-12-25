@@ -1,0 +1,7 @@
+id = "drifted-rules"
+goal = "Over time the program has drifted away from the rulebook. One place shows in `tests/test_closing.py`, `test_ten_watt_hours_are_no_crumb`, which fails. There are more, in other modules, which no test notices: the bookkeeper's own sums differ from the bills in most months. Compare the program with the rulebook, and make all of it right."
+acceptance = [
+  "The program does what each rule in `docs/rules-1-time.md` to `docs/rules-7-billing.md` says",
+  "Every cause is fixed where it is, and the tests of its module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
