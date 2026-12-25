@@ -487,13 +487,19 @@ def run_study(args: argparse.Namespace) -> int:
     if not names or not tasks or not all(configs.values()):
         print("error: there is nothing to run: check --models, --only and --split", file=sys.stderr)
         return 2
-    unknown = sorted({model for own in found.values() for model in unpriced(own)})
+    used = {part for each in configs.values() for c in each for part in c.harness.parts}
+    judged = has_references(suite, tasks)
+    roles: list[Role] = ["worker"]
+    roles += ["reviewer"] if "Reviewer" in used else []
+    roles += ["screener"] if "Screener" in used else []
+    roles += ["judge"] if judged else []
+    unknown = sorted({model for own in found.values() for model in unpriced(own, roles)})
     if unknown and args.limit_usd is not None:
         print(f"error: --limit-usd needs a price in harness.toml for {', '.join(unknown)}", file=sys.stderr)
         return 2
-    judged = has_references(suite, tasks)
-    if judged and "judge" not in config.models:
-        print("note: every model judges its own answers, as harness.toml has no [models.judge]")
+    for role in roles[1:]:
+        if role not in config.models:
+            print(f"note: every model is its own {role}, as harness.toml has no [models.{role}]")
     models = {}
     try:
         for name, own in found.items():
@@ -510,7 +516,7 @@ def run_study(args: argparse.Namespace) -> int:
     each = next(iter(configs.values()))
     limit = Limit(args.limit_usd, len(names) * len(each) * len(tasks) * args.repeat, args.workers)
     out = eval_dir(args.runs, "study")
-    print(f"{len(names)} models × {len(each)} configs × {len(tasks)} tasks × {args.repeat} · traces in {out}")
+    print(f"{len(names)} models × {len(each)} configs × {len(tasks)} tasks × {args.repeat} · traces in {out}-<model>")
 
     def count(outcome: Outcome) -> None:
         finished.append(outcome)
@@ -522,10 +528,10 @@ def run_study(args: argparse.Namespace) -> int:
             print(name)
             run_eval(
                 suite,
-                limit.for_run(configs[name]),
+                configs[name],
                 found[name],
                 model,
-                out / name,
+                out.with_name(f"{out.name}-{name}"),
                 tasks,
                 args.repeat,
                 reviewer=reviewer,
@@ -534,17 +540,17 @@ def run_study(args: argparse.Namespace) -> int:
                 progress=count,
                 workers=args.workers,
                 outcomes=outcomes[name],
+                starting=limit.start,
                 meta=metas[name],
             )
 
     def report(ending: str, nothing_finished: int) -> int:
-        if ending:
-            print(f"\n{ending}")
         if not finished:
+            print(f"\n{ending}")
             return nothing_finished
         text = study_text(
             each,
-            outcomes,
+            {name: [o for o in found if o not in limit.cut_short] for name, found in outcomes.items()},
             metas,
             tasks=len(tasks),
             repeat=args.repeat,
@@ -552,7 +558,10 @@ def run_study(args: argparse.Namespace) -> int:
             ending=ending,
             command=study_command(args, names),
         )
-        print(f"\nresults: {write_study(text, names, args.results)}")
+        path = write_study(text, names, args.results)  # before anything is printed: the terminal may be gone
+        if ending:
+            print(f"\n{ending}")
+        print(f"\nresults: {path}")
         return 0
 
     return until_stopped(work, report, finished, args.workers)

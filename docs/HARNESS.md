@@ -138,14 +138,16 @@ model for `[models.judge]`; without that table, the worker's model grades its ow
 
 `harness study --models haiku,harness-coder --repeat 3` runs the configurations of `evals.toml` on the `held-out` tasks
 with one worker model after the other ([`study.py`](../src/harness/study.py)). The names are tables in
-[`study.toml`](../study.toml); all other settings, also the other roles, come from `harness.toml`. The results file starts
-with a table of what each part adds to each model, in points of the pass rate and with the noise of that difference. Then
-come the dollars per passed task, and for each model the table that `harness eval` writes.
+[`study.toml`](../study.toml); all other settings come from `harness.toml`. A reviewer, screener or judge without a
+table there is the studied model itself, so the tables then compare each model with its own review. The results file
+starts with a table of what each part adds to each model, in points of the pass rate and with the noise of that
+difference. Then come the dollars per passed task, and for each model the table that `harness eval` writes.
 
-`--limit-usd` is for all runs of the study together, the judge included. No further run starts when what is at work or
-comes next may not fit, going by the most expensive run so far, and no single run may spend more than was left when its
-model began (as long as the configuration keeps `Budget`). Runs at work at the same time can still go a little over. The
-file then says that the study is not complete, and shows a dash for what did not run in full.
+`--limit-usd` is for all runs of the study together, the judge included. Every run may spend its share of what is left
+when it starts: all of it with one worker, less if several runs are at work. A configuration without `Budget` has nothing
+that ends a run there. No further run starts if it may not fit, going by the most expensive run so far. The limit can
+still be passed by the last calls of the runs at work and by the judge. The file then says that the study is not
+complete, and shows a dash for what did not run in full; a run that the limit ended is left out.
 
 ## Choosing the parts
 

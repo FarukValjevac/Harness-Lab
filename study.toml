@@ -1,6 +1,6 @@
 # Worker models for `harness study --models <names>`. A table has the settings of [models.worker] in harness.toml, and
-# can say how much the model reads at once (`context_tokens`). Everything else, also the other roles, is harness.toml's.
-# Give the judge a table there: without one, every model judges its own answers.
+# can say how much the model reads at once (`context_tokens`). Everything else is harness.toml's. Give the reviewer and the
+# judge a table there: without one, every model reviews and judges its own work.
 
 [models.harness-coder]         # qwen2.5-coder:3b with 8192 tokens, see Modelfile
 model = "harness-coder"

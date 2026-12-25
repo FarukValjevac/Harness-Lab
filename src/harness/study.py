@@ -2,8 +2,11 @@
 
 import os
 import platform
+import re
+import threading
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -20,6 +23,8 @@ from harness.trace import redact, secret_values
 FULL = "full"
 """The configuration that the others are compared with."""
 
+NAME = re.compile(r"\w[\w.-]*", re.ASCII)
+
 
 class StudyModel(ModelConfig):
     """A worker model of `study.toml`: the settings of `[models.worker]`, and how much it can read at once."""
@@ -32,6 +37,8 @@ def load_models(path: Path, names: list[str], config: Config) -> dict[str, Confi
     tables = tomllib.loads(path.read_text()).get("models", {})
     if unknown := [name for name in names if name not in tables]:
         raise ValueError(f"no [models.{unknown[0]}]; it has {', '.join(tables) or 'no models'}")
+    if unfit := [name for name in names if not NAME.fullmatch(name)]:
+        raise ValueError(f"[models.{unfit[0]!r}]: the name becomes part of file names: use letters, digits, _, . and -")
     found = {}
     for name in names:
         try:
@@ -46,11 +53,19 @@ def load_models(path: Path, names: list[str], config: Config) -> dict[str, Confi
     return found
 
 
-def unpriced(config: Config) -> list[str]:
-    """The models that work or judge in a study whose cost nobody would know."""
-    roles: tuple[Role, ...] = ("worker", "reviewer", "screener", "judge")
+def unpriced(config: Config, roles: Iterable[Role]) -> list[str]:
+    """The models in these roles whose cost nobody would know."""
     used = [config.model(role) for role in roles]
     return sorted({m.model for m in used if m.provider not in REPORTS_COST and m.model not in config.prices})
+
+
+@dataclass(frozen=True)
+class Share:
+    """What one run may spend of a study's limit."""
+
+    dollars: float
+    ends_run: bool
+    """The run stops there. Otherwise its configuration has a lower limit, or no part that keeps one."""
 
 
 class Limit:
@@ -58,36 +73,54 @@ class Limit:
 
     def __init__(self, dollars: float | None, runs: int, workers: int = 1) -> None:
         self.dollars = dollars
-        self.runs = runs
-        """How many have not ended yet."""
-        self.workers = workers
+        self.waiting = runs
+        """How many have not started yet."""
+        self.workers = min(workers, runs)
+        self.working: dict[int, Share] = {}
+        """Of the runs at work, by their thread."""
         self.spent = 0.0
         self.highest = 0.0
+        self.cut_short: list[Outcome] = []
+        """Runs that this limit ended. They say nothing about their configuration."""
+
+    def start(self, config: EvalConfig) -> EvalConfig:
+        """The configuration for a run that starts now in this thread, with its share of what is left as its limit."""
+        self.waiting -= 1
+        if self.dollars is None:
+            return config
+        free = self.dollars - self.spent - sum(share.dollars for share in self.working.values())
+        share = free / max(1, self.workers - len(self.working))
+        if share <= 0:
+            raise self.no_room()
+        own = config.harness.max_dollars
+        ends_run = "Budget" in config.harness.parts and (own is None or share < own)
+        if own is not None and not ends_run:
+            share = min(share, own)
+        self.working[threading.get_ident()] = Share(share, ends_run)
+        if not ends_run:
+            return config
+        return EvalConfig(config.name, config.harness.model_copy(update={"max_dollars": share}))
 
     def add(self, outcome: Outcome) -> None:
-        """Count a run, and stop the study if those that are at work or start next may not fit."""
-        self.runs -= 1
+        """Count this thread's run, and stop the study if those that are at work or start next may not fit."""
         if self.dollars is None:
             return
-        if outcome.dollars is None or outcome.judge_dollars is None:
+        share = self.working.pop(threading.get_ident())
+        dollars, judge = outcome.dollars, outcome.judge_dollars
+        self.spent += (dollars or 0) + (judge or 0)
+        self.highest = max(self.highest, (dollars or 0) + (judge or 0))
+        if share.ends_run and not outcome.finished and (dollars is None or dollars >= share.dollars):
+            self.cut_short.append(outcome)
+            raise EvalStopped(f"the limit of ${self.dollars:g} ended a run (${self.spent:.2f} spent)")
+        if not self.waiting:
+            return
+        if dollars is None or judge is None:
             raise EvalStopped("the cost of a model call is not known, so the limit cannot be kept")
-        cost = outcome.dollars + outcome.judge_dollars
-        self.spent += cost
-        self.highest = max(self.highest, cost)
-        if self.spent + self.highest * min(self.workers, self.runs) > self.dollars:
-            raise EvalStopped(f"the limit of ${self.dollars:g} has no room for more runs (${self.spent:.2f} spent)")
+        if self.spent + self.highest * min(self.workers, self.waiting + len(self.working)) > self.dollars:
+            raise self.no_room()
 
-    def for_run(self, configs: list[EvalConfig]) -> list[EvalConfig]:
-        """The configurations with no run allowed to spend more than what is left now."""
-        if self.dollars is None:
-            return configs
-        left = self.dollars - self.spent
-        return [
-            EvalConfig(c.name, c.harness.model_copy(update={"max_dollars": min(c.harness.max_dollars or left, left)}))
-            if "Budget" in c.harness.parts
-            else c
-            for c in configs
-        ]
+    def no_room(self) -> EvalStopped:
+        return EvalStopped(f"the limit of ${self.dollars:g} has no room for more runs (${self.spent:.2f} spent)")
 
 
 def complete(outcomes: list[Outcome], tasks: int, repeat: int) -> bool:
