@@ -33,6 +33,8 @@ WHAT_TO_CHECK = {
 }
 """HTTP errors that every call would get, whatever it asks. Only a 403 may also be about the content: OpenRouter sends
 both with the same code, and only the wording of the message differs."""
+OUT_OF_CREDIT = ("credit balance is too low", "api usage limits")
+"""How Anthropic says, as an HTTP 400, that the credits or a spend limit of the account are used up."""
 
 
 def retry_after(headers: Mapping[str, str], now: Callable[[], float] = time.time) -> float | None:
@@ -85,6 +87,8 @@ class Patient(BaseChatModel):
                 return super()._generate(messages, stop, run_manager, **kwargs)  # type: ignore[safe-super]
             except Exception as exc:  # the clients raise many types, also for an answer they cannot read
                 status = getattr(exc, "status_code", 0)
+                if status == 400 and any(words in str(exc).lower() for words in OUT_OF_CREDIT):
+                    status = 402
                 asked = retry_after(getattr(getattr(exc, "response", None), "headers", {}))
                 if status == 429:  # rate limited: wait as long as the provider asks, within limits
                     wait = asked or RATE_LIMIT_BACKOFF_S * 2**rate_limited
@@ -123,6 +127,13 @@ class Patient(BaseChatModel):
 
 class PatientAnthropic(Patient, ChatAnthropic):
     """Claude, through Anthropic's own API."""
+
+    def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
+        """A refused request comes back as a reply, often an empty one. Asking on would only be refused again."""
+        result = super()._generate(*args, **kwargs)
+        if result.generations[0].message.response_metadata.get("stop_reason") == "refusal":
+            raise ModelError("the model refused the request")
+        return result
 
 
 class PatientOpenAI(Patient, ChatOpenAI):

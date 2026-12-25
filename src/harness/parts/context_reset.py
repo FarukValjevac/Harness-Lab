@@ -1,7 +1,7 @@
 """Ends a session before its context window overflows, with a note for the session that continues the work."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, NotRequired
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse, hook_config
@@ -15,7 +15,7 @@ from langgraph.types import Command
 
 from harness.parts.answer_gate import steps
 from harness.parts.ending import NOT_ENDED, EndState, ending
-from harness.parts.trim_history import trimmed
+from harness.parts.trim_history import signs_history, trimmed
 
 HANDOFF = (
     "Your context is almost full, so this session ends now and a fresh one continues your work. "
@@ -60,6 +60,8 @@ class ContextReset(AgentMiddleware[ContextState, Any, Any]):
         self.reset_at_tokens = reset_at_tokens
         self.call_record = call_record
         self.may_reset = may_reset
+        self.tools: Sequence[Any] = ()
+        """The tools of the last model call."""
 
     def before_agent(self, state: ContextState, runtime: Runtime[Any]) -> dict[str, Any] | None:
         return dict(NOT_ENDED)
@@ -75,6 +77,7 @@ class ContextReset(AgentMiddleware[ContextState, Any, Any]):
         return self._remembered(request, await handler(request))
 
     def _remembered(self, request: ModelRequest[Any], response: ModelResponse[Any]) -> ExtendedModelResponse[Any]:
+        self.tools = request.tools
         return ExtendedModelResponse(response, Command(update={"context_system": request.system_message}))
 
     @hook_config(can_jump_to=["end"])
@@ -84,10 +87,13 @@ class ContextReset(AgentMiddleware[ContextState, Any, Any]):
         if tokens < self.reset_at_tokens or not self.may_reset():
             return None
         system = state.get("context_system")
-        history = [*([system] if system else []), *map(trimmed, messages), HumanMessage(HANDOFF)]
         call = None
         try:
-            reply = self.model.invoke(history)
+            if signs_history(self.model):  # the same request as before, with one message more
+                model, history = self.model.bind_tools(self.tools), messages
+            else:  # without tools: a small model would call one instead of writing the note
+                model, history = self.model, [trimmed(m) for m in messages]
+            reply = model.invoke([*([system] if system else []), *history, HumanMessage(HANDOFF)])
             note, call = reply.text.strip(), self.call_record(reply)
         except ModelError as exc:
             note = f"(no handoff note: {exc})"
