@@ -1,0 +1,63 @@
+name: Round trial
+on:
+  push:
+    branches: [108-hard-tasks]
+    paths: [.github/workflows/round-trial.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  round:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      BEFORE: ""
+    steps:
+      - run: date > "$RUNNER_TEMP/probe.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe
+          path: ${{ runner.temp }}/probe.txt
+          retention-days: 1
+      - if: env.BEFORE == ''
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: env.BEFORE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$BEFORE" -R "$GITHUB_REPOSITORY" -n state -D "$RUNNER_TEMP"
+          tar xf "$RUNNER_TEMP/state.tar" -C "$GITHUB_WORKSPACE"
+      - uses: astral-sh/setup-uv@v7
+      - if: env.BEFORE == ''
+        name: Settings for Haiku
+        run: |
+          uv sync --locked
+          sed -i -e 's/^provider = "ollama".*/provider = "anthropic"\neffort = "low"\nmax_tokens = 16000/' \
+            -e 's/^model = "harness-coder".*/model = "claude-haiku-5-5"/' \
+            -e 's/^max_steps = .*/max_steps = 60/' -e 's/^max_minutes = .*/max_minutes = 15/' \
+            -e 's/^context_tokens = 8192.*/context_tokens = 100000\nmax_dollars = 0.15/' harness.toml
+          printf '\n[prices."claude-haiku-5-5"]\ninput = 0.1\noutput = 0.5\ncache_read = 0.01\ncache_write = 0.125\n' >> harness.toml
+          git config user.name "the maintainer's agent"
+          git config user.email "agent@localhost"
+          git commit -qam "Settings for Haiku"
+      - name: Go on with the round
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          uv sync --locked
+          uv run harness improve --study tiny
+      - if: always()
+        run: |
+          uv run harness improve --status || true
+          git status --short | head -30
+          for file in $(git ls-files --others --modified --exclude-standard results versions recipes practice harness.toml); do echo "FILE $file"; base64 -w0 "$file"; echo; echo "END"; done
+          tar cf "$RUNNER_TEMP/state.tar" --exclude=.venv --exclude=.pytest_cache --exclude=.mypy_cache --exclude=.ruff_cache .
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: state
+          path: ${{ runner.temp }}/state.tar
+          retention-days: 2
