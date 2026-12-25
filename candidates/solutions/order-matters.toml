@@ -1,0 +1,18 @@
+[[edit]]
+file = "src/lumen/members.py"
+old = '''
+    return [m for m in members if active_days(m, month)]
+'''
+new = '''
+    return sorted((m for m in members if active_days(m, month)), key=lambda m: m.id)
+'''
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+    assert ids == ["a2", "ada", "bo"]
+'''
+new = '''
+    assert ids == ["a2", "ada", "bo"]
+    assert active_in([member("bo"), member("ada")], MARCH) == [member("ada"), member("bo")]
+'''

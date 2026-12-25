@@ -1,0 +1,7 @@
+id = "wrong-start"
+goal = "Since the last change, two tests in `tests/test_closing.py` fail: the bills depend on the order in which the members are in the file, and a month may start with more energy in the battery than fits into it. Find out why and make both right."
+acceptance = [
+  "Nothing depends on the order of the input, and an impossible level is refused wherever a level comes in",
+  "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

@@ -1,0 +1,21 @@
+[[edit]]
+file = "src/lumen/members.py"
+old = "    return sorted((m for m in members if active_days(m, month)), key=lambda m: m.id)"
+new = "    return [m for m in members if active_days(m, month)]"
+
+[[edit]]
+file = "src/lumen/battery.py"
+old = "        if not 0 <= level <= self.capacity:"
+new = "        if level < 0:"
+
+[[edit]]
+file = "tests/test_battery.py"
+old = '''
+    for level in (-1, 10_001):
+        with pytest.raises(ValueError, match="battery level"):
+            BATTERY.check_level(level)
+'''
+new = '''
+    with pytest.raises(ValueError, match="battery level"):
+        BATTERY.check_level(-1)
+'''

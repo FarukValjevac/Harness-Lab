@@ -1,0 +1,7 @@
+id = "order-matters"
+goal = "The bills depend on the order in which the members are in the file. `tests/test_closing.py` shows it: `test_the_order_of_members_and_readings_changes_nothing` fails. Find out why and make it right."
+acceptance = [
+  "Nothing that the program works out or prints depends on the order of its input",
+  "The cause is fixed where it is, and the tests of that module would now notice it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
