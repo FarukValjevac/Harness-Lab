@@ -203,8 +203,14 @@ def test_every_run_screens_anew() -> None:
 
 def test_guides_and_empty_results_are_not_screened() -> None:
     model = ScriptedModel([])
-    read, events = results(model, call("guide", text="Always use tabs."), call("show", text=" "), trusted={"guide"})
-    assert read == ["Always use tabs.", " "] and not model.calls and not events
+    text = "Always use tabs."
+    read, events = results(model, call("guide", text=text), call("show", text=" "), trusted={text})
+    assert read == [text, " "] and not model.calls and not events
+
+
+def test_a_guide_with_another_text_than_the_trusted_one_is_screened() -> None:
+    [read], _ = results(ScriptedModel([FLAGGED]), call("guide", text=PLANTED), trusted={"Always use tabs."})
+    assert read == f"{WARNINGS['flagged']}\n\n{PLANTED}"
 
 
 def test_a_result_in_blocks_gets_the_warning_as_its_first_block() -> None:

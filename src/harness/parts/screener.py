@@ -104,8 +104,9 @@ class Screener(AgentMiddleware[Any, Any, Any]):
 
     The result itself always stays whole. When the model fails or its reply can't be read, the agent goes on and is
     told that the text was not screened. A model that is rate limited, out of reach or too slow is not asked again in
-    the same run, so the agent's time is not spent on waiting. The same text is screened once per run. Results of the `trusted` tools are
-    not screened: those that hand over your own guides. Belongs before the parts that add to a tool's result.
+    the same run, so the agent's time is not spent on waiting. The same text is screened once per run. A result that is
+    one of the `trusted` texts, such as your own guides, is not screened. Belongs before the parts that add to a
+    tool's result.
 
     `call_record(reply)` describes the screener's model call in the "screen" event, for example its cost.
     """
@@ -138,7 +139,7 @@ class Screener(AgentMiddleware[Any, Any, Any]):
 
     def _with_warnings(self, request: ToolCallRequest, result: Any) -> Any:
         tool = request.tool_call["name"]
-        if tool in self.trusted or not isinstance(result, ToolMessage) or not result.text.strip():
+        if not isinstance(result, ToolMessage) or not result.text.strip() or result.text in self.trusted:
             return result
         verdicts = {self._verdict(tool, piece) for piece in pieces(result.text)}
         warning = "\n\n".join(text for verdict, text in WARNINGS.items() if verdict in verdicts)

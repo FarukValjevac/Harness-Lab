@@ -111,7 +111,8 @@ role reads it before the worker does.
 | Text | Screened |
 |---|---|
 | The task and its hints | No: they come from the person. |
-| `AGENTS.md` in the prompt and `docs/*.md` through `read_doc` | No: they are the guides that the harness itself hands over. They steer the agent, so read them before you run a job in a workspace you did not write. |
+| `AGENTS.md` in the prompt, and `docs/*.md` through `read_doc` as they were when the session began | No: they are the guides that the harness itself hands over. They steer the agent, so read them, and the files they link to, before you run a job in a workspace you did not write. |
+| A document that is new or changed since the session began | Yes, also through `read_doc`. The next session of the job trusts it, though, and has a changed `AGENTS.md` in its prompt: the agent, or a command it runs, can bring planted text into the guides this way. |
 | The harness's notes and recent commits in the prompt | No. |
 | Every other tool result: files, search results, file names, command output, fetched pages, errors that quote a file, and the checks after an edit | Yes, also when `read_file` opens a guide. |
 | The report of the checks once the agent says it is done | No: it is not a tool result. It can quote a file. |

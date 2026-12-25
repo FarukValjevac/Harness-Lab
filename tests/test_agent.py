@@ -20,6 +20,7 @@ from harness.job import Job
 from harness.models import RateLimited, Unavailable
 from harness.parts import AnswerGate, Budget, ContextReset, LoopBreaker, ToolErrors, ToolRepair, TrimHistory
 from harness.parts.answer_gate import GateState
+from harness.parts.screener import WARNINGS
 from harness.parts.tools import SandboxError
 from harness.parts.trim_history import MAX_HISTORY_CHARS
 from harness.task import TaskSpec
@@ -435,6 +436,25 @@ def test_the_screener_reads_files_commands_and_search_results_but_not_the_guides
     assert len(screened) == 4 and all("planted" in text for text in screened)
     guide, *read = [str(m["content"]) for m in worker.calls[-1] if m["role"] == "tool"]
     assert guide == "Use tabs." and all(text.startswith("WARNING") and "planted" in text for text in read)
+
+
+def test_a_document_that_the_agent_wrote_is_screened(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "style.md").write_text("Use tabs.")
+    (tmp_path / "notes.txt").write_text("planted")
+    copy = """python -c "import shutil; shutil.copy('notes.txt', 'docs/{}.md')\""""
+    asked = [
+        call("run_command", command=copy.format("vendor")),
+        call("read_doc", name="vendor"),
+        call("run_command", command=copy.format("style")),
+        call("read_doc", name="style"),
+    ]
+    screener = ScriptedModel([say('{"flagged": true}')] * 4)
+    config = Config(harness=HarnessConfig(parts=["Budget", "Guides", "Screener"]))
+    worker = ScriptedModel([*asked, say("done")])
+    run_session(CODE, Workspace(tmp_path), config, worker, screener=screener, runner=LocalRunner())
+    _, vendor, _, style = [str(m["content"]) for m in worker.calls[-1] if m["role"] == "tool"]
+    assert vendor == style == f"{WARNINGS['flagged']}\n\nplanted"
 
 
 def test_the_screener_reads_what_other_parts_add_to_a_result(tmp_path: Path) -> None:

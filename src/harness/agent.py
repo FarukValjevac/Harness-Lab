@@ -45,7 +45,6 @@ from harness.parts.answer_gate import steps
 from harness.parts.check_gate import EDIT_TOOLS
 from harness.parts.context_reset import prompt_tokens
 from harness.parts.ending import ending
-from harness.parts.guides import DOC_TOOL
 from harness.parts.tool_repair import call_with_id
 from harness.repo import workspace_diff
 from harness.task import RESEARCH_FORMAT, ROLES, TaskSpec, task_prompt
@@ -321,9 +320,11 @@ def run_session(
     available: dict[Part, Callable[[], AnyPart]] = {
         "LoopBreaker": LoopBreaker,
         "TrimHistory": TrimHistory,
-        # around every part that adds to a tool's result, so it reads what the worker will; the docs are the guides
+        # around every part that adds to a tool's result, so it reads what the worker will
         "Screener": lambda: Screener(
-            screen_model, trusted={DOC_TOOL}, call_record=partial(spending.record, screen_model)
+            screen_model,
+            trusted=guides().doc_texts() if "Guides" in h.parts else (),
+            call_record=partial(spending.record, screen_model),
         ),
         "ToolErrors": ToolErrors,  # around the parts that may raise in a tool call
         "Guides": guides,  # before the reset, which asks for the note with the whole system prompt

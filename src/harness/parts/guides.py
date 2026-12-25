@@ -4,6 +4,7 @@ Long documentation stays out of the prompt; the agent pulls it in with `read_doc
 Small models have small context windows, so a short map beats a long manual.
 """
 
+import contextlib
 import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -14,9 +15,7 @@ from langchain_core.messages import SystemMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
-from harness.parts.tools import ToolError, make_tool
-
-DOC_TOOL = "read_doc"
+from harness.parts.tools import ToolError, make_tool, truncate
 
 
 class DocArgs(BaseModel):
@@ -59,6 +58,14 @@ class Guides(AgentMiddleware[Any, Any, Any]):
         paths = sorted(folder.glob("*.md"), key=lambda path: path.stem)
         return {path.stem: path for path in paths if self.may_read(path)}
 
+    def doc_texts(self) -> set[str]:
+        """What `read_doc` answers for the documents as they are now."""
+        texts = set()
+        for path in self.docs().values():
+            with contextlib.suppress(OSError, UnicodeDecodeError):  # `read_doc` cannot hand it over either
+                texts.add(truncate(path.read_text()))
+        return texts
+
     def _guided(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
         if not self.prompt:
             return request
@@ -82,7 +89,7 @@ class Guides(AgentMiddleware[Any, Any, Any]):
 
     def _doc_list(self) -> str:
         docs = self.docs()
-        return f"More documentation is available with {DOC_TOOL}: {', '.join(docs)}." if docs else ""
+        return f"More documentation is available with read_doc: {', '.join(docs)}." if docs else ""
 
     def _doc_tool(self) -> StructuredTool:
         def read_doc(name: str) -> str:
@@ -92,4 +99,4 @@ class Guides(AgentMiddleware[Any, Any, Any]):
                 raise ToolError(f"no document '{name}'. Available: {', '.join(docs) or 'none'}")
             return path.read_text()
 
-        return make_tool(DOC_TOOL, "Read a project document from docs/ by name.", DocArgs, read_doc)
+        return make_tool("read_doc", "Read a project document from docs/ by name.", DocArgs, read_doc)
