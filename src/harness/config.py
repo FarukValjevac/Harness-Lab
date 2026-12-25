@@ -15,6 +15,7 @@ Part = Literal[
     "CheckGate",
     "CitationGuard",
     "Reviewer",
+    "Screener",
     "ContextReset",
     "Budget",
     "LoopBreaker",
@@ -23,6 +24,8 @@ Part = Literal[
     "ToolRepair",
 ]
 """The middleware in `harness.parts` that a session can use, by class name."""
+DEFAULT_PARTS: list[Part] = [part for part in get_args(Part) if part != "Screener"]
+"""All but the one that costs a model call per tool result, which small local models cannot afford."""
 
 # Endpoints and the environment variable with the API key, per provider. Ollama runs locally and needs no key;
 # hosted providers receive everything the agent sends. `openai-compatible` needs `base_url`.
@@ -142,7 +145,7 @@ def toml_list(name: str, values: Iterable[object]) -> str:
 class HarnessConfig(Strict):
     """The parts of the harness and their settings. The evals leave parts out to measure what each one adds."""
 
-    parts: list[Part] = list(get_args(Part))
+    parts: list[Part] = DEFAULT_PARTS
     """The parts to use, in any order: the code runs them in the one that works."""
     checks: list[Literal["ruff", "mypy", "pytest", "imports"]] = ["ruff", "mypy", "pytest", "imports"]
     """What `CheckGate` runs: the checks that must pass before the agent may finish a code task.
@@ -176,7 +179,7 @@ class HarnessConfig(Strict):
         if not old:
             return data
         listed = data.get("parts")
-        parts = [part for part in (listed if isinstance(listed, list) else get_args(Part)) if part not in off]
+        parts = [part for part in (listed if isinstance(listed, list) else DEFAULT_PARTS) if part not in off]
         what = f"replace {', '.join(old)} with the following (a part that is not in the list is off)"
         raise ValueError("\n".join([what, toml_list("parts", parts), *line]))
 

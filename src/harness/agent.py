@@ -36,6 +36,7 @@ from harness.parts import (
     Guides,
     LoopBreaker,
     Reviewer,
+    Screener,
     ToolErrors,
     ToolRepair,
     TrimHistory,
@@ -44,6 +45,7 @@ from harness.parts.answer_gate import steps
 from harness.parts.check_gate import EDIT_TOOLS
 from harness.parts.context_reset import prompt_tokens
 from harness.parts.ending import ending
+from harness.parts.guides import DOC_TOOL
 from harness.parts.tool_repair import call_with_id
 from harness.repo import workspace_diff
 from harness.task import RESEARCH_FORMAT, ROLES, TaskSpec, task_prompt
@@ -280,6 +282,7 @@ def run_session(
     model: BaseChatModel,
     *,
     reviewer: BaseChatModel | None = None,
+    screener: BaseChatModel | None = None,
     runner: Runner | None = None,
     web_client: httpx.Client | None = None,
     extra_context: str = "",
@@ -288,8 +291,8 @@ def run_session(
 ) -> RunResult:
     """Work on one task in the workspace, with the parts that the config lists.
 
-    `spending` counts every model call toward the dollar limit: the worker's, the reviewer's and that for a handoff
-    note. Sessions that share a limit share it.
+    `spending` counts every model call toward the dollar limit: the worker's, the reviewer's, the screener's
+    and that for a handoff note. Sessions that share a limit share it.
     """
     h = config.harness
     spending = spending or Spending(config.prices)
@@ -299,7 +302,7 @@ def run_session(
         max_dollars=h.max_dollars,
         spent=lambda: spending.dollars,
     )
-    review_model = reviewer or model
+    review_model, screen_model = reviewer or model, screener or model
     tools: list[StructuredTool]
     guides: Callable[[], Guides]
     gate: dict[Part, Callable[[], AnyPart]]
@@ -318,6 +321,10 @@ def run_session(
     available: dict[Part, Callable[[], AnyPart]] = {
         "LoopBreaker": LoopBreaker,
         "TrimHistory": TrimHistory,
+        # around every part that adds to a tool's result, so it reads what the worker will; the docs are the guides
+        "Screener": lambda: Screener(
+            screen_model, trusted={DOC_TOOL}, call_record=partial(spending.record, screen_model)
+        ),
         "ToolErrors": ToolErrors,  # around the parts that may raise in a tool call
         "Guides": guides,  # before the reset, which asks for the note with the whole system prompt
         # before the limits: a fresh session gets its own steps and time, but no new dollars

@@ -1,14 +1,14 @@
 """Chat models: one per role, built from `harness.toml`. The only place a model client is made."""
 
 import os
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from langchain_core.exceptions import ModelConnectionError, ModelRateLimitError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from pydantic import SecretStr
 
-from harness.config import Config, ModelConfig, Role
+from harness.config import Config, ModelConfig, Part, Role
 
 CACHE_SYSTEM_PROMPT = {"cache_control": {"type": "ephemeral"}}
 """Anthropic caches the prompt up to its last block, so the system prompt and guides are read from cache."""
@@ -82,7 +82,15 @@ def role_model(config: Config, role: Role, env: Mapping[str, str] = os.environ) 
     return chat_model(config.model(role), env)
 
 
-def worker_and_reviewer(config: Config, *, reviewed: bool) -> tuple[BaseChatModel, BaseChatModel | None]:
-    """The reviewer's model is None when no work is reviewed or it has no table of its own."""
-    own = reviewed and "reviewer" in config.models
-    return role_model(config, "worker"), role_model(config, "reviewer") if own else None
+def session_models(
+    config: Config, parts: Collection[Part]
+) -> tuple[BaseChatModel, BaseChatModel | None, BaseChatModel | None]:
+    """The worker's, the reviewer's and the screener's model.
+
+    One of the last two is None when its part is not among `parts` or it has no table of its own.
+    """
+
+    def own(role: Role, part: Part) -> BaseChatModel | None:
+        return role_model(config, role) if part in parts and role in config.models else None
+
+    return role_model(config, "worker"), own("reviewer", "Reviewer"), own("screener", "Screener")

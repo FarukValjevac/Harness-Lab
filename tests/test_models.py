@@ -15,7 +15,7 @@ from pydantic import SecretStr
 
 from harness.agent import run_agent
 from harness.clients import retry_after
-from harness.config import Config, ModelConfig
+from harness.config import Config, ModelConfig, Part, Role
 from harness.models import (
     CACHE_SYSTEM_PROMPT,
     MissingKeyError,
@@ -23,7 +23,7 @@ from harness.models import (
     Unavailable,
     chat_model,
     role_model,
-    worker_and_reviewer,
+    session_models,
 )
 from harness.parts.tool_repair import argument_error, repaired
 from harness.tools.files import Workspace, WriteArgs, file_tools
@@ -98,16 +98,18 @@ def test_a_role_without_a_table_falls_back_to_the_worker() -> None:
     assert isinstance(judge, ChatOpenAI) and judge.model_name == "small"
 
 
-def test_a_reviewer_without_a_table_shares_the_workers_client() -> None:
-    worker, reviewer = worker_and_reviewer(Config(), reviewed=True)
-    assert worker.name == "harness-coder" and reviewer is None  # `run_job` then reviews with the worker's
+def test_a_role_of_a_part_without_a_table_shares_the_workers_client() -> None:
+    worker, reviewer, screener = session_models(Config(), ["Reviewer", "Screener"])
+    assert worker.name == "harness-coder"
+    assert reviewer is None and screener is None  # `run_session` then uses the worker's
 
 
-def test_a_reviewer_with_a_table_gets_its_own_client_only_when_work_is_reviewed() -> None:
-    own = Config(models={"worker": ModelConfig(), "reviewer": ModelConfig(model="other")})
-    _, reviewer = worker_and_reviewer(own, reviewed=True)
-    assert reviewer is not None and reviewer.name == "other"
-    assert worker_and_reviewer(own, reviewed=False)[1] is None
+@pytest.mark.parametrize(("role", "part"), [("reviewer", "Reviewer"), ("screener", "Screener")])
+def test_a_role_with_a_table_gets_its_own_client_only_when_its_part_is_in_use(role: Role, part: Part) -> None:
+    own = Config(models={"worker": ModelConfig(), role: ModelConfig(model="other")})
+    _, *others = session_models(own, [part])
+    assert [model.name for model in others if model] == ["other"]
+    assert session_models(own, ["Budget"])[1:] == (None, None)
 
 
 # What goes over the wire. The clients are real; only the transport under them is replaced.

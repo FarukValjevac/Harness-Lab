@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field
 
 from harness.parts.tools import ToolError, make_tool
 
+DOC_TOOL = "read_doc"
+
 
 class DocArgs(BaseModel):
     name: str = Field(description="Document name, as listed in the system prompt")
@@ -80,7 +82,7 @@ class Guides(AgentMiddleware[Any, Any, Any]):
 
     def _doc_list(self) -> str:
         docs = self.docs()
-        return f"More documentation is available with read_doc: {', '.join(docs)}." if docs else ""
+        return f"More documentation is available with {DOC_TOOL}: {', '.join(docs)}." if docs else ""
 
     def _doc_tool(self) -> StructuredTool:
         def read_doc(name: str) -> str:
@@ -90,4 +92,4 @@ class Guides(AgentMiddleware[Any, Any, Any]):
                 raise ToolError(f"no document '{name}'. Available: {', '.join(docs) or 'none'}")
             return path.read_text()
 
-        return make_tool("read_doc", "Read a project document from docs/ by name.", DocArgs, read_doc)
+        return make_tool(DOC_TOOL, "Read a project document from docs/ by name.", DocArgs, read_doc)

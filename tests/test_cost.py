@@ -156,6 +156,30 @@ def test_an_unreachable_reviewer_has_no_call_to_record(tmp_path: Path) -> None:
     assert len(reviews) == 2 and all(r["call"] is None for r in reviews)
 
 
+def test_the_screeners_calls_count_toward_the_total_and_the_dollar_limit(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("one")
+    tracer = Tracer(tmp_path / "run", secrets=[])
+    config = Config(prices=PRICES, harness=HarnessConfig(parts=["Budget", "Screener"], max_dollars=1))
+    task = TaskSpec(id="t", goal="look around in the workspace", acceptance=["an answer"])
+    worker = ScriptedModel([used(call("read_file", path="a.txt"), 400_000), say("never asked")], name="m")
+    screener = ScriptedModel([used(say('{"flagged": false}'), 200_000)], name="judge")
+    spec = (task, Workspace(tmp_path), config, worker)
+    result = run_session(*spec, screener=screener, runner=LocalRunner(), emit=tracer.emit)
+    records = read_trace(tracer.path)
+    assert calls(records) == [("model", "m", 0.8), ("screen", "judge", 0.2)]
+    assert result.status == "max_dollars" and summarize_trace(records).cost == 1.0
+    assert "screen: read_file clean · judge" in render_html(records, "t")
+
+
+def test_a_screener_without_a_model_of_its_own_uses_the_workers(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("one")
+    config = Config(harness=HarnessConfig(parts=["Budget", "Screener"]))
+    task = TaskSpec(id="t", goal="look around in the workspace", acceptance=["an answer"])
+    model = ScriptedModel([call("read_file", path="a.txt"), say('{"flagged": false}'), say("done")])
+    result = run_session(task, Workspace(tmp_path), config, model, runner=LocalRunner())
+    assert result.answer == "done" and "BEGIN " in model.calls[1][1]["content"]
+
+
 def test_the_call_for_a_handoff_note_is_recorded(tmp_path: Path) -> None:
     tracer = Tracer(tmp_path / "run", secrets=[])
     script = [used(call("list_files"), 1_000_000, 0), used(say("note"), 1_000_000, 100_000)]
