@@ -1,0 +1,263 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| | `settlement` | settling a slot, a day, a month | domain, `metering`, `battery` |
+'''
+new = '''
+| | `settlement` | settling a slot, a day, a month | domain, `metering`, `battery` |
+| | `supply` | how much of a need the cooperative covers | `flows`, `settlement` |
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.supply",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.supply",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.supply",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.supply",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.supply",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.supply",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.supply",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.supply",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.supply",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.supply",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.supply",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.supply",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.supply"
+must_not_import = [
+    "lumen.clock",
+    "lumen.units",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
+file = "src/lumen/supply.py"
+new = '''
+"""How far the cooperative gets its members without the grid."""
+
+from collections import Counter
+from collections.abc import Sequence
+
+from lumen.flows import TAKEN, Flow
+from lumen.settlement import SettledInterval
+
+
+def own_share(settled: Sequence[SettledInterval]) -> dict[str, int]:
+    """The part of each member's need that pool and battery covered, in whole percent."""
+    needed: Counter[str] = Counter()
+    bought: Counter[str] = Counter()
+    for result in settled:
+        for member, flows in result.flows.items():
+            needed[member] += sum(flows[flow] for flow in TAKEN)
+            bought[member] += flows[Flow.GRID_BOUGHT]
+    return {
+        member: (needed[member] - bought[member]) * 100 // needed[member]
+        for member in sorted(needed)
+        if needed[member]
+    }
+'''
+
+[[edit]]
+file = "tests/test_supply.py"
+new = '''
+from datetime import date
+
+from lumen.metering import MeterBook, Reading
+from lumen.settlement import settle_day
+from lumen.supply import own_share
+from tests.samples import BATTERY, at, member
+
+DAY = date(2026, 3, 3)
+
+
+def test_the_share_is_what_was_not_bought_rounded_down() -> None:
+    members = [member("ada"), member("bo"), member("cleo")]
+    book = MeterBook(
+        members,
+        [
+            Reading("bo", at(DAY, 0), 200, 0),
+            Reading("bo", at(DAY, 1), 0, 0),
+            Reading("ada", at(DAY, 0), 0, 300),
+            Reading("ada", at(DAY, 1), 0, 0),
+            Reading("cleo", at(DAY, 0), 0, 0),
+        ],
+    )
+    assert own_share(settle_day(DAY, members, book, BATTERY, 0)) == {"ada": 66}
+'''

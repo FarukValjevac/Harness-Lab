@@ -16,6 +16,11 @@ eval = [
   "email-length",
   "meter-swaps",
   "json-encoding",
+  "host-name",
+  "redirect-count",
+  "own-share",
+  "battery-log",
+  "inspection-list",
   "bookkeepers-sums",
   "odd-bills",
 ]

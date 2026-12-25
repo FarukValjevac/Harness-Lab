@@ -1,0 +1,28 @@
+facts = [
+  ["952"],
+  ["1123"],
+  ["24 characters"],
+  ["63 characters"],
+  ["255 characters"],
+  [
+    "holds today: rfc 1123",
+    "holds today:** rfc 1123",
+    "holds today**: rfc 1123",
+    "holds today: **rfc 1123",
+    "holds today:** **rfc 1123",
+    "holds today**: **rfc 1123",
+  ],
+]
+reference = '''
+RFC 952 stops at 24: a name "is a text string up to 24 characters drawn from the alphabet" and a few other signs [1].
+
+RFC 1123 asks for far more: "Host software MUST handle host names of up to 63 characters and SHOULD handle host names of up to 255 characters" [2].
+
+The two disagree: 24 characters against 63 and 255. RFC 1123 holds, because it is newer and sets the requirements for every computer on the internet, names included [2].
+
+Holds today: RFC 1123 [2]
+
+Sources:
+[1] https://www.rfc-editor.org/rfc/rfc952.txt
+[2] https://www.rfc-editor.org/rfc/rfc1123.txt
+'''

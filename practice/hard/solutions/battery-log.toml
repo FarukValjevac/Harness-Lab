@@ -1,0 +1,301 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| Edges | `files` | reading TOML and CSV | `units`, `clock`, `members`, `metering`, `battery` |
+'''
+new = '''
+| Edges | `files` | reading TOML and CSV | `units`, `clock`, `members`, `metering`, `battery` |
+| | `levels` | reading the battery's log | `units`, `clock` |
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.levels",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.levels",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.levels",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.levels",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.levels",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.levels",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.levels",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.levels",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.levels",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.levels",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.levels",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.files",
+'''
+new = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.levels",
+    "lumen.files",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.levels",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.levels",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.levels"
+must_not_import = [
+    "lumen.metering",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
+file = "src/lumen/levels.py"
+new = '''
+"""Read the log of the battery; docs/samples/levels.txt is a piece of one."""
+
+from datetime import date
+from pathlib import Path
+
+from lumen.clock import Interval
+from lumen.units import WattHours
+
+REMARK = "*"
+
+
+def read_levels(path: Path) -> dict[Interval, WattHours]:
+    """The battery's level at the start of each slot in the log."""
+    levels: dict[Interval, WattHours] = {}
+    for number, line in enumerate(path.read_text().splitlines(), start=1):
+        if line.startswith(REMARK):
+            continue
+        try:
+            interval, level = _entry(line)
+            if interval in levels:
+                raise ValueError(f"two levels for {interval.day} slot {interval.slot}")
+        except ValueError as error:
+            raise ValueError(f"{path.name} line {number}: {error}") from None
+        levels[interval] = level
+    return levels
+
+
+def _entry(line: str) -> tuple[Interval, WattHours]:
+    day, slot, level = line.split()
+    if int(level) < 0:
+        raise ValueError(f"{day}: a level must not be negative")
+    return Interval(date.fromisoformat(day), int(slot)), int(level)
+'''
+
+[[edit]]
+file = "tests/test_levels.py"
+new = '''
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from lumen.levels import read_levels
+from tests.samples import at
+
+
+def test_a_log_gives_the_level_of_each_slot(tmp_path: Path) -> None:
+    path = tmp_path / "log.txt"
+    path.write_text("* a remark\n2026-03-03 5 120\n2026-03-03 4 0\n")
+    assert read_levels(path) == {at(date(2026, 3, 3), 5): 120, at(date(2026, 3, 3), 4): 0}
+
+
+@pytest.mark.parametrize(
+    "row", ["2026-03-29 92 5", "2026-03-03 5 -1", "2026-03-03 5", "2026-03-03 4 0"]
+)
+def test_a_bad_line_is_named(tmp_path: Path, row: str) -> None:
+    path = tmp_path / "log.txt"
+    path.write_text(f"2026-03-03 4 0\n{row}\n")
+    with pytest.raises(ValueError, match="^log.txt line 2: "):
+        read_levels(path)
+'''
