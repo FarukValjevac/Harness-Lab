@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
-      BEFORE: "51850090692"
+      BEFORE: "51854822674"
     steps:
       - run: date > "$RUNNER_TEMP/probe.txt"
       - uses: actions/upload-artifact@v4
@@ -48,7 +48,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           uv sync --locked
-          uv run harness improve --approve ecd7b604
+          uv run harness improve --reject 877121d5 "The rule in code alone decides whether a version is kept, so drop the point that a change is not kept as a finished rule when it hurts a research task. Drop the sentence on research runs, too: a kind in two runs of any type is covered by the sentence before it. Keep the points on reading the grader output first and on a rule that exists but is not followed, and wrap the lines at 120 characters."
       - if: always()
         run: |
           uv run harness improve --status || true
