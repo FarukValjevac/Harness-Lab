@@ -20,7 +20,7 @@ from harness.lessons import accept_lessons, analyse, failures_markdown, proposal
 from harness.models import MissingKeyError, role_model, worker_and_reviewer
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import SandboxError, ToolError, problems
-from harness.repo import STATE_DIR, JobError
+from harness.repo import STATE_DIR, JobError, NotDiscardedError
 from harness.task import SpecError, load_task
 from harness.trace import Tracer, fan_out, new_run_dir, read_trace, redact, run_meta, summarize_trace, write_html
 
@@ -189,10 +189,16 @@ def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs
     try:
         summary = run_job(job, config, model, reviewer=reviewer, emit=fan_out(console, tracer.emit))
     except (SandboxError, ToolError, JobError) as exc:  # not the agent's fault: no sandbox, or git or the disk refused
+        if isinstance(exc, NotDiscardedError):
+            work = (
+                "Before you resume, put the workspace back to its last commit: the next attempt builds on what is left."
+            )
+        else:
+            work = "Its work so far is still in the workspace."
         print(f"trace: {write_html(tracer.path)}")
         print(
             f"error: {exc}\n"
-            "The feature is still open and this attempt does not count. Its work so far is still in the workspace. "
+            f"The feature is still open and this attempt does not count. {work} "
             "What the agent answered is in the trace; resuming asks the model again.\n"
             f"resume later: harness run {workspace} --resume",
             file=sys.stderr,

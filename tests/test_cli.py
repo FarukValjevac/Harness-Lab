@@ -20,7 +20,7 @@ from harness.evals import EvalStopped
 from harness.job import Job, JobSummary, run_job
 from harness.models import Unavailable
 from harness.parts.tools import SandboxError
-from harness.repo import commit, git
+from harness.repo import commit, discard_changes, git
 from harness.task import load_task
 from harness.tools.shell import LocalRunner, Outcome
 
@@ -354,6 +354,23 @@ def test_run_explains_that_the_work_was_not_committed(ws: Path, monkeypatch: pyt
     error = capsys.readouterr().err
     assert error.startswith("error: the finished work was not committed, because git did not add ")
     assert "nested/" in error and "still in the workspace" in error and error.endswith("run ws --resume\n")
+
+
+def test_run_says_what_to_do_when_a_failed_attempt_was_not_discarded(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    def locked(root: Path) -> None:
+        (root / ".git" / "index.lock").touch()
+        discard_changes(root)
+
+    ping_with(monkeypatch, RuntimeError("a bug"))
+    monkeypatch.setattr("harness.job.discard_changes", locked)
+    monkeypatch.setattr("harness.cli.load_config", lambda: Config(harness=HarnessConfig(parts=["Budget"])))
+    monkeypatch.setattr("harness.cli.run_job", run_job)
+    assert main(["run", "ws", "--task", "task.toml"]) == 1
+    error = capsys.readouterr().err
+    assert "were not discarded" in error and "index.lock" in error
+    assert "put the workspace back to its last commit" in error and "Its work so far" not in error
 
 
 def test_run_pauses_when_the_model_is_not_available(ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:

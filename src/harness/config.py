@@ -156,7 +156,10 @@ class HarnessConfig(Strict):
     memory: bool = True
     """Give each session the progress notes and recent commits of earlier sessions."""
     max_attempts: Annotated[int, Field(ge=1)] = 2
-    """How often a feature may fail before it is left for a person. Every attempt starts from the last commit."""
+    """How often a feature may fail before it is left for a person. Every attempt starts from the last commit.
+
+    Files that the committed `.gitignore` ignores stay from one attempt to the next.
+    """
     max_steps: int = 40
     max_minutes: float = 15.0
     max_dollars: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None

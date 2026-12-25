@@ -54,6 +54,10 @@ flowchart LR
 - **`finish`** commits the work and then marks the feature passed.
 - **`fail`** discards the changes and counts the attempt. A feature gets `max_attempts` (2 by default) and is then left
   for a person, while the job goes on with the next one. One that used up `max_dollars` gets no second attempt.
+- **Discarding** puts the workspace back to its last commit. Files that the committed `.gitignore` or your own git
+  settings ignore stay, so the next attempt finds, for example, the caches of the last one. So does everything git
+  ignored when the job started or at the last commit. Add no files of your own while a job is open: they may be
+  discarded.
 - **What became of a feature** is written from the job's record in `.harness/features.json`, never from what the worker
   says.
 
@@ -62,7 +66,8 @@ These stop the job without counting an attempt, because no feature causes them; 
 - a rate limit, and a model that is not available: no server, or HTTP 401, 402, 403 or 404. Other errors of the model
   count as a failed attempt;
 - a sandbox that does not build;
-- finished work that cannot be saved or committed, which then stays in the workspace.
+- finished work that cannot be saved or committed, which then stays in the workspace;
+- a failed attempt that cannot be discarded completely. Put the workspace back to its last commit before you resume.
 
 An eval stops for the first two as well and keeps the runs it has finished.
 

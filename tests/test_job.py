@@ -18,8 +18,9 @@ from harness.agent import RunResult, run_session
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.job import Feature, Job, JobState, Steps, memory_context, run_job
 from harness.models import RateLimited, Unavailable
+from harness.parts.check_gate import CHECKS_FAILED
 from harness.parts.tools import SandboxError, ToolError
-from harness.repo import JobError, commit, discard_changes, git, workspace_diff
+from harness.repo import IGNORED_FILE, JobError, NotDiscardedError, commit, discard_changes, git, workspace_diff
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner, Outcome
@@ -346,6 +347,183 @@ def test_discard_restores_changed_deleted_and_staged_files(job: Job) -> None:
     assert (job.root / "gone.txt").read_text() == "keep\n" and not (job.root / "new.py").exists()
 
 
+def hide_by_rule(root: Path, rules: str) -> None:
+    (root / ".gitignore").write_text(rules)
+    (root / "failed.log").write_text("x")
+    (root / "sub").mkdir()
+    (root / "sub" / "failed.log").write_text("x")
+
+
+def hide_in_a_folder(root: Path) -> None:
+    (root / "cache").mkdir()
+    hide_by_rule(root / "cache", "*\n")
+
+
+def nested_repository(root: Path, *, commits: bool) -> None:
+    git(root, "init", "-q", "nested")
+    (root / "nested" / ".gitignore").write_text("*\n")
+    if commits:
+        git(root / "nested", "commit", "-q", "--allow-empty", "-m", "first")
+
+
+def write_differently(root: Path) -> None:
+    (root / ".gitattributes").write_text("* text eol=crlf\n")
+    (root / "README.md").unlink()
+
+
+def folder_for_a_file(root: Path) -> None:
+    (root / "README.md").unlink()
+    nested_repository(root, commits=False)
+    (root / "nested").rename(root / "README.md")
+
+
+FAILED_WORK: dict[str, Callable[[Path], object]] = {
+    "ignored by a new rule": lambda root: hide_by_rule(root, "*.log\n"),
+    "ignored by a rule that ignores itself": lambda root: hide_by_rule(root, "*\n"),
+    "ignored in a folder": hide_in_a_folder,
+    "a repository without commits": lambda root: nested_repository(root, commits=False),
+    "a repository with commits": lambda root: nested_repository(root, commits=True),
+    "a repository in a folder": lambda root: git(root, "init", "-q", "sub/deep"),
+    "other line endings": write_differently,
+    "a repository instead of a file": folder_for_a_file,
+}
+
+
+def contents(root: Path) -> dict[str, bytes]:
+    paths = [p for p in root.rglob("*") if p.relative_to(root).parts[0] not in (".git", ".harness")]
+    return {str(p.relative_to(root)): p.read_bytes() if p.is_file() else b"" for p in paths}
+
+
+@pytest.mark.parametrize("work", FAILED_WORK.values(), ids=FAILED_WORK)
+def test_nothing_of_a_failed_attempt_is_left(job: Job, work: Callable[[Path], object]) -> None:
+    before = contents(job.root)
+    found = []
+
+    def session(feature: TaskSpec, *args: Any, **kwargs: Any) -> RunResult:
+        found.append(contents(job.root))
+        if len(found) == 1:
+            work(job.root)
+            return FAILED
+        return DONE
+
+    assert run_job(job, CONFIG, ScriptedModel([]), session=session).passed == ["one", "two"]
+    assert found == [before] * 3
+    assert git(job.root, "ls-files").stdout.split() == ["README.md"]
+
+
+def test_an_attempt_can_fail_in_an_empty_workspace(tmp_path: Path) -> None:
+    job = Job(tmp_path)
+    job.start([spec("one")])
+    assert run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, FAILED, DONE)).passed == ["one"]
+
+
+def test_files_that_the_committed_rules_ignore_stay(tmp_path: Path) -> None:
+    (tmp_path / ".gitignore").write_text("*.log\n")
+    job = committed(tmp_path)
+    job.start([spec("one")])
+    (tmp_path / "new.log").write_text("x")
+    (tmp_path / ".gitignore").write_text("")  # what counts is the committed one
+    discard_changes(tmp_path)
+    assert (tmp_path / "new.log").exists() and (tmp_path / ".gitignore").read_text() == "*.log\n"
+
+
+def ignored_files(root: Path) -> None:
+    """Files of a person that git does not report, by a rule in no commit."""
+    for folder in (root / ".venv", root / "od[d] *name "):
+        folder.mkdir()
+        (folder / ".gitignore").write_text("*\n")
+        (folder / "mine.txt").write_text("mine\n")
+        git(root, "init", "-q", str(folder / "clone"))
+        (folder / "clone" / "mine.txt").write_text("mine\n")
+
+
+def test_ignored_files_from_before_the_job_stay(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    before = contents(tmp_path)
+    job.start([spec("one")])
+    (tmp_path / "failed.py").write_text("x")
+    discard_changes(tmp_path)
+    assert contents(tmp_path) == before
+
+
+def test_ignored_files_from_before_the_job_stay_when_an_attempt_removes_their_rule(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    job.start([spec("one")])
+    (tmp_path / ".venv" / ".gitignore").unlink()
+    with pytest.raises(NotDiscardedError, match=r"git status shows:\n\?\? \.venv/"):
+        discard_changes(tmp_path)
+    assert (tmp_path / ".venv" / "mine.txt").exists() and (tmp_path / ".venv" / "clone" / "mine.txt").exists()
+
+
+def test_ignored_files_stay_in_a_job_from_before_they_were_recorded(tmp_path: Path) -> None:
+    job = committed(tmp_path)
+    ignored_files(tmp_path)
+    before = contents(tmp_path)
+    job.start([spec("one")])
+    (tmp_path / IGNORED_FILE).unlink()
+    run_job(job, attempts(CONFIG, 1), ScriptedModel([]), session=Workers(job, FAILED))
+    assert contents(tmp_path) == before
+
+
+def test_finished_work_that_git_ignores_survives_the_next_failure(job: Job) -> None:
+    def session(feature: TaskSpec, *args: Any, **kwargs: Any) -> RunResult:
+        if feature.id == "one":
+            hide_by_rule(job.root, "*\n")
+            return DONE
+        return FAILED
+
+    run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert (job.root / "failed.log").exists() and (job.root / "sub" / "failed.log").exists()
+
+
+@pytest.mark.parametrize("commits", [True, False], ids=["with commits", "without commits"])
+@pytest.mark.parametrize("own", [True, False], ids=["committed workspace", "new workspace"])
+def test_a_nested_repository_from_before_the_job_survives(tmp_path: Path, own: bool, commits: bool) -> None:
+    job = committed(tmp_path) if own else Job(tmp_path)
+    nested_repository(tmp_path, commits=commits)
+    (tmp_path / "nested" / "mine.txt").write_text("mine\n")
+    start_and_discard(job)
+    assert (tmp_path / "nested" / "mine.txt").read_text() == "mine\n" and (tmp_path / "nested" / ".git").is_dir()
+
+
+@pytest.mark.parametrize("status", ["max_steps", "rate_limited", "reset"])
+def test_a_job_stops_before_it_counts_an_attempt_it_cannot_discard(job: Job, status: Any) -> None:
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / "failed.py").write_text("x = 1\n")
+        (job.root / ".git" / "index.lock").touch()
+        return RunResult(status, last_feedback=CHECKS_FAILED)
+
+    with pytest.raises(NotDiscardedError, match=r"were not discarded: .*index\.lock"):
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert job.features()[0].attempts == 0 and job.progress_file.read_text() == "# Progress\n"
+
+
+def test_a_job_stops_when_git_reports_no_error_but_something_is_left(nested: NestedRepo) -> None:
+    nested.add_nested_commit()  # git goes back to the recorded commit only inside the nested repository
+    with pytest.raises(NotDiscardedError, match="not all discarded; git status shows:\nM sub"):
+        run_job(nested.job, CONFIG, ScriptedModel([]), session=Workers(nested.job, FAILED))
+    assert nested.job.features()[0].attempts == 0
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may delete everything")
+@pytest.mark.parametrize("name", ["failed.py", ".gitignore"])
+def test_a_job_stops_when_files_of_a_failed_attempt_cannot_be_deleted(job: Job, name: str) -> None:
+    closed = job.root / "closed"
+
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        closed.mkdir()
+        (closed / name).write_text("*\n")
+        closed.chmod(0o500)  # as good as a folder that a container made as root
+        return FAILED
+
+    with pytest.raises(NotDiscardedError, match="denied"):
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+    closed.chmod(0o700)
+    assert job.features()[0].attempts == 0
+
+
 def test_rate_limit_pauses_the_job_without_failing_the_feature(job: Job) -> None:
     def limited(*args: Any, **kwargs: Any) -> RunResult:
         (job.root / "half-done.py").write_text("oops")
@@ -434,8 +612,6 @@ def test_workspace_inside_another_repo_gets_its_own_repo(tmp_path: Path) -> None
 
 
 def test_broken_work_is_discarded_before_the_next_session(job: Job) -> None:
-    from harness.parts.check_gate import CHECKS_FAILED
-
     calls: list[bool] = []
 
     def session(*args: Any, **kwargs: Any) -> RunResult:

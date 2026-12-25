@@ -24,6 +24,7 @@ from harness.cost import Spending
 from harness.parts.check_gate import CHECKS_FAILED
 from harness.parts.tools import SandboxError
 from harness.repo import (
+    IGNORED_FILE,
     KEEP_OUT_OF_NESTED,
     STATE_DIR,
     JobError,
@@ -33,6 +34,7 @@ from harness.repo import (
     git,
     recent_commits,
     refuse_uncommitted_work,
+    remember_ignored,
 )
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
@@ -91,6 +93,7 @@ class Job:
         refuse_uncommitted_work(self.root)
         ensure_repo(self.root)
         self.state.mkdir(exist_ok=True)
+        remember_ignored(self.root)
         self.save([Feature(**s.model_dump()) for s in specs])
         self.progress_file.write_text("# Progress\n")
 
@@ -255,6 +258,7 @@ class Steps:
         if feature.kind == "research":
             save_research(self.job, feature, state["answer"])
         commit(self.job.root, f"feat({feature.id}): {feature.goal}")
+        remember_ignored(self.job.root)  # finished work that is ignored, and so not in the commit, stays as well
         if self.job.mark_passed(feature.id, state["attempt"]):
             self.job.note(feature.id, "passed", state["answer"])
 
@@ -302,6 +306,8 @@ def run_job(
 
     A feature that keeps failing is left for a person. The reviewer uses the worker's model unless `reviewer` is given.
     """
+    if not (job.root / IGNORED_FILE).exists():  # a job from before this was recorded
+        remember_ignored(job.root)
     worker = partial(session, ws=Workspace(job.root), config=config, model=model, reviewer=reviewer, runner=runner)
     # not a stream with a mode that needs a waiter, see `PartEvents`: the steps would run where Ctrl-C can't stop them
     state = job_graph(Steps(job, config, worker, emit)).invoke({})
