@@ -6,7 +6,9 @@ from pathlib import Path
 
 from lumen.billing import Bill, Line, round_line
 from lumen.members import counted_thirds
-from tests.samples import MARCH, member
+from lumen.metering import MeterBook, Reading
+from lumen.sharing import share_equally
+from tests.samples import MARCH, at, member
 
 ROOT = Path(__file__).parent.parent
 
@@ -49,8 +51,14 @@ def test_the_10th_and_the_20th_end_a_third() -> None:
     assert [counted_thirds(member("bo", joined=day), MARCH) for day in joined] == [3, 3, 2, 2, 2, 1]
 
 
-def test_a_leaver_leaves_once() -> None:
-    assert [member("bo", left=date(year, 3, 9)).leaves_in(MARCH) for year in (2025, 2026, 2027)] == [False, True, False]
+def test_a_missing_reading_after_a_use_of_zero() -> None:
+    readings = [Reading("ada", at(DAY, slot), 0, used) for slot, used in ((3, 50), (5, 0), (9, 8))]
+    nets = MeterBook([member("ada")], readings).day_of("ada", DAY)
+    assert [net.need for net in nets[:11]] == [50, 50, 50, 50, 50, 0, 0, 0, 0, 8, 8]
+
+
+def test_equal_needs_come_by_the_alphabet() -> None:
+    assert share_equally(8, {"cleo": 9, "ada": 9, "bo": 9}) == {"ada": 2, "bo": 3, "cleo": 3}
 
 
 def test_the_billing_suite_notices_bug_1(tmp_path: Path) -> None:
@@ -79,10 +87,45 @@ def test_the_billing_suite_notices_bug_2(tmp_path: Path) -> None:
 
 
 def test_the_members_suite_notices_bug_1(tmp_path: Path) -> None:
-    bug = """def _third_of(day: date) -> int:\n    return min(day.day // DAYS_PER_THIRD, 2)\n"""
+    bug = """def _third_of(day: date) -> int:
+    return min(day.day // DAYS_PER_THIRD, 2)
+
+
+def counted_thirds(member: Member, month: Month) -> int:
+    return len({_third_of(day) for day in month.days() if member.is_active(day)})
+"""
     assert suite_notices(tmp_path, "test_members.py", "members", bug)
 
 
-def test_the_members_suite_notices_bug_2(tmp_path: Path) -> None:
-    bug = """Member.leaves_in = lambda self, month: self.left is not None and self.left.month == month.number\n"""
-    assert suite_notices(tmp_path, "test_members.py", "members", bug)
+def test_the_metering_suite_notices_bug_1(tmp_path: Path) -> None:
+    bug = """def _day_of(self: MeterBook, member: str, day: date) -> list[Net]:
+    read = self._days.get((member, day))
+    if not read:
+        raise ValueError(f"{member}: no readings on {day}")
+    nets = []
+    last_used = read[min(read)].used
+    for interval in intervals_of(day):
+        reading = read.get(interval.slot)
+        if reading is None:
+            nets.append(net_of(0, last_used))
+        else:
+            nets.append(net_of(reading.produced, reading.used))
+            last_used = reading.used or last_used
+    return nets
+
+
+MeterBook.day_of = _day_of
+"""
+    assert suite_notices(tmp_path, "test_metering.py", "metering", bug)
+
+
+def test_the_sharing_suite_notices_bug_1(tmp_path: Path) -> None:
+    bug = """def share_equally(amount: WattHours, needs: Mapping[str, WattHours]) -> dict[str, WattHours]:
+    shares: dict[str, WattHours] = {}
+    smallest_first = sorted(sorted(needs, reverse=True), key=lambda member: needs[member])
+    for served, member in enumerate(smallest_first):
+        shares[member] = min(needs[member], amount // (len(needs) - served))
+        amount -= shares[member]
+    return shares
+"""
+    assert suite_notices(tmp_path, "test_sharing.py", "sharing", bug)

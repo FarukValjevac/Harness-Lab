@@ -60,3 +60,10 @@ def test_refused_lines(tmp_path: Path, row: str) -> None:
     path.write_text(f"// list\nbo 2026-04-01\n{row}\n")
     with pytest.raises(ValueError, match=r"^list\.txt line 3: "):
         last_inspections(path)
+
+
+def test_an_older_day_may_not_be_there_twice_either(tmp_path: Path) -> None:
+    path = tmp_path / "list.txt"
+    path.write_text("bo 2026-03-01\nbo 2026-04-01\nbo 2026-03-01\n")
+    with pytest.raises(ValueError, match=r"^list\.txt line 3: "):
+        last_inspections(path)

@@ -95,6 +95,16 @@ def test_the_metering_suite_notices_bug_1(tmp_path: Path) -> None:
 
 
 MeterBook.day_of = _day_of
+
+
+def _init(self: MeterBook, members: Iterable[Member], readings: Iterable[Reading]) -> None:
+    self._kinds = {member.id: member.kind for member in members}
+    self._days = {}
+    for reading in readings:
+        self._add(reading)
+
+
+MeterBook.__init__ = _init
 """
     assert suite_notices(tmp_path, "test_metering.py", "metering", bug)
 
@@ -134,7 +144,13 @@ def test_the_sharing_suite_notices_bug_1(tmp_path: Path) -> None:
 
 
 def test_the_members_suite_notices_bug_1(tmp_path: Path) -> None:
-    bug = """def _third_of(day: date) -> int:\n    return min(day.day // DAYS_PER_THIRD, 2)\n"""
+    bug = """def _third_of(day: date) -> int:
+    return min(day.day // DAYS_PER_THIRD, 2)
+
+
+def counted_thirds(member: Member, month: Month) -> int:
+    return len({_third_of(day) for day in month.days() if member.is_active(day)})
+"""
     assert suite_notices(tmp_path, "test_members.py", "members", bug)
 
 

@@ -60,3 +60,10 @@ def test_the_order_comes_from_the_ids_alone() -> None:
     results = settled(["ada", "zoe"], use)
     assert list(own_share(results)) == list(own_share(results[::-1])) == ["ada", "zoe"]
     assert own_share([]) == {}
+
+
+def test_who_joins_during_the_month_has_the_same_place() -> None:
+    people = [member("zoe"), member("ada", joined=date(2026, 3, 10))]
+    use = {("zoe", date(2026, 3, 3), 1): (0, 50), ("ada", date(2026, 3, 20), 1): (0, 50)}
+    closed = close_month(Cooperative(people, BATTERY), MARCH, quiet_month(people, MARCH, use))
+    assert list(own_share(closed.settled)) == ["ada", "zoe"]
