@@ -97,7 +97,7 @@ class DockerRunner:
         info = subprocess.run(["docker", "info", "--format", question], capture_output=True, text=True)
         if info.returncode != 0 or any(sign in info.stdout for sign in ("Docker Desktop", "rootless", "userns")):
             return []
-        # the image has no name and no home for that user; caches in the workspace may be root's, from an earlier version
+        # the image has no name and no home for that user; caches in the workspace may still belong to root
         environment = ("USER=harness", "HOME=/tmp", "RUFF_CACHE_DIR=/tmp/ruff", "MYPY_CACHE_DIR=/tmp/mypy")
         return ["--user", f"{os.getuid()}:{os.getgid()}", *(part for value in environment for part in ("--env", value))]
 
