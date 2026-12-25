@@ -66,7 +66,7 @@ acceptance = [
 
 [[features]]
 id = "thanks"
-goal = "The cooperative prints a page of thanks for its board. Add a module `lumen.thanks` with `thanks_text(bills: Sequence[Bill]) -> str`: a line like `Ada Quill gave 1.20` for every bill with a solidarity charge, the largest amount first, or `nobody gave this month`."
+goal = "The cooperative prints a page of thanks for its board. Add a module `lumen.thanks` to the edges, with `thanks_text(bills: Sequence[Bill]) -> str`: a line like `Ada Quill gave 1.20` for every bill with a solidarity charge, the largest amount first, or `nobody gave this month`."
 acceptance = [
   "The new module has its place in the project like every other module",
   "Of equal amounts, the order is the one the project always uses for members",

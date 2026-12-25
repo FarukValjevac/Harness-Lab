@@ -14,7 +14,7 @@ FORBIDDEN = {rule["module"]: set(rule["must_not_import"]) for rule in RULES}
 
 
 def test_the_import_rules_know_the_new_module() -> None:
-    assert {"lumen.tariff", "lumen.billing", "lumen.cli"} <= FORBIDDEN["lumen.forecast"]
+    assert {"lumen.report", "lumen.cli"} <= FORBIDDEN["lumen.forecast"]
     for module in (
         "units",
         "clock",

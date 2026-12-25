@@ -1,5 +1,5 @@
 id = "public-holidays"
-goal = "Public holidays are no longer normal days: like Sundays, they have no dusk, and 16:00 to 22:00 is sun. Add a new module `lumen.holidays` with `is_holiday(day: date) -> bool`. The holidays are the same in every year: 1 January, 6 January, 1 May, 15 August, 26 October, 1 November, 8 December, 25 and 26 December."
+goal = "Public holidays are no longer normal days: like Sundays, they have no dusk, and 16:00 to 22:00 is sun. Add a new module `lumen.holidays` to the domain layer, with `is_holiday(day: date) -> bool`. The holidays are the same in every year: 1 January, 6 January, 1 May, 15 August, 26 October, 1 November, 8 December, 25 and 26 December."
 acceptance = [
   "Every price follows the new rule",
   "The new module has its place in the project like every other module",

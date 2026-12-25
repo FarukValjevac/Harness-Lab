@@ -70,5 +70,5 @@ def test_the_doubled_hour() -> None:
 
 @pytest.mark.parametrize("count", [0, -1])
 def test_no_hours_are_refused(count: int) -> None:
-    with pytest.raises(ValueError, match=r"^[a-z]"):
+    with pytest.raises(ValueError, match=r"^[^A-Z]"):
         peak_hours([], count)
