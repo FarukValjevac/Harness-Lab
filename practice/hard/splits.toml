@@ -25,7 +25,6 @@ held-out = [
   "silent-meters",
   "several-months",
   "redirect-count",
-  "redirect-post",
   "sun-forecast",
   "inspection-list",
 ]

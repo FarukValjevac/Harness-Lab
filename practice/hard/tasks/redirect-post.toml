@@ -1,9 +1,0 @@
-id = "redirect-post"
-kind = "research"
-goal = "A form is sent with POST and the server answers with status 302. May the browser follow by itself, and with which method? Compare what RFC 1945 (1996), RFC 2616 (1999), RFC 7231 (2014) and RFC 9110 (2022) say. https://www.rfc-editor.org/info/rfc1945, https://www.rfc-editor.org/info/rfc2616 and https://www.rfc-editor.org/info/rfc7231 are the pages about the first three, https://www.rfc-editor.org/rfc/rfc9110.txt is the last one"
-acceptance = [
-  "one paragraph for each of the documents, the oldest first, with its deciding sentence quoted word for word, the section it stands in, such as `Section 4.2`, and a citation",
-  "a last paragraph says plainly where they disagree, and which of them holds today and why",
-  "after it, the line before the sources reads `Holds today: RFC <number> [n]`, with the document that holds and a citation",
-  "every paragraph cites a page you fetched that says what the paragraph claims",
-]
