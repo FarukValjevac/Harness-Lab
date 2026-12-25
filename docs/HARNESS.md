@@ -68,7 +68,10 @@ After each step LangGraph saves where the job is, in `.harness/checkpoint.sqlite
 handoffs, the dollars spent, and how the last session ended, with its answer, but none of its messages.
 
 - A session that was stopped runs again as the same attempt and finds its work so far in the workspace.
-- Work that is finished is committed and marked as passed without another session, unless you threw it away.
+- Work that is finished is committed and marked as passed without another session, if it is still as the session left it
+  or in the harness's own commit. If you threw it away, changed it or committed it yourself, the feature gets a new
+  session. After a kill or with a full disk the harness may not know how the work looked: then any uncommitted change
+  counts as the work.
 - `features.json` has the last word. If the checkpoint does not fit it, or is missing or damaged, the job goes on with
   the first open feature. The attempts so far still count, but the dollars spent on that feature start at $0.
 

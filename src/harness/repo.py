@@ -3,6 +3,7 @@
 The agent never runs git itself, and the job state in `STATE_DIR` never enters a commit.
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -130,6 +131,26 @@ def commit(root: Path, message: str) -> str:
     return last_commit(root)
 
 
+def fingerprint(root: Path) -> str:
+    """Another one for every state of the uncommitted files, staged or not. Empty when there are none."""
+    problem = "the uncommitted work was not read"
+    changed = git(root, "diff", "HEAD", "--name-only", "-z", KEEP_OUT_OF_NESTED, "--", *ALL_BUT_STATE)
+    new = git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", *ALL_BUT_STATE)
+    names = "".join(or_refuse(listed, problem).stdout for listed in (changed, new)).split("\0")
+    paths = sorted({name.rstrip("/") for name in names if name})  # of a nested repository only its name
+    digest = hashlib.sha256()
+    try:
+        for path in paths:
+            file = root / path
+            content = (
+                os.fsencode(file.readlink()) if file.is_symlink() else file.read_bytes() if file.is_file() else b""
+            )
+            digest.update(os.fsencode(path) + b"\0" + hashlib.sha256(content).digest())
+    except OSError as exc:
+        raise JobError(f"{problem}: {exc}") from exc
+    return digest.hexdigest() if paths else ""
+
+
 def last_commit(root: Path) -> str:
     return git(root, "rev-parse", "HEAD").stdout.strip()
 
@@ -238,3 +259,7 @@ def workspace_diff(ws: Workspace) -> str:
 
 def recent_commits(root: Path, count: int = 5) -> str:
     return git(root, "log", "--oneline", f"-{count}").stdout.strip()
+
+
+def subjects_since(root: Path, commit: str) -> list[str]:
+    return git(root, "log", "--format=%s", f"{commit}..HEAD").stdout.splitlines()

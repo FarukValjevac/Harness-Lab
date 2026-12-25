@@ -32,8 +32,9 @@ def open_checkpoint(file: Path) -> Iterator[SqliteSaver]:
 
 def unusable(file: Path, problem: sqlite3.Error) -> JobError:
     return JobError(
-        f"the checkpoint {file} cannot be used: {problem}. If this does not go away, delete the file: "
-        "the job then goes on from its record, with a new session for the feature in progress"
+        f"the checkpoint {file} cannot be used: {problem}. If this does not go away, delete the file and, "
+        f"if they are there, {file.name}-wal and {file.name}-shm beside it: the job then goes on from its record, "
+        "with a new session for the feature in progress"
     )
 
 

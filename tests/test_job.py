@@ -8,24 +8,37 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 import pytest
 from conftest import NestedRepo, without
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.config import get_config
 from scripted import ScriptedModel, call, say, used
 
 from harness.agent import RunResult, run_session
+from harness.checkpoint import unusable
 from harness.config import Config, HarnessConfig, SandboxConfig
 from harness.cost import Spending
 from harness.job import Feature, Job, JobState, Steps, memory_context, run_job
 from harness.models import RateLimited, Unavailable
 from harness.parts.check_gate import CHECKS_FAILED
 from harness.parts.tools import SandboxError, ToolError
-from harness.repo import RULES_DIR, STATE_DIR, JobError, NotDiscardedError, commit, discard_changes, git, workspace_diff
+from harness.repo import (
+    RULES_DIR,
+    STATE_DIR,
+    JobError,
+    NotDiscardedError,
+    commit,
+    discard_changes,
+    git,
+    last_commit,
+    workspace_diff,
+)
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner, Outcome
@@ -403,6 +416,60 @@ def test_a_feature_whose_finished_work_was_thrown_away_does_not_pass_without_it(
     assert workers.features == ["one", "one", "two"] and [f.attempts for f in job.features()] == [1, 1]
 
 
+@pytest.mark.parametrize("committed", [True, False], ids=["committed", "uncommitted"])
+def test_other_work_does_not_count_as_the_finished_work_that_was_thrown_away(
+    job: Job, monkeypatch: pytest.MonkeyPatch, committed: bool
+) -> None:
+    workers = Workers(job, DONE, DONE, DONE)
+    stop_at(monkeypatch, "finish", 0, ends=False)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    discard_changes(job.root)
+    (job.root / "mine.txt").write_text("something else\n")
+    if committed:
+        commit(job.root, "docs: something else")
+    run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert workers.features == ["one", "one", "two"] and [f.attempts for f in job.features()] == [1, 1]
+
+
+def test_a_commit_by_a_person_does_not_hide_the_one_of_the_harness(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    def stopped(*args: Any) -> bool:
+        raise KeyboardInterrupt
+
+    workers = Workers(job, DONE, DONE)
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(Job, "mark_passed", stopped)
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    (job.root / "mine.txt").write_text("something else\n")
+    commit(job.root, "docs: something else")
+    run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    assert workers.features == ["one", "two"]
+
+
+@pytest.mark.parametrize("change", ["edited", "deleted", "staged"])
+def test_finished_work_passes_only_as_the_session_left_it(
+    job: Job, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    def session(*args: Any, **kwargs: Any) -> RunResult:
+        (job.root / "README.md").write_text("finished\n")
+        (job.root / "link").symlink_to("nowhere")
+        return workers(*args, **kwargs)
+
+    workers = Workers(job, DONE)
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        stop_at(patch, "finish", 0, ends=False)
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+    if change == "edited":
+        (job.root / "one-1.py").write_text("x = 2\n")
+    elif change == "deleted":
+        (job.root / "one-1.py").unlink()
+    else:
+        git(job.root, "add", ".")
+    again = Workers(job, DONE, DONE)
+    assert run_job(job, CONFIG, ScriptedModel([]), session=again).passed == ["one", "two"]
+    assert again.features == (["two"] if change == "staged" else ["one", "two"])
+
+
 @pytest.mark.parametrize("status", ["max_steps", "rate_limited", "reset"])
 def test_a_job_stopped_while_it_discards_goes_on_with_that(job: Job, status: Any) -> None:
     lock = job.root / ".git" / "index.lock"
@@ -443,6 +510,21 @@ def test_the_dollars_spent_on_a_feature_survive_a_stop(job: Job, end: Any) -> No
     assert found == [0, 0.25, 0.5, 0.75, 0]  # the next feature has its own
 
 
+def test_a_feature_does_not_get_the_dollars_of_the_one_before(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    found: list[float | None] = []
+
+    def session(*args: Any, spending: Spending, **kwargs: Any) -> RunResult:
+        found.append(spending.dollars)
+        spending.dollars = 0.25
+        return DONE
+
+    stop_at(monkeypatch, "work", 1, ends=False)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=session)
+    run_job(job, CONFIG, ScriptedModel([]), session=session)
+    assert found == [0, 0]
+
+
 def test_the_record_decides_where_it_and_the_checkpoint_disagree(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
     stop_at(monkeypatch, "finish", 0, ends=False)
     with pytest.raises(KeyboardInterrupt):
@@ -460,6 +542,15 @@ def no_database(file: Path) -> None:
 def broken_pages(file: Path) -> None:
     data = file.read_bytes()
     file.write_bytes(data[:4096] + b"\xff" * (len(data) - 4096))
+
+
+def one_broken_page(file: Path) -> None:
+    """In a table that is only read in part to find the saved step."""
+    with contextlib.closing(sqlite3.connect(file)) as connection:
+        found = connection.execute("SELECT rootpage FROM sqlite_master WHERE name = 'writes'")
+        start = (found.fetchone()[0] - 1) * 4096
+    data = file.read_bytes()
+    file.write_bytes(data[:start] + b"\xff" * 4096 + data[start + 4096 :])
 
 
 def cut_off(file: Path) -> None:
@@ -484,7 +575,17 @@ def other_version(file: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "spoil", [Path.unlink, no_database, broken_pages, cut_off, other_tables, unreadable_values, other_version]
+    "spoil",
+    [
+        Path.unlink,
+        no_database,
+        broken_pages,
+        one_broken_page,
+        cut_off,
+        other_tables,
+        unreadable_values,
+        other_version,
+    ],
 )
 def test_a_job_without_a_usable_checkpoint_goes_on_from_its_record(job: Job, spoil: Callable[[Path], None]) -> None:
     with pytest.raises(KeyboardInterrupt):
@@ -496,6 +597,30 @@ def test_a_job_without_a_usable_checkpoint_goes_on_from_its_record(job: Job, spo
     assert run_job(job, CONFIG, ScriptedModel([]), session=workers, emit=emit).passed == ["one", "two"]
     assert [f.attempts for f in job.features()] == [2, 1] and workers.clean == [False, True]
     assert ("checkpoint_lost" in events) == (spoil not in (Path.unlink, other_version))
+
+
+@dataclass
+class Planted:
+    loaded: ClassVar[int] = 0
+
+    def __post_init__(self) -> None:
+        Planted.loaded += 1
+
+
+def test_the_checkpoint_never_makes_the_harness_load_a_class(job: Job) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, KeyboardInterrupt()))
+    _, value = JsonPlusSerializer().dumps_typed({"answer": Planted()})
+    with contextlib.closing(sqlite3.connect(job.checkpoint_file)) as connection, connection:
+        connection.execute("UPDATE checkpoints SET checkpoint = ?", (value,))
+    before = Planted.loaded
+    run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE, DONE))
+    assert Planted.loaded == before
+
+
+def test_the_advice_for_an_unusable_checkpoint_names_every_file_of_it(job: Job) -> None:
+    message = str(unusable(job.checkpoint_file, sqlite3.OperationalError("attempt to write a readonly database")))
+    assert all(name in message for name in ("checkpoint.sqlite", "checkpoint.sqlite-wal", "checkpoint.sqlite-shm"))
 
 
 def test_a_checkpoint_in_use_is_kept_and_stops_the_job(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -511,10 +636,11 @@ def test_a_checkpoint_in_use_is_kept_and_stops_the_job(job: Job, monkeypatch: py
     assert run_job(job, CONFIG, ScriptedModel([]), session=Workers(job, DONE, DONE)).passed == ["one", "two"]
 
 
-def test_a_finished_session_is_not_repeated_when_the_step_after_it_was_not_saved(
-    job: Job, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("thrown_away", [False, True])
+def test_a_finished_session_is_only_repeated_without_its_work_when_the_step_after_it_was_not_saved(
+    job: Job, monkeypatch: pytest.MonkeyPatch, thrown_away: bool
 ) -> None:
-    put, workers = SqliteSaver.put, Workers(job, DONE, DONE)
+    put, workers = SqliteSaver.put, Workers(job, DONE, DONE, DONE)
 
     def full(*args: Any) -> Any:
         if workers.features:
@@ -524,8 +650,22 @@ def test_a_finished_session_is_not_repeated_when_the_step_after_it_was_not_saved
     with monkeypatch.context() as patch, pytest.raises(JobError, match="cannot be used: database or disk is full"):
         patch.setattr(SqliteSaver, "put", full)
         run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    if thrown_away:
+        discard_changes(job.root)
     assert run_job(job, CONFIG, ScriptedModel([]), session=workers).passed == ["one", "two"]
-    assert workers.features == ["one", "two"]
+    assert workers.features == (["one", "one", "two"] if thrown_away else ["one", "two"])
+
+
+def test_a_stop_right_after_a_session_repeats_none(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_git(*args: Any) -> str:
+        assert not workers.features, "nothing may run between the end of a session and its save"
+        return last_commit(*args)
+
+    workers = Workers(job, DONE)
+    stop_at(monkeypatch, "finish", 0, ends=False)
+    monkeypatch.setattr("harness.job.last_commit", no_git)
+    with pytest.raises(KeyboardInterrupt):
+        run_job(job, CONFIG, ScriptedModel([]), session=workers)
 
 
 def test_a_new_job_starts_with_a_clean_checkpoint(job: Job, monkeypatch: pytest.MonkeyPatch) -> None:

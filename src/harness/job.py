@@ -7,6 +7,7 @@ harness marks a feature as passed, and only after its checks pass, so a session 
 import re
 import traceback
 from collections.abc import Callable
+from contextlib import suppress
 from contextvars import Context
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -37,13 +38,13 @@ from harness.repo import (
     commit,
     discard_changes,
     ensure_repo,
+    fingerprint,
     git,
     keep_rules,
     last_commit,
-    or_refuse,
     recent_commits,
     refuse_uncommitted_work,
-    uncommitted,
+    subjects_since,
 )
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
@@ -186,6 +187,10 @@ def save_research(job: Job, feature: TaskSpec, answer: str) -> None:
     path.write_text(f"# {feature.goal}\n\n{answer.strip()}\n")
 
 
+def commit_prefix(feature: TaskSpec) -> str:
+    return f"feat({feature.id}): "
+
+
 START_AGAIN = "The unfinished changes were discarded: start again from clean code."
 
 
@@ -215,7 +220,9 @@ class JobState(TypedDict, total=False):
     answer: str
     last_feedback: str
     head: str
-    """The last commit when the session ended, so the one in `finish` is a later one."""
+    """The last commit when the session started, so the one in `finish` is a later one."""
+    fingerprint: str
+    """That of the finished work, if the job was stopped before it was committed. Empty: not known."""
 
 
 THREAD: RunnableConfig = {"configurable": {"thread_id": "job-1"}}
@@ -242,13 +249,15 @@ class Steps:
             return {"feature": "", "status": ""}
         dollars = state["dollars"] if state.get("feature") == feature.id else 0.0
         attempt = feature.attempts + 1
-        return {"feature": feature.id, "attempt": attempt, "resets": 0, "dollars": dollars, "status": ""}
+        return {"feature": feature.id, "attempt": attempt, "resets": 0, "dollars": dollars, "fingerprint": ""}
 
     def work(self, state: JobState) -> JobState:
         """One fresh worker."""
         feature = self.job.feature(state["feature"])
         self.emit("feature", {"id": feature.id, "goal": feature.goal})
         context = memory_context(self.job) if self.config.harness.memory else ""
+        # before the session: a stop between its end and the save of this step repeats it
+        head = last_commit(self.job.root)
         self.spending = spending = Spending(self.config.prices, state["dollars"])
         session = partial(self.session, feature, extra_context=context, emit=self.emit, spending=spending)
         try:
@@ -266,7 +275,7 @@ class Steps:
             "answer": result.answer,
             "last_feedback": result.last_feedback,
             "dollars": spending.dollars,
-            "head": last_commit(self.job.root),
+            "head": head,
         }
 
     def after_work(self, state: JobState) -> Literal["finish", "hand_off", "pause", "fail"]:
@@ -298,7 +307,7 @@ class Steps:
         feature = self.job.feature(state["feature"])
         if feature.kind == "research":
             save_research(self.job, feature, state["answer"])
-        commit(self.job.root, f"feat({feature.id}): {feature.goal}")
+        commit(self.job.root, f"{commit_prefix(feature)}{feature.goal}")
         keep_rules(self.job.root)  # finished work that is ignored, and so not in the commit, stays as well
         if self.job.mark_passed(feature.id, state["attempt"]):
             self.job.note(feature.id, "passed", state["answer"])
@@ -342,6 +351,14 @@ def job_graph(
     return graph.compile(checkpointer)
 
 
+def has_finished_work(job: Job, feature: Feature, state: JobState) -> bool:
+    """Whether the work of the last session is in the harness's commit or, as it was, in the workspace."""
+    if any(subject.startswith(commit_prefix(feature)) for subject in subjects_since(job.root, state["head"])):
+        return True
+    found = fingerprint(job.root)
+    return found != "" and state["fingerprint"] in ("", found)
+
+
 def step_to_resume(job: Job, saved: StateSnapshot) -> str:
     """The saved step if the job can go on there, else nothing: then `pick` goes on from the job's record."""
     feature, state = job.next_open(), saved.values
@@ -349,12 +366,12 @@ def step_to_resume(job: Job, saved: StateSnapshot) -> str:
         return ""
     if (state.get("feature"), state.get("attempt")) != (feature.id, feature.attempts + 1):
         return ""  # the step is in the record already, or the record was changed since
-    step = saved.tasks[0].name  # also one that has ended, if the graph did not get to the next
-    if step == "finish" and feature.kind == "code":
-        committed = last_commit(job.root) != state["head"]
-        if not committed and not or_refuse(uncommitted(job.root), "the job did not resume").stdout:
-            return ""  # someone threw the finished work away: don't pass a feature without it
-    return step
+    task = saved.tasks[0]  # also one that has ended, if the graph did not get to the next
+    ended = task.result or {}
+    finished = task.name == "finish" or ended.get("status") == "done"
+    if finished and feature.kind == "code" and not has_finished_work(job, feature, cast(JobState, state | ended)):
+        return ""  # someone threw the finished work away: don't pass a feature without it
+    return task.name
 
 
 def go_on(steps: Steps, checkpointer: SqliteSaver) -> JobState:
@@ -369,8 +386,12 @@ def go_on(steps: Steps, checkpointer: SqliteSaver) -> JobState:
         if not step or step == "pause":  # the pause itself is over once its step is
             state = run({})
     except BaseException:
-        if steps.spending and graph.get_state(THREAD).next == ("work",):  # what the lost session cost still counts
+        saved = graph.get_state(THREAD)
+        if steps.spending and saved.next == ("work",):  # what the lost session cost still counts
             graph.update_state(THREAD, {"dollars": steps.spending.dollars}, as_node="pick")
+        if saved.next == ("finish",) and not saved.values["fingerprint"]:
+            with suppress(JobError):  # what stopped the job is the one to report
+                graph.update_state(THREAD, {"fingerprint": fingerprint(steps.job.root)}, as_node="work")
         raise
     return cast(JobState, state)
 
