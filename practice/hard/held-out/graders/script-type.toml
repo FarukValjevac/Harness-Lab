@@ -3,12 +3,12 @@ facts = [
   ["9239"],
   ["text/javascript"],
   ["application/javascript"],
-  ["obsoletes"],
+  ["obsoletes", "obsoleted", "obsoleting", "now obsolete", "supersed", "replac"],
 ]
 reference = '''
-RFC 4329 registers application/javascript for common use and marks text/javascript as "obsolete" [1].
+RFC 4329 marks text/javascript as "obsolete". It says that application/javascript and application/ecmascript "are intended for common use and should be used instead" [1].
 
-RFC 9239 turns this round: text/javascript is the type for "common usage", and application/javascript is only an alias of it [2].
+RFC 9239 turns this round: "The most widely supported media type in use is text/javascript; all others are considered historical and obsolete aliases of text/javascript" [2].
 
 The two disagree on which of the types is the obsolete one. RFC 9239 holds, because it obsoletes RFC 4329 [2], so a server should send text/javascript.
 

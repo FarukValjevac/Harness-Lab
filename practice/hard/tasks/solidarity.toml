@@ -10,7 +10,7 @@ id = "share"
 goal = "A member has a `solidarity` percentage: a whole number from 0 to 100, by default 0. Only roof members may have one above 0. Add it to `Member` as the last field, and to the member's table in the cooperative's file, where it is optional."
 acceptance = [
   "Other values are refused",
-  "The rulebook has the rule, with a number of its own, and a test quotes it",
+  "The rulebook has the rule as R2.10, and a test quotes it",
   "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
 ]
 
@@ -20,7 +20,7 @@ goal = "The bill gets a line `solidarity` (`Line.SOLIDARITY`) after the fee. It 
 acceptance = [
   "The line is on every bill, also when it is 0, and has no watt-hours, like the fee",
   "The members' cents on the line add up to its pool total",
-  "The rulebook has the rule, with a number of its own, and a test quotes it",
+  "The rulebook has the rule as R7.12, and a test quotes it",
   "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
 ]
 
@@ -42,7 +42,7 @@ acceptance = [
   "`Statement.solidarity` is the change of the pot, and the fund has no part in it",
   "A negative pot is refused",
   "The line is on every bill and has no watt-hours",
-  "The rulebook has the rule, with a number of its own, and a test quotes it",
+  "The rulebook has the rule as R7.13, and a test quotes it",
   "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
 ]
 

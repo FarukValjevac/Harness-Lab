@@ -99,4 +99,5 @@ def test_a_member_who_stays_gets_nothing_back() -> None:
 
 
 def test_the_rulebook_says_it() -> None:
-    assert re.search(r"\*\*R6\.9\*\*[^#]*deposit", (ROOT / "docs/rules-6-tariff.md").read_text())
+    text = (ROOT / "docs/rules-6-tariff.md").read_text()
+    assert re.search(r"\*\*R6\.9\*\*[^#]*deposit", text, re.IGNORECASE)

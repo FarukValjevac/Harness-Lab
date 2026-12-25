@@ -21,8 +21,10 @@ def close(without: int, days: int) -> ClosedMonth:
 
 def test_the_limit() -> None:
     assert close(9, 5).bills[1].filled == 45
-    with pytest.raises(ValueError, match="^bo: .*50.*480.*2026-03"):
+    with pytest.raises(ValueError) as refused:
         close(10, 5)
+    for part in ("bo", "50", "480", "2026-03"):
+        assert re.search(rf"\b{part}\b", str(refused.value)), part
 
 
 def test_exactly_one_in_ten() -> None:

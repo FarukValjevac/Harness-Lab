@@ -73,10 +73,12 @@ new = '''
 [[edit]]
 file = "tests/test_battery.py"
 old = '''
-    ("room", "accepted"), [(0, 0), (9, 10), (900, 1000)]
+@pytest.mark.parametrize(("room", "accepted"), [(0, 0), (9, 10), (900, 1000)])
 '''
 new = '''
+@pytest.mark.parametrize(
     ("room", "accepted"), [(0, 0), (1, 1), (8, 8), (9, 10), (10, 11), (900, 1000)]
+)
 '''
 
 [[edit]]

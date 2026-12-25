@@ -1,7 +1,8 @@
 id = "wrong-fund"
-goal = "The treasurer cannot make the cooperative's fund fit the bank account. One case is in `tests/test_report.py`, `test_the_grid_pays_for_what_was_sold`, which fails; in some months the statement is wrong even where that case is not. Find out what is wrong and make all of it right."
+goal = "The treasurer cannot make the cooperative's fund fit the bank account. One case is in `tests/test_report.py`, `test_the_grid_pays_for_what_was_sold`, which fails, and so does `test_the_statement` in `tests/test_worked_example.py`; in some months the statement is wrong even where that case is not. Find out what is wrong and make all of it right."
 acceptance = [
   "Every statement is as the rulebook wants, in every month",
   "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "Modules, classes, functions and constants keep their names",
   "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
 ]

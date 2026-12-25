@@ -119,34 +119,6 @@ must_not_import = [
 [[edit]]
 file = "harness-rules.toml"
 old = '''
-module = "lumen.settlement"
-must_not_import = [
-    "lumen.tariff",
-'''
-new = '''
-module = "lumen.settlement"
-must_not_import = [
-    "lumen.holidays",
-    "lumen.tariff",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.billing"
-must_not_import = [
-    "lumen.metering",
-'''
-new = '''
-module = "lumen.billing"
-must_not_import = [
-    "lumen.holidays",
-    "lumen.metering",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
 module = "lumen.statement"
 must_not_import = [
     "lumen.clock",
@@ -161,20 +133,6 @@ must_not_import = [
 [[edit]]
 file = "harness-rules.toml"
 old = '''
-module = "lumen.closing"
-must_not_import = [
-    "lumen.files",
-'''
-new = '''
-module = "lumen.closing"
-must_not_import = [
-    "lumen.holidays",
-    "lumen.files",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
 module = "lumen.files"
 must_not_import = [
     "lumen.flows",
@@ -184,20 +142,6 @@ module = "lumen.files"
 must_not_import = [
     "lumen.holidays",
     "lumen.flows",
-'''
-
-[[edit]]
-file = "harness-rules.toml"
-old = '''
-module = "lumen.report"
-must_not_import = [
-    "lumen.sharing",
-'''
-new = '''
-module = "lumen.report"
-must_not_import = [
-    "lumen.holidays",
-    "lumen.sharing",
 '''
 
 [[edit]]

@@ -34,7 +34,7 @@ id = "too-many"
 goal = "At most one in ten of a member's slots in a month may be filled in. With more, the month is refused, and the message has the member's id, both numbers and the month."
 acceptance = [
   "Exactly one in ten is still fine",
-  "The rulebook has the rule, with a number of its own, and a test quotes it",
+  "The rulebook has the rule as R3.7, and a test quotes it",
   "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
 ]
 

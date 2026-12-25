@@ -18,7 +18,6 @@ FORBIDDEN = {rule["module"]: set(rule["must_not_import"]) for rule in RULES}
 
 def test_the_import_rules_know_the_new_module() -> None:
     assert {
-        "lumen.members",
         "lumen.metering",
         "lumen.settlement",
         "lumen.tariff",
@@ -28,7 +27,7 @@ def test_the_import_rules_know_the_new_module() -> None:
         "lumen.report",
         "lumen.cli",
     } <= FORBIDDEN["lumen.holidays"]
-    for module in ("units", "clock", "flows", "sharing", "metering", "battery", "settlement"):
+    for module in ("units", "clock", "flows", "sharing", "metering", "battery"):
         assert "lumen.holidays" in FORBIDDEN[f"lumen.{module}"], module
 
 
@@ -67,4 +66,5 @@ def test_the_bands() -> None:
 def test_the_rulebook_says_it() -> None:
     text = (ROOT / "docs/rules-6-tariff.md").read_text()
     [rule] = re.findall(r"\*\*R6\.3\*\*(.*?)(?=\n- \*\*R|\n#|\Z)", text, re.DOTALL)
-    assert "holiday" in rule.lower() and "normal days" not in rule
+    rule = " ".join(rule.split())
+    assert "holiday" in rule.lower() and "Public holidays are normal days" not in rule

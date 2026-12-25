@@ -3,5 +3,6 @@ goal = "The bills of members who leave are wrong. One case is in `tests/test_bil
 acceptance = [
   "Every member who leaves gets the bills that the rulebook wants, in the month they leave and before",
   "Every cause is fixed where it is, and the tests of that module would now notice it",
+  "Modules, classes, functions and constants keep their names",
   "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
 ]

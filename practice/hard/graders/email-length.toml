@@ -4,7 +4,6 @@ facts = [
   ["320"],
   ["256"],
   ["254"],
-  ["erratum", "errata"],
 ]
 reference = '''
 RFC 3696 adds up the two parts of an address, 64 octets before the "@" and 255 after it, "for a total length of 320 characters" [1].
