@@ -1,10 +1,9 @@
 # AGENTS.md
 
-harness-lab is a small Python agent harness (about 2,800 lines) that makes a free local 3B model do real coding and
-research work, and evals that measure what each part of the harness adds by switching parts off.
-
-v2 is in progress: LangChain and LangGraph, a model of the user's choice for each role, the parts as middleware,
-harder generated tasks and self-improvement. The layout below is v1's until the v2 issues land.
+harness-lab is a small Python agent harness on LangChain and LangGraph: a model of the user's choice, from a free local
+3B model to a strong hosted one, does coding and research work inside it. Evals measure what each part of the harness
+adds by switching parts off, and the harness can improve itself behind a fence, with a person who approves every
+proposal.
 
 ## Docs
 
@@ -12,8 +11,10 @@ Read these before you plan or change anything; open the others when the work tou
 
 - `docs/CODE_STANDARDS.md`: how the code is written. A change that breaks one is not ready, even when CI is green.
 - `docs/PROCESS.md`: how work is planned, built and reviewed.
-- `docs/V2_SPEC.md` and `docs/PLAN_V2.md`: what v2 is and its phases (user stories US-11 to US-18).
-- `CONTRIBUTING.md`: setup, tests, practice tasks, results and pull requests.
+- `docs/V2_SPEC.md` and `docs/PLAN_V2.md`: what v2, the current version, is and how it was planned (user stories US-11
+  to US-18).
+- `docs/HARNESS.md`: how the harness works, part by part.
+- `CONTRIBUTING.md`: setup, tests, results, pull requests, and how to add a hard task, a part or a recipe.
 
 ## Commands
 
@@ -27,6 +28,7 @@ Read these before you plan or change anything; open the others when the work tou
 | Tests as CI (without Docker) | `uv run pytest -m "not docker"` |
 | One test file / one test | `uv run pytest tests/test_grading.py` / `uv run pytest tests/test_grading.py::<name>` |
 | The hard practice project's own checks | In `practice/hard/workspace`: `uv run ruff check`, `uv run ruff format --check`, `uv run mypy .`, `uv run pytest` |
+| The parts' effect without a model | `uv run pytest tests/test_evals.py` |
 | Each role's model reachable and can call tools | `uv run harness ping` (needs Ollama or a hosted API) |
 
 ## Layout
@@ -35,10 +37,11 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/parts/`: middleware for any LangChain agent, one module per part: guides, check gate, reviewer,
   screener, citations, loop breaker, context reset, budget, tool repair, tool errors, history trimming. Imports
   nothing else from harness-lab.
-- `src/harness/tools/`: file tools (workspace only), `shell.py` (allowlist, Docker sandbox), `web.py` (public addresses only).
+- `src/harness/tools/`: file tools (workspace only), `shell.py` (allowlist, Docker sandbox), `web.py` (public addresses
+  only).
 - `src/harness/task.py`, `checks.py`: task specs and prompts, the checks run in the workspace.
-- `src/harness/job.py`, `checkpoint.py`, `repo.py`: the job as a LangGraph graph with its record and notes, the file that
-  keeps its last step, and the harness's own git.
+- `src/harness/job.py`, `checkpoint.py`, `repo.py`: the job as a LangGraph graph with its record and notes, the file
+  that keeps its last step, and the harness's own git.
 - `src/harness/trace.py`, `evals.py`, `results.py`, `grading.py`, `lessons.py`: traces, eval runner, measures and
   results files, hidden graders, lessons.
 - `src/harness/study.py`: the same configurations under several worker models, with one spending limit and results file.
@@ -49,7 +52,8 @@ Read these before you plan or change anything; open the others when the work tou
   rule by which they join the hard tasks.
 - `src/harness/fence.py`: reads `improve.toml` and refuses a proposal that touches the fence or changes a setting that
   it may not change.
-- `src/harness/improver.py`: the model that proposes better versions and recipes: its goal, its tools and all it may read.
+- `src/harness/improver.py`: the model that proposes better versions and recipes: its goal, its tools and all it may
+  read.
 - `src/harness/improve.py`: a round of improvement as a LangGraph graph that stops at every proposal until a person
   decides, and the rule that keeps a new version or rolls it back, from the runs on the held-out tasks.
 - `src/harness/rounds.py`: what rounds keep on disk: new versions and recipes, measurements in `runs/improve/` and a
@@ -64,7 +68,8 @@ Read these before you plan or change anything; open the others when the work tou
   a chat model per role, the providers' clients, what each call cost, commands.
 - `practice/easy/`: the eval suite, v1's tasks: `workspace/` project, `tasks/`, hidden `graders/`, reference
   `solutions/`. Frozen byte for byte: never edit, add or remove a file there.
-- `practice/hard/workspace/`: Lumen Collective, the project for v2's hard tasks: an environment and checks of its own.
+- `practice/hard/`: the hard tasks, in the same folders, with `setups/` and `origins/`. Its `workspace/` is Lumen
+  Collective, with an environment and checks of its own.
   `practice/hard/splits.toml` says which tasks the improver may study (`eval`) and which are `held-out`, with their
   answers in `practice/hard/held-out/`.
 - `DATA.md`: how the practice data was made and checked. `practice/LICENSE`: CC-BY-4.0 for all of `practice/`; the
@@ -73,21 +78,22 @@ Read these before you plan or change anything; open the others when the work tou
   with the parts it drops. `study.toml`: the worker models that `harness study` can compare.
 - `improve.toml`: what a change to the harness has to achieve, what a round may cost, and the fence: the paths that no
   proposal may change. Only the maintainer edits it. `.github/CODEOWNERS` names the same paths.
-- `versions/`: versions of the settings and of the worker's rules, each with what changed, why and who approved it; read by
-  `src/harness/versions.py`. `recipes/`: how the improver works, as text it follows.
-- `results/`: eval results, written by `harness eval` and `harness study`, with `results/README.md` explaining them. `runs/`: traces,
-  ignored by git.
+- `versions/`: versions of the settings and of the worker's rules, each with what changed, why and who approved it; read
+  by `src/harness/versions.py`. `recipes/`: how the improver works, as text it follows.
+- `results/`: eval results, written by `harness eval` and `harness study`, with `results/README.md` explaining them.
+  `runs/`: traces, ignored by git.
 - `docs/`: how the harness works (`HARNESS.md`), models (`MODELS.md`), v2 (`V2_SPEC.md`, `PLAN_V2.md`), code standards
   and process.
+- `examples/`: the parts in an agent of your own. `Modelfile`: the default local model with its context window.
 - `.github/`: CI, Dependabot, issue forms, and release-please's config and manifest.
-- `tests/`: one `test_<module>.py` per module, those of the parts in `tests/parts/`; `ScriptedModel`
+- `tests/`: a `test_<module>.py` for most modules, those of the parts in `tests/parts/`; `ScriptedModel`
   (`tests/scripted.py`) replays a script.
 
 ## Tech stack
 
-- Python 3.12, uv, ruff, mypy strict, pytest. Runtime today: `httpx`, `pydantic`, LangChain.
-- v2 adds LangChain 1.x (`langchain`, `langchain-anthropic`, `langchain-openai`), LangGraph with
-  a SQLite checkpointer, optional Langfuse, and Hypothesis for graders. Nothing else without maintainer sign-off.
+- Python 3.12, uv, ruff, mypy strict, pytest, Hypothesis for graders.
+- Runtime: `httpx`, `pydantic`, LangChain 1.x (`langchain`, `langchain-anthropic`, `langchain-openai`) and LangGraph
+  with its SQLite checkpointer. Nothing else without maintainer sign-off.
 - Models: Ollama locally by default; Anthropic, OpenRouter and any OpenAI-compatible server when configured.
 - Sandbox: Docker, without network.
 
@@ -95,9 +101,10 @@ Read these before you plan or change anything; open the others when the work tou
 
 - Ruff (line length 120) and mypy strict; every function typed.
 - Tests never call a real model or the network; Docker tests are marked `docker`.
-- Every harness part is a name for the `parts` list of `harness.toml`, so an eval can drop or add it. A new part also needs a
-  probe in `tests/test_evals.py` that shows its effect.
-- A practice task needs a task, a hidden grader and a reference solution; `tests/test_grading.py` checks the easy ones.
+- Every harness part is a name for the `parts` list of `harness.toml`, so an eval can drop or add it. A new part also
+  needs a probe in `tests/test_evals.py` that shows its effect.
+- A code task needs a hidden grader and a reference solution, a hard research task facts and a reference answer;
+  `tests/test_grading.py` checks them.
 - Results in `results/` and the README come only from real runs; never edit or invent numbers.
 - Commits and pull request titles: `feat:`, `fix:`, `test:`, `docs:`, `refactor:`, `ci:`, `chore:`, imperative,
   under 72 characters. One issue, one branch (`<issue>-<slug>`), one pull request with `Closes #<issue>`.
