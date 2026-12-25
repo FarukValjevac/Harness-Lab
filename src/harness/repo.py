@@ -98,6 +98,14 @@ def refuse_uncommitted_work(root: Path) -> None:
         raise JobError(f"{root} has uncommitted changes a job could discard; commit or stash them (git stash -u) first")
 
 
+def stage_all(root: Path, problem: str) -> None:
+    """Stage all work or refuse: the next failed attempt would discard a file that no commit has."""
+    added = stage(root)  # its exit code also reports the ignored job state, which it rightly leaves out
+    status = or_refuse(uncommitted(root), problem).stdout.splitlines()
+    if missing := [line[3:] for line in status if line[1] != " "]:
+        raise JobError(f"{problem}, because git did not add {', '.join(missing)[:200]}: {added.stderr.strip()[-500:]}")
+
+
 def ensure_repo(root: Path) -> None:
     """Version control is part of the harness: every finished feature becomes one commit.
 
@@ -112,7 +120,7 @@ def ensure_repo(root: Path) -> None:
     if f"{STATE_DIR}/" not in current:
         exclude.write_text(f"{current}\n{STATE_DIR}/\n")
     if git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
-        or_refuse(stage(root))  # a file missing from this commit would be lost with the first failed attempt
+        stage_all(root, "the job did not start")
         or_refuse(git(root, "commit", "-q", "--allow-empty", "-m", "chore: starting point for the harness"))
 
 
@@ -121,10 +129,7 @@ def commit(root: Path, message: str) -> str:
     if not owns_repo(root):
         raise RuntimeError(f"refusing to commit in {root}: it is not the top of its own git repository")
     problem = "the finished work was not committed"
-    added = stage(root)  # its exit code also reports the ignored job state, which it rightly leaves out
-    status = or_refuse(uncommitted(root), problem).stdout.splitlines()
-    if missing := [line[3:] for line in status if line[1] != " "]:  # the next failed attempt would discard them
-        raise JobError(f"{problem}, because git did not add {', '.join(missing)[:200]}: {added.stderr.strip()[-500:]}")
+    stage_all(root, problem)
     if git(root, "diff", "--cached", "--quiet").returncode != 0:
         or_refuse(git(root, "commit", "-q", "-m", message), problem)
     return git(root, "rev-parse", "HEAD").stdout.strip()

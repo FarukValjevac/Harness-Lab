@@ -6,6 +6,7 @@ import shlex
 import subprocess
 import uuid
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Protocol
 
@@ -84,6 +85,22 @@ class DockerRunner:
         self.config = config
         self._image_ready = False
 
+    @cached_property
+    def _as_host_user(self) -> list[str]:
+        """Docker options that make the files a command writes belong to the user of the harness.
+
+        On Linux they would belong to root, and the harness could not discard them after a failed attempt. Where Docker
+        maps the container's users to others of the host, its root is the right one or no user is. A program that does
+        not answer `docker info` as Docker does, like Podman, may map them too, so it keeps root as well.
+        """
+        question = "{{.OperatingSystem}} {{json .SecurityOptions}}"
+        info = subprocess.run(["docker", "info", "--format", question], capture_output=True, text=True)
+        if info.returncode != 0 or any(sign in info.stdout for sign in ("Docker Desktop", "rootless", "userns")):
+            return []
+        # the image has no name and no home for that user; caches in the workspace may still belong to root
+        environment = ("USER=harness", "HOME=/tmp", "RUFF_CACHE_DIR=/tmp/ruff", "MYPY_CACHE_DIR=/tmp/mypy")
+        return ["--user", f"{os.getuid()}:{os.getgid()}", *(part for value in environment for part in ("--env", value))]
+
     def ensure_image(self) -> None:
         if self._image_ready:
             return
@@ -124,6 +141,7 @@ class DockerRunner:
             "256",
             "--cap-drop",
             "MKNOD",
+            *self._as_host_user,
             "-v",
             f"{root}:/workspace",
             *read_only_mounts(root),
