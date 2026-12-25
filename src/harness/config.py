@@ -116,7 +116,11 @@ def v1_settings(table: Mapping[str, Any]) -> tuple[list[str], list[Part], list[s
     old = [f"`{name}`" for name in REPLACED if name in table]
     off = [part for name, part in REPLACED.items() if table.get(name) is False]
     checks, line = table.get("checks"), []
-    if checks == []:
+    names_parts = "parts" in table or "drop" in table  # then the file is new, and `checks` says nothing of citations
+    if checks == [] and names_parts:
+        old.append('`checks = []` (no "CheckGate")')
+        off.append("CheckGate")
+    elif checks == []:
         old.append('`checks = []` (no "CheckGate" for code, no "CitationGuard" for research)')
         off += ["CheckGate", "CitationGuard"]
     elif isinstance(checks, list):
@@ -126,7 +130,7 @@ def v1_settings(table: Mapping[str, Any]) -> tuple[list[str], list[Part], list[s
                 line = [toml_list("checks", rest)]
             else:
                 off.append("CheckGate")
-        elif old and "parts" not in table:  # next to v1's switches, a list without "citations" left them unchecked
+        elif old and not names_parts:  # next to v1's switches, a list without "citations" left them unchecked
             off.append("CitationGuard")
     return old, off, line
 

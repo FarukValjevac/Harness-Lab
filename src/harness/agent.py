@@ -18,7 +18,6 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.exceptions import ModelError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
-from langchain_core.messages.tool import tool_call
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.config import get_config
@@ -45,6 +44,7 @@ from harness.parts.answer_gate import steps
 from harness.parts.check_gate import EDIT_TOOLS
 from harness.parts.context_reset import prompt_tokens
 from harness.parts.ending import ending
+from harness.parts.tool_repair import call_with_id
 from harness.repo import workspace_diff
 from harness.task import RESEARCH_FORMAT, ROLES, TaskSpec, task_prompt
 from harness.tools.files import Workspace, file_tools
@@ -192,10 +192,7 @@ class ToolsInOrder(AgentMiddleware[Any, Any, Any]):
         response = handler(request)
         for reply in response.result:
             if isinstance(reply, AIMessage):
-                calls = enumerate(reply.tool_calls)
-                reply.tool_calls = [
-                    tool_call(name=c["name"], args=c["args"], id=c["id"] or f"call_{i}") for i, c in calls
-                ]
+                reply.tool_calls = [call_with_id(c["name"], c["args"], c["id"]) for c in reply.tool_calls]
         return response
 
     def after_model(self, state: Any, runtime: Runtime[Any]) -> Hook:

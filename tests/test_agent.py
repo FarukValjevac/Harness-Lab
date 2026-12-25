@@ -259,6 +259,12 @@ def test_without_tool_repair_a_call_without_an_id_is_answered(name: str) -> None
     assert [c["id"] for c in model.calls[1][-3]["tool_calls"]] == [first["tool_call_id"], second["tool_call_id"]]
 
 
+def test_calls_without_an_id_never_share_one() -> None:
+    nameless = [tool_call(name="add", args={"a": 1, "b": n}, id=None) for n in range(2)]
+    _, model = run([AIMessage("", tool_calls=nameless), AIMessage("", tool_calls=nameless), say("2")])
+    assert len({m["tool_call_id"] for m in model.calls[-1] if m["role"] == "tool"}) == 4
+
+
 def test_without_tool_repair_text_beside_a_broken_call_is_the_answer() -> None:
     broken = invalid_tool_call(name="add", args="{a: 1", id="c", error=None)
     result, _ = run([AIMessage("Let me add.", invalid_tool_calls=[broken])])

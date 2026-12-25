@@ -172,6 +172,7 @@ def evals_toml(tmp_path: Path, entry: str) -> Path:
         ('drop = ["reviewer"]', "drop.0: Input should be 'Guides'"),
         ("max_step = 1", "max_step: Extra inputs"),
         ("checks = 3", "checks: Input should be a valid list"),
+        ("parts = 3", "parts: Input should be a valid list"),
     ],
 )
 def test_a_wrong_setting_is_named_with_its_configuration(tmp_path: Path, entry: str, problem: str) -> None:
@@ -185,6 +186,7 @@ def test_a_wrong_setting_is_named_with_its_configuration(tmp_path: Path, entry: 
         ("reviewer = false", 'drop = ["Reviewer"]'),
         ("checks = []\ncheck_after_edit = false", 'drop = ["CheckGate", "CitationGuard"]'),
         ('guides = false\nchecks = ["ruff", "citations"]', 'drop = ["Guides"]\nchecks = ["ruff"]'),
+        ('drop = ["Guides"]\nchecks = []', 'drop = ["Guides", "CheckGate"]'),
         ('drop = ["Guides"]\ncontext_reset = false', 'drop = ["Guides", "ContextReset"]'),
     ],
 )

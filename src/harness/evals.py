@@ -71,20 +71,19 @@ def load_configs(path: Path, base: HarnessConfig, only: list[str] | None = None)
 
 def _without_dropped(name: str, entry: dict[str, Any], base: HarnessConfig) -> HarnessConfig:
     drop = Dropped.model_validate(entry).drop
-    entry = {key: value for key, value in entry.items() if key != "drop"}
     old, off, line = v1_settings(entry)
     if old:
         parts = [part for part in get_args(Part) if part in drop or part in off]
         what = f'"{name}": replace {", ".join(old)} with the following (every other part in harness.toml stays on)'
         raise ValueError("\n".join([what, toml_list("drop", parts), *line]))
-    settings = {**base.model_dump(), **entry}
-    if "Budget" not in settings["parts"] and "Budget" not in drop:  # an eval runs unattended
+    settings = {**base.model_dump(), **{key: value for key, value in entry.items() if key != "drop"}}
+    parts = HarnessConfig.model_validate(settings).parts
+    if "Budget" not in parts and "Budget" not in drop:  # an eval runs unattended
         raise ValueError(
             f'nothing limits the steps and time of "{name}": '
             'add "Budget" to `parts`, or to `drop` if that is what you want to measure'
         )
-    settings["parts"] = [part for part in settings["parts"] if part not in drop]
-    return HarnessConfig.model_validate(settings)
+    return HarnessConfig.model_validate({**settings, "parts": [part for part in parts if part not in drop]})
 
 
 def run_one(

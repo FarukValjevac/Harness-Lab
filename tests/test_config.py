@@ -98,6 +98,7 @@ context_reset = true"""
         ("checks = []", ["CheckGate", "CitationGuard"], None),
         ('guides = true\nchecks = ["ruff"]', ["CitationGuard"], None),
         ('parts = ["Budget", "Reviewer"]\nreviewer = false', ["Reviewer"], None),
+        ('parts = ["Budget", "Reviewer"]\nreviewer = true\nchecks = ["ruff"]', [], None),
     ],
 )
 def test_v1_settings_are_rejected_with_the_lines_to_paste(
@@ -113,6 +114,13 @@ def test_v1_settings_are_rejected_with_the_lines_to_paste(
     assert pasted.pop("parts") == [part for part in parts if part not in off]
     assert pasted == ({} if checks is None else {"checks": checks})
     harness_table(tmp_path, "\n".join(lines))  # what it says to write is accepted
+
+
+def test_no_checks_beside_a_parts_list_leaves_the_citations_on(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError) as rejected:
+        harness_table(tmp_path, 'parts = ["CheckGate", "CitationGuard"]\nchecks = []')
+    [problem] = problems(rejected.value)
+    assert problem.endswith('\nparts = ["CitationGuard"]')
 
 
 def test_every_v1_setting_is_named_at_once(tmp_path: Path) -> None:
