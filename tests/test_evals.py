@@ -10,11 +10,12 @@ from scripted import ScriptedModel, call, say, used
 
 from harness.agent import RunResult, run_session
 from harness.cli import main
-from harness.config import DEFAULT_PARTS, Config, HarnessConfig, ModelConfig, Part, SandboxConfig, load_config
-from harness.evals import EvalConfig, EvalStopped, Outcome, load_configs, results_table, run_eval, write_results
+from harness.config import DEFAULT_PARTS, Config, HarnessConfig, ModelConfig, Part, Price, SandboxConfig, load_config
+from harness.evals import EvalConfig, EvalStopped, load_configs, run_eval
 from harness.grading import Suite, apply_edits, load_suite
 from harness.job import Job
 from harness.parts.tools import SandboxError
+from harness.results import TOTALS, Outcome, average, noise, results_table, total, write_results
 from harness.task import TaskSpec
 from harness.tools.files import Workspace
 from harness.tools.shell import LocalRunner
@@ -332,17 +333,96 @@ def test_eval_counts_work_the_reviewer_let_through(tmp_path: Path) -> None:
 
 def test_results_table() -> None:
     outcomes = [
-        Outcome("bare", "a", "code", False, "", 10, 60, 1000),
-        Outcome("bare", "r", "research", False, "", 4, 60, 2000),
-        Outcome("full", "a", "code", True, "", 6, 120, 9000, 1, 2),
-        Outcome("full", "r", "research", True, "", 8, 120, 12000, 2, 2),
+        Outcome("bare", "a", "code", False, "", 10, 60, 1000, calls=8, dollars=0.02, finished=True),
+        Outcome("bare", "r", "research", False, "", 4, 60, 2000, calls=4),
+        Outcome("full", "a", "code", True, "", 6, 120, 9000, 1, 2, calls=8, dollars=0.01, finished=True),
+        Outcome("full", "r", "research", True, "", 8, 120, 12000, 2, 2, calls=10, dollars=0.02, finished=True),
     ]
     table = results_table(outcomes, META, date="2026-11-29")
     assert table.startswith("### Results · harness-coder via ollama · 2026-11-29\n")
-    assert "| Avg tokens | Pass-throughs | Max attempts |" in table
-    assert "| bare | **0/2** (0%) | 0/1 | 0/1 | 7.0 | 1.0 min | 1,500 | 0 | 1 |" in table
-    assert "| full | **2/2** (100%) | 1/1 | 1/1 | 7.0 | 2.0 min | 10,500 | 3 | 2 |" in table
+    assert (
+        "| Harness | Passed | Code | Research | Without a person | Cost | Tokens | Model calls | Steps | Time "
+        "| Pass-throughs | Max attempts |" in table
+    )
+    assert "| bare | **0/2** (0%) | 0/1 | 0/1 | 50% | unknown | 1,500 | 6.0 | 7.0 | 1.0 min | 0 | 1 |" in table
+    assert "| full | **2/2** (100%) | 1/1 | 1/1 | 100% | $0.0150 | 10,500 | 9.0 | 7.0 | 2.0 min | 3 | 2 |" in table
     assert "| a | ✗ | ✓ |" in table
+    assert "| full | a | 1/1 | 1/1 | $0.0100 | 9,000 | 8.0 | 6.0 | 2.0 min |" in table
+    assert "| full | **all** | 2/2 | 2/2 | $0.0300 | 21,000 | 18.0 | 14.0 | 4.0 min |" in table
+
+
+def test_totals_add_up_per_task_and_per_configuration() -> None:
+    runs = [(config, task, n) for config in ("bare", "full") for task in ("a", "b", "c") for n in range(3)]
+    outcomes = [
+        Outcome(config, task, "code", True, "", i, 7.0 * i, 100 * i, calls=2 * i, dollars=i / 8)
+        for i, (config, task, _) in enumerate(runs)
+    ]
+    for measure in TOTALS:
+        for config in ("bare", "full"):
+            rows = [o for o in outcomes if o.config == config]
+            per_task = [total([o for o in rows if o.task == task], measure) or 0 for task in ("a", "b", "c")]
+            assert sum(per_task) == pytest.approx(total(rows, measure)), measure
+    assert total(outcomes, "tokens") == 100 * sum(range(18))
+
+
+def test_noise_comes_from_the_repeats_of_a_task_and_not_from_the_other_tasks() -> None:
+    def runs(task: str, *steps: int) -> list[Outcome]:
+        return [Outcome("full", task, "code", n > 5, "", n, 60, dollars=None) for n in steps]
+
+    outcomes = [*runs("short", 1, 3), *runs("long", 100, 102)]
+    assert average(outcomes, "steps") == 51.5
+    assert noise(outcomes, "steps") == pytest.approx(1)  # each task: variance 2; √(2 + 2) / 2 tasks
+    assert noise(outcomes, "pass_rate") == noise(outcomes, "minutes") == 0
+    assert noise(outcomes, "dollars") is None  # the cost is not known
+    table = results_table(outcomes, META)
+    assert "(50% ± 0%)" in table and "| 51.5 ± 1.0 |" in table and "| unknown |" in table
+    assert "± is the noise" in table and "noise is unknown" not in table
+
+
+def test_the_noise_of_a_single_run_is_unknown() -> None:
+    once, twice = Outcome("full", "a", "code", True, "", 3, 60), Outcome("full", "b", "code", True, "", 4, 60)
+    assert noise([once, twice, twice], "steps") is None
+    table = results_table([once], META)
+    assert "The noise is unknown where no ± is shown" in table and "± is the noise" not in table
+
+
+def test_an_outcome_counts_every_model_call_and_its_cost(tmp_path: Path) -> None:
+    config = Config(sandbox=SandboxConfig(kind="local"))
+    write = call("write_file", path="new.py", content="x = 1\n")
+    script = [used(write, 1000), used(say("done"), 2000), used(say('{"verdict": "approve"}'), 3000)]
+
+    def outcome(price: dict[str, Price], *parts: Part) -> Outcome:
+        [one] = run_eval(
+            SUITE,
+            [EvalConfig("reviewed", HarnessConfig(parts=without("CheckGate", *parts)))],
+            config.model_copy(update={"prices": price}),
+            model=ScriptedModel(script),
+            out=tmp_path,
+            tasks=["slugify"],
+            runner=LocalRunner(),
+            meta=META,
+        )
+        return one
+
+    counted = outcome({ScriptedModel([]).name or "": Price(input=1, output=0)})
+    assert (counted.calls, counted.steps, counted.finished) == (3, 2, True)
+    assert not counted.passed  # what the harness takes as done, the hidden tests may still fail
+    assert counted.dollars == pytest.approx(0.006)
+    assert outcome({}).dollars is None
+
+
+def test_a_task_left_for_a_person_is_not_finished(tmp_path: Path) -> None:
+    [outcome] = run_eval(
+        SUITE,
+        [EvalConfig("short", HarnessConfig(max_steps=1))],
+        Config(sandbox=SandboxConfig(kind="local")),
+        model=ScriptedModel([call("list_files"), say("done")]),
+        out=tmp_path,
+        tasks=["slugify"],
+        runner=LocalRunner(),
+        meta=META,
+    )
+    assert not outcome.finished
 
 
 def test_results_files_name_the_configurations_and_never_overwrite(tmp_path: Path) -> None:

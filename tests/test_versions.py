@@ -8,9 +8,9 @@ from scripted import ScriptedModel, say
 from harness import __version__
 from harness.cli import main
 from harness.config import Config, load_config
-from harness.evals import Outcome
 from harness.job import Job
 from harness.repo import JobError, commit, ensure_repo, git, last_commit
+from harness.results import Outcome
 from harness.trace import read_trace
 from harness.versions import code_version, diff, load_version, version_in_use, version_names
 
