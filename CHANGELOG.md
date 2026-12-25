@@ -1,5 +1,52 @@
 # Changelog
 
+## [1.7.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.6.0...v1.7.0) (2026-12-25)
+
+
+### Features
+
+* a judge grades research answers against a reference ([#227](https://github.com/FarukValjevac/Harness-Lab/issues/227)) ([1483d6d](https://github.com/FarukValjevac/Harness-Lab/commit/1483d6d9284522dc8fa498c1eef8a93df3d06982))
+* a second model can screen what the agent reads ([#218](https://github.com/FarukValjevac/Harness-Lab/issues/218)) ([7868408](https://github.com/FarukValjevac/Harness-Lab/commit/7868408e01220faf62748ce894bdca03f313f20c))
+* add rounds of improvement that wait for approval ([#232](https://github.com/FarukValjevac/Harness-Lab/issues/232)) ([c806dfb](https://github.com/FarukValjevac/Harness-Lab/commit/c806dfbbb37027966f3069bb4e3d3dc03e48b3e1))
+* add the improver and its tools ([#231](https://github.com/FarukValjevac/Harness-Lab/issues/231)) ([6be2cba](https://github.com/FarukValjevac/Harness-Lab/commit/6be2cba438f7e8e5bb3719d34ec4325778ac745e))
+* admit only hard tasks that a bare model mostly fails ([#226](https://github.com/FarukValjevac/Harness-Lab/issues/226)) ([8d6b4f5](https://github.com/FarukValjevac/Harness-Lab/commit/8d6b4f5bfb42c1a11a4a0dd0fbc66807eff34978))
+* cap the dollars per feature, and every harness part as middleware ([#206](https://github.com/FarukValjevac/Harness-Lab/issues/206)) ([1cdfad1](https://github.com/FarukValjevac/Harness-Lab/commit/1cdfad132b85902cbac4a61ea25abff5555b288d))
+* choose the harness parts as a list ([#207](https://github.com/FarukValjevac/Harness-Lab/issues/207)) ([076254e](https://github.com/FarukValjevac/Harness-Lab/commit/076254e97922a76cbeb9b78d9d5fc9ebc084107c))
+* decide in code whether a new version is kept ([#230](https://github.com/FarukValjevac/Harness-Lab/issues/230)) ([f36c2f1](https://github.com/FarukValjevac/Harness-Lab/commit/f36c2f17c360f7b7c054a1c05fbb6b45572e559d))
+* harness ping checks every configured role ([#204](https://github.com/FarukValjevac/Harness-Lab/issues/204)) ([7eb2aef](https://github.com/FarukValjevac/Harness-Lab/commit/7eb2aef714dba1ff1c5c2f45b74b621214c4e5ef))
+* keep a round within its spending limit ([#233](https://github.com/FarukValjevac/Harness-Lab/issues/233)) ([bfd8de7](https://github.com/FarukValjevac/Harness-Lab/commit/bfd8de728e22864d9c668b142b6ea9a015c92c19))
+* keep harness versions as files and name them in results ([#223](https://github.com/FarukValjevac/Harness-Lab/issues/223)) ([d115130](https://github.com/FarukValjevac/Harness-Lab/commit/d115130ffbfbcd6da36631a6ef5d21ffc8838e42))
+* let a model write candidate hard tasks ([#221](https://github.com/FarukValjevac/Harness-Lab/issues/221)) ([25f1091](https://github.com/FarukValjevac/Harness-Lab/commit/25f1091f9ce5b9a927442bb35012f5bc5034107b))
+* let a round change the harness's own code ([#235](https://github.com/FarukValjevac/Harness-Lab/issues/235)) ([3df4bc7](https://github.com/FarukValjevac/Harness-Lab/commit/3df4bc7ef0d7f0c79a2094d2ee31c02da60ddf91))
+* record tokens and dollars for every model call ([#203](https://github.com/FarukValjevac/Harness-Lab/issues/203)) ([6b8f669](https://github.com/FarukValjevac/Harness-Lab/commit/6b8f6696d713b979d2d5331a1ae9f77ed070efde))
+* refuse proposals that touch the fence ([#229](https://github.com/FarukValjevac/Harness-Lab/issues/229)) ([5d67409](https://github.com/FarukValjevac/Harness-Lab/commit/5d67409aeb8c1becb0a782214c3d332a80b45836))
+* resume a stopped job from its last finished step ([#219](https://github.com/FarukValjevac/Harness-Lab/issues/219)) ([459f79e](https://github.com/FarukValjevac/Harness-Lab/commit/459f79e52f637a481f496ca495f38d8af95c0494))
+* run a job as a graph, with a second attempt per feature ([#209](https://github.com/FarukValjevac/Harness-Lab/issues/209)) ([adfc671](https://github.com/FarukValjevac/Harness-Lab/commit/adfc6716811357a869952d213e5e5984d3f648da))
+* run Claude models with their own settings and prices ([#212](https://github.com/FarukValjevac/Harness-Lab/issues/212)) ([a907dbc](https://github.com/FarukValjevac/Harness-Lab/commit/a907dbcde9ecd2dc53b45191250e49705ebfc830))
+* run eval tasks on several workers at once ([#220](https://github.com/FarukValjevac/Harness-Lab/issues/220)) ([739f966](https://github.com/FarukValjevac/Harness-Lab/commit/739f96682c923f7de4a8ef539cb739955a031545))
+* run one split of the hard tasks ([#224](https://github.com/FarukValjevac/Harness-Lab/issues/224)) ([1cd73d6](https://github.com/FarukValjevac/Harness-Lab/commit/1cd73d6a34f038a2fb79520171ce4563aec02bda))
+* run the agent on LangChain's create_agent ([#200](https://github.com/FarukValjevac/Harness-Lab/issues/200)) ([330b3dc](https://github.com/FarukValjevac/Harness-Lab/commit/330b3dc114ca4f9568981460f860cef54c475d53))
+* send finished traces to Langfuse when its keys are set ([#228](https://github.com/FarukValjevac/Harness-Lab/issues/228)) ([6dafdb1](https://github.com/FarukValjevac/Harness-Lab/commit/6dafdb1e0e22f1f00fc0be2cdd70fde848defaf0))
+* show cost, time, finished share and noise in eval results ([#225](https://github.com/FarukValjevac/Harness-Lab/issues/225)) ([7d9faee](https://github.com/FarukValjevac/Harness-Lab/commit/7d9faee2534d48277962118105c80b8fb9524148))
+* show the history of rounds ([#234](https://github.com/FarukValjevac/Harness-Lab/issues/234)) ([c7eff00](https://github.com/FarukValjevac/Harness-Lab/commit/c7eff00b8a11d07923233a0c40fae7a1ec4c4ba8))
+* study what each part adds under several worker models ([#236](https://github.com/FarukValjevac/Harness-Lab/issues/236)) ([39eaa77](https://github.com/FarukValjevac/Harness-Lab/commit/39eaa775d912bb4645aa583f27fce2cc98f78f88))
+* the hard practice project, Lumen Collective ([#208](https://github.com/FarukValjevac/Harness-Lab/issues/208)) ([c7fdbeb](https://github.com/FarukValjevac/Harness-Lab/commit/c7fdbeb21c81022ee9c2270df4db4ee65d01769f))
+
+
+### Bug Fixes
+
+* files from the sandbox belong to the user on Linux ([#217](https://github.com/FarukValjevac/Harness-Lab/issues/217)) ([f654e57](https://github.com/FarukValjevac/Harness-Lab/commit/f654e5721078ac90bb6fb1ea67c12af4a925f819))
+
+
+### Documentation
+
+* describe v2 for contributors and coding agents ([#237](https://github.com/FarukValjevac/Harness-Lab/issues/237)) ([89dd6dd](https://github.com/FarukValjevac/Harness-Lab/commit/89dd6dd16d3d6489ba507509a1fed4d7f7a44585))
+* keep the results overview to the published runs ([#215](https://github.com/FarukValjevac/Harness-Lab/issues/215)) ([5066b9a](https://github.com/FarukValjevac/Harness-Lab/commit/5066b9a9246e82f443d75c98150ff5e321b8f06b))
+* mark the README's results as work in progress ([#213](https://github.com/FarukValjevac/Harness-Lab/issues/213)) ([97acf83](https://github.com/FarukValjevac/Harness-Lab/commit/97acf8306d8e07872946a85aa5ba382f566f8ad2))
+* results of the ablations with v2's agent loop ([#222](https://github.com/FarukValjevac/Harness-Lab/issues/222)) ([adb2df3](https://github.com/FarukValjevac/Harness-Lab/commit/adb2df3b6c28fab44c2b0e4cc5c872e7158d359d))
+* results of v2's agent loop on all 12 tasks ([#210](https://github.com/FarukValjevac/Harness-Lab/issues/210)) ([3841828](https://github.com/FarukValjevac/Harness-Lab/commit/3841828d8706f7adc1d4825350016f6f612fbefd))
+* say that later runs don't confirm the first result yet ([#216](https://github.com/FarukValjevac/Harness-Lab/issues/216)) ([a44770d](https://github.com/FarukValjevac/Harness-Lab/commit/a44770d872566e8658430d85dd8c5d98d6f6b0bc))
+
 ## [1.6.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.5.1...v1.6.0) (2026-12-24)
 
 
