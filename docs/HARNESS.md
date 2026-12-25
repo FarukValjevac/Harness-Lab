@@ -52,8 +52,9 @@ flowchart LR
 
 - **`work`** gives the feature to a fresh worker: a new session that sees the task, the notes and the recent commits.
 - **`finish`** commits the work and then marks the feature passed.
-- **`fail`** discards the changes and counts the attempt. A feature gets `max_attempts` (2 by default) and is then left
-  for a person, while the job goes on with the next one. One that used up `max_dollars` gets no second attempt.
+- **`fail`** discards the changes, counts the attempt and notes why it failed for the next one. A feature gets
+  `max_attempts` (2 by default) and is then left for a person, while the job goes on with the next one. One that used
+  up `max_dollars` gets no second attempt, however it ended.
 - **Discarding** puts the workspace back to its last commit. Files that the committed `.gitignore` or your own git
   settings ignore stay, so the next attempt finds, for example, the caches of the last one. So does everything git
   ignored when the job started or at the last commit. Add no files of your own while a job is open: they may be

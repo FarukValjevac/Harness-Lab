@@ -4,6 +4,7 @@ The agent never touches the record, a feature list and notes (see `PROTECTED` in
 harness marks a feature as passed, and only after its checks pass, so a session can't talk its way to "done".
 """
 
+import re
 import traceback
 from collections.abc import Callable
 from contextvars import Context
@@ -21,6 +22,7 @@ from pydantic import BaseModel, TypeAdapter
 from harness.agent import CRASH, Emit, RunResult, run_session
 from harness.config import Config
 from harness.cost import Spending
+from harness.parts.budget import Budget
 from harness.parts.check_gate import CHECKS_FAILED
 from harness.parts.tools import SandboxError
 from harness.repo import (
@@ -64,6 +66,8 @@ class Feature(TaskSpec):
 
 
 FEATURES = TypeAdapter(list[Feature])
+NOTE_START = re.compile(r"\n## (?=\d{4}-\d\d-\d\d \d\d:\d\d · )")
+"""A note may quote reports with headings of their own."""
 PAUSES = {"rate_limited": "rate limit", "unavailable": "model not available"}
 """The endings of a session that no feature causes: the job stops, and no attempt is counted."""
 
@@ -136,7 +140,7 @@ class Job:
     def recent_notes(self, count: int = 3) -> str:
         if not self.progress_file.is_file():
             return ""
-        entries = self.progress_file.read_text().split("\n## ")[1:]
+        entries = NOTE_START.split(self.progress_file.read_text())[1:]
         return "\n\n".join(f"## {e.strip()}" for e in entries[-count:])
 
 
@@ -168,6 +172,16 @@ def save_research(job: Job, feature: TaskSpec, answer: str) -> None:
     path = Workspace(job.root).resolve(f"research/{feature.id}.md")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"# {feature.goal}\n\n{answer.strip()}\n")
+
+
+def handover(why: str, feedback: str, *, discarded: bool) -> str:
+    """The facts for the next session, whatever the worker says about its work."""
+    facts = f"Harness: this feature is NOT done yet; {why}."
+    if feedback:
+        facts += f" Last time the work was sent back because:\n{feedback[:600]}"
+    if discarded:
+        facts += "\nThe unfinished changes were discarded: start again from clean code."
+    return facts
 
 
 class JobState(TypedDict, total=False):
@@ -239,12 +253,10 @@ class Steps:
     def hand_off(self, state: JobState) -> JobState:
         """The next session starts from the handoff note."""
         resets, feedback = state["resets"] + 1, state["last_feedback"]
-        facts = "Harness: this feature is NOT done yet; the checks have not passed."
-        if feedback:
-            facts += f" Last time the work was sent back because:\n{feedback[:600]}"
-        if feedback.startswith(CHECKS_FAILED):
+        broken = feedback.startswith(CHECKS_FAILED)
+        if broken:
             discard_changes(self.job.root)  # don't hand broken code to the next session
-            facts += "\nThe unfinished changes broke the checks and were discarded: start again from clean code."
+        facts = handover("the checks have not passed", feedback, discarded=broken)
         self.job.note(
             state["feature"],
             f"handoff after a context reset ({resets}/{self.config.harness.max_resets})",
@@ -266,10 +278,12 @@ class Steps:
         """Counts the attempt once the workspace is clean. Running it again changes nothing."""
         discard_changes(self.job.root)
         failure = " ".join(f"{state['status']}: {state['reason']}".split())[:500]
+        budget = Budget(max_dollars=self.config.harness.max_dollars, spent=lambda: state["dollars"])
         # without dollars, another attempt would end before its first call
-        last = state["attempt"] >= self.config.harness.max_attempts or state["status"] == "max_dollars"
+        last = state["attempt"] >= self.config.harness.max_attempts or budget.out_of_dollars() is not None
         if self.job.mark_failed(state["feature"], state["attempt"], failure, left_for_person=last):
-            self.job.note(state["feature"], f"stopped ({failure})", state["answer"])
+            facts = handover("this attempt failed", state["last_feedback"], discarded=True)
+            self.job.note(state["feature"], f"stopped ({failure})", f"{state['answer']}\n\n{facts}")
 
     def pause(self, state: JobState) -> None:
         """Not the agent's fault: no attempt is counted."""

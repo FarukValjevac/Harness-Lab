@@ -16,6 +16,7 @@ from scripted import ScriptedModel, call, say, used
 
 from harness.agent import RunResult, run_session
 from harness.config import Config, HarnessConfig, SandboxConfig
+from harness.cost import Spending
 from harness.job import Feature, Job, JobState, Steps, memory_context, run_job
 from harness.models import RateLimited, Unavailable
 from harness.parts.check_gate import CHECKS_FAILED
@@ -207,6 +208,34 @@ def test_an_unavailable_reviewer_stops_the_job_without_counting_an_attempt(job: 
     assert summary.paused == "cannot reach the server" and job.features()[0].attempts == 0
 
 
+@pytest.mark.parametrize("memory_of", ["fail", "hand_off"])
+def test_the_next_session_reads_why_the_last_one_failed(job: Job, memory_of: str) -> None:
+    feedback = f"{CHECKS_FAILED}\n\n## ruff failed\nF821\n\n## mypy failed\none.py:1\n\n## pytest failed\nassert 2 == 3"
+    status: Any = "max_steps" if memory_of == "fail" else "reset"
+    first = RunResult(status, "All done!", reason="step limit of 3 reached", last_feedback=feedback)
+    workers = Workers(job, first, DONE, DONE)
+    run_job(job, CONFIG, ScriptedModel([]), session=workers)
+    context = workers.contexts[1]
+    assert "this feature is NOT done yet" in context and "assert 2 == 3" in context and "were discarded" in context
+    assert ("step limit of 3 reached" in context) == (memory_of == "fail")
+
+
+@pytest.mark.parametrize("spent", [1.0, None], ids=["used up", "unknown"])
+def test_a_crash_without_dollars_left_keeps_its_reason_and_gets_no_second_attempt(
+    job: Job, spent: float | None
+) -> None:
+    def session(feature: TaskSpec, *args: Any, spending: Spending, **kwargs: Any) -> RunResult:
+        if feature.id == "two":
+            return DONE
+        spending.dollars = spent
+        raise RuntimeError("a bug")
+
+    config = CONFIG.model_copy(update={"harness": CONFIG.harness.model_copy(update={"max_dollars": 1.0})})
+    summary = run_job(job, config, ScriptedModel([]), session=session)
+    assert summary.left_for_person == {"one": "crash: RuntimeError: a bug"} and summary.passed == ["two"]
+    assert job.features()[0].attempts == 1
+
+
 def test_a_job_from_before_attempts_were_limited_resumes(job: Job) -> None:
     old = [f.model_dump(exclude={"left_for_person", "failure"}) for f in job.features()]
     old[0]["attempts"] = 1
@@ -273,6 +302,7 @@ def test_a_step_that_runs_again_changes_nothing(job: Job, step: str) -> None:
     steps = Steps(job, CONFIG, Workers(job), lambda *_: None)
     (job.root / "one.py").write_text("x = 1\n")
     state: JobState = {"feature": "one", "attempt": 1, "status": "max_steps", "reason": "step limit", "answer": "Hi"}
+    state |= {"last_feedback": "", "dollars": 0.0}
     getattr(steps, step)(state)
     before = log(job), job.features_file.read_text(), job.progress_file.read_text()
     getattr(steps, step)(state)
