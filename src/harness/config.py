@@ -277,7 +277,11 @@ ENV_OVERRIDES = {
 def load_config(path: Path | None = None, env: Mapping[str, str] = os.environ) -> Config:
     """Read `harness.toml` (if present), then apply the `HARNESS_*` environment overrides to the worker."""
     path = path or CONFIG_FILE
-    data: dict[str, Any] = tomllib.loads(path.read_text()) if path.exists() else {}
+    return parse_config(path.read_text() if path.exists() else "", env)
+
+
+def parse_config(text: str, env: Mapping[str, str]) -> Config:
+    data: dict[str, Any] = tomllib.loads(text)
     models: dict[str, Any] = dict(data.get("models") or {})
     worker = {**models.get("worker", {}), **{field: env[var] for var, field in ENV_OVERRIDES.items() if env.get(var)}}
     return Config.model_validate({**data, "models": {**models, "worker": worker}})

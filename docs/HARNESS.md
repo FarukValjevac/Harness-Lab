@@ -185,6 +185,26 @@ A version is a folder in [`versions/`](../versions):
 `harness versions v001 v002` shows what changed between two. [`recipes/`](../recipes) holds how an improver finds the
 next one; `r001.md` is based on what `harness lessons` does and says where it differs.
 
+### Rounds of improvement
+
+`harness improve` works on one round, in the checkout of harness-lab:
+
+1. It measures the version in use: the tasks in the split `eval` once and those in `held-out` twice. Runs from before
+   count when settings, rules, tasks and code are the same.
+2. The `improver` model studies the scores and the failed `eval` runs. From the held-out tasks it gets averages only.
+3. It proposes a new `harness.toml` or `AGENTS.md`. A proposal that touches the fence goes back to it at once. Any other
+   is shown to you as a diff, and nothing happens until you answer: `harness improve --approve`, or
+   `harness improve --reject "<reason>"`, which hands your reason to the improver.
+4. The approved version is measured the same way, and [a rule in code](../src/harness/improve.py) keeps it or rolls it
+   back by the limits in [`improve.toml`](../improve.toml). A version that is kept is written to `versions/`, and becomes
+   the `harness.toml` and the hard project's `AGENTS.md` in use.
+5. The improver proposes a better recipe, which you approve or reject the same way. The next round follows it.
+
+A round survives a restart: `harness improve` goes on where it was, and `--status` says where that is. `--stop` ends it;
+a version without a verdict then changes nothing. Every round leaves a record in `results/rounds/`: what was tried and
+why, the verdict, who decided what, and averages of the held-out tasks. A round uses the settings in the files alone, not
+the `HARNESS_*` variables, because the files are what it changes. `--study tiny` gives the improver fewer tasks to study.
+
 Every results file and the first event of every trace name the harness version and, for each role, the provider, model
 and endpoint. Of a `base_url` they name only the scheme, host and port, because the rest can hold a password or a key.
 The version is the git commit of harness-lab, with `+ uncommitted changes` if there are any outside `results/`, or

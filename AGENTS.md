@@ -49,7 +49,10 @@ Read these before you plan or change anything; open the others when the work tou
 - `src/harness/fence.py`: reads `improve.toml` and refuses a proposal that touches the fence or changes a setting that
   it may not change.
 - `src/harness/improver.py`: the model that proposes better versions and recipes: its goal, its tools and all it may read.
-- `src/harness/improve.py`: the rule that keeps a new version or rolls it back, from the runs on the held-out tasks.
+- `src/harness/improve.py`: a round of improvement as a LangGraph graph that stops at every proposal until a person
+  decides, and the rule that keeps a new version or rolls it back, from the runs on the held-out tasks.
+- `src/harness/rounds.py`: what rounds keep on disk: new versions and recipes, measurements in `runs/improve/` and a
+  record of every round in `results/rounds/`.
 - `src/harness/config.py`, `models.py`, `clients.py`, `cost.py`, `cli.py`: settings from `harness.toml` and env,
   a chat model per role, the providers' clients, what each call cost, commands.
 - `practice/easy/`: the eval suite, v1's tasks: `workspace/` project, `tasks/`, hidden `graders/`, reference

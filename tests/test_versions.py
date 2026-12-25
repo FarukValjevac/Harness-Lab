@@ -38,11 +38,11 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-def test_version_1_is_todays_configuration() -> None:
-    first = load_version("v001")
-    assert first.config == TODAY
-    assert first.rules == (HARD / "AGENTS.md").read_text()
-    assert version_in_use(TODAY, HARD) == f"v001 at {code_version()}"
+def test_the_newest_version_is_todays_configuration() -> None:
+    newest = load_version(version_names()[-1])
+    assert newest.config == TODAY
+    assert newest.rules == (HARD / "AGENTS.md").read_text()
+    assert version_in_use(TODAY, HARD) == f"{newest.name} at {code_version()}"
 
 
 def test_every_version_after_the_first_says_who_approved_it() -> None:
