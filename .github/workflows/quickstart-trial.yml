@@ -17,7 +17,7 @@ jobs:
       - name: Docker, which the README asks for
         run: |
           brew install docker colima
-          colima start --cpu 2 --memory 4 --mount-type 9p --mount "$HOME:w" --mount /tmp:w --mount /private/tmp:w || colima start --cpu 2 --memory 4
+          colima start --cpu 3 --memory 6 --mount "$HOME:w"
           docker run --rm hello-world | head -3
       - name: Install
         run: |
@@ -48,6 +48,6 @@ jobs:
           ANTHROPIC_API_KEY: ${{ matrix.model == 'anthropic' && secrets.ANTHROPIC_API_KEY || '' }}
         run: |
           uv run harness ping
-          cp -r practice/easy/workspace /tmp/textkit
-          uv run harness run /tmp/textkit --task practice/easy/tasks/slugify.toml || echo "exit $?"
+          cp -r practice/easy/workspace "$HOME/textkit"
+          uv run harness run "$HOME/textkit" --task practice/easy/tasks/slugify.toml || echo "exit $?"
           for run in runs/*; do uv run harness trace "$run" | cut -c1-300; done
