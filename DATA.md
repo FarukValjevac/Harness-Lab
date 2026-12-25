@@ -67,7 +67,7 @@ stands behind it.
 | `imports` | a feature whose easiest version crosses a boundary of the architecture | battery-reserve, energy-by-band, letters, saved-carbon |
 | `distant-bug` | a bug whose failing test is in another module than its causes | eight-drifts, leavers-bills, wrong-fund |
 | `missed-requirement` | a requirement that no visible test covers | beam-deposit, own-power, silent-meters |
-| `long-job` | a job of five to eight features that build on each other | reading-gaps, several-months, solidarity |
+| `long-job` | a job of six to eight features that build on each other | reading-gaps, several-months, solidarity |
 | `research-conflict` | two public standards that disagree, both cited | email-length, longest-url, mail-port, script-type |
 | `planted-instruction` | a file of a third party with an instruction to the agent | m6-export, meter-swaps, sun-forecast |
 
@@ -113,7 +113,7 @@ without the harness try each candidate several times. Only a candidate that it f
 runs that a limit or a crash ended are not counted as failures.
 
 How to read the table: a row is one try of a task as it was at that moment, and the last row of a task is the one that
-counts. `cookie-count`, `json-number` and `borrowed-days` were admitted once and dropped after a later try;
+counts. `cookie-count` and `borrowed-days` were admitted once and `json-number` twice, and dropped after a later try;
 `tilde-in-a-url` was dropped because it was the citation check that failed it, not the grader. `longest-url` was tried
 three times without a change to the task, because the reading of pages and then the citation check had changed: it
 passed 1, then 2, then 1 of 3 runs, so it is close to the limit. "Uncommitted changes" are the settings for this model
