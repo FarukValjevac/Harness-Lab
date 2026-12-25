@@ -79,6 +79,8 @@ cache and more for writing it, so there the table gives an estimate and the prov
   done. No handoff note is asked for once the limit is reached.
 - **A call of unknown cost stops the feature too,** before the worker's next call: a limit cannot be kept without
   knowing the costs. Add the model to `[prices]` first. A call that fails brings no reply and so no cost to count.
+- **With your own provider key on OpenRouter** the cost it reports may be only its fee (see above). The limit then
+  counts too little: set a limit at that provider as well.
 
 ## Context window
 
