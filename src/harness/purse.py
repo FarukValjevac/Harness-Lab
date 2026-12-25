@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import get_args
 
-from harness.config import Config, Role
+from harness.config import Config, Price, Role
 from harness.fence import Round
 from harness.results import Outcome
-from harness.rounds import CONFIGURATION, Lab, Measured, RoundError, is_json, measured, session_models
+from harness.rounds import CONFIGURATION, SESSION_ROLES, Lab, Measured, RoundError, is_json, measured, session_models
 
 REPORTS_COST = {"ollama", "openrouter"}
 """Providers whose calls are free, or that say what each one cost."""
@@ -102,16 +102,23 @@ class Purse:
 
 def at_new_prices(outcome: Outcome, models: dict[str, str], config: Config) -> float | None:
     """What a run that was made with `models` would at most have cost with those of the configuration."""
-    new = session_models(config)
+    new, used = session_models(config), [config.model(role) for role in SESSION_ROLES]
     if models == new:
         return outcome.dollars
     ratios = [price_ratio(config, models[role], new[role]) for role in new]
     if outcome.dollars and None not in ratios:
         return outcome.dollars * max(ratio for ratio in ratios if ratio is not None)
-    prices = [config.prices[model] for model in new.values() if model in config.prices]
-    if len(prices) < len(new) or outcome.tokens is None:
+    free = Price(input=0, output=0)
+    prices = [config.prices.get(role.model, free if role.provider == "ollama" else None) for role in used]
+    if None in prices or outcome.tokens is None:
         return None
-    return outcome.tokens * max(max(price.input, price.output) for price in prices) / 1_000_000
+    return outcome.tokens * max(max(token_prices(price)) for price in prices if price) / 1_000_000
+
+
+def token_prices(price: Price) -> tuple[float, float, float, float]:
+    """Of an input token, an output token, and one read from or written to the cache."""
+    read, write = price.cache_read, price.cache_write
+    return price.input, price.output, price.input if read is None else read, price.input if write is None else write
 
 
 def price_ratio(config: Config, old: str, new: str) -> float | None:
@@ -119,9 +126,9 @@ def price_ratio(config: Config, old: str, new: str) -> float | None:
     if old == new:
         return 1.0
     before, now = config.prices.get(old), config.prices.get(new)
-    if not before or not now or not before.input or not before.output:
+    if not before or not now or not all(token_prices(before)):
         return None
-    return max(now.input / before.input, now.output / before.output)
+    return max(after / was for was, after in zip(token_prices(before), token_prices(now), strict=True))
 
 
 def unpriced(config: Config) -> list[str]:

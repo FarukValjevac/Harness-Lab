@@ -1,4 +1,5 @@
 import json
+from contextlib import nullcontext
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,11 +113,35 @@ def test_an_estimate_counts_a_dearer_reviewer(lab: Lab) -> None:
     assert Purse(lab, DOLLARS).estimate(new, 1) == pytest.approx(15 * 0.02)
 
 
+def test_an_estimate_counts_a_paid_reviewer_of_a_free_worker(lab: Lab) -> None:
+    ran(lab, "a", 0.0, tokens=500_000)
+    text = '[models.reviewer]\nprovider = "anthropic"\nmodel = "big"\n[prices.big]\ninput = 15\noutput = 75\n'
+    assert Purse(lab, DOLLARS).estimate(config("small", text), 1) == pytest.approx(37.5)
+
+
+def test_an_estimate_counts_that_a_model_has_no_cheaper_cache(lab: Lab) -> None:
+    ran(lab, "a", 0.01)
+    text = "[prices.small]\ninput = 1\noutput = 5\ncache_read = 0.1\n[prices.big]\ninput = 1\noutput = 5\n"
+    assert Purse(lab, DOLLARS).estimate(config("big", text), 1) == pytest.approx(0.1)
+
+
 def test_the_minutes_of_a_run_include_its_grading(lab: Lab) -> None:
     trace = lab.runs / "trace.jsonl"
     trace.parent.mkdir(parents=True)
     trace.write_text('{"event": "model", "elapsed_s": 30}\n{"event": "judge", "elapsed_s": 150, "call": {"cost": 0}}')
     assert cost(trace, 90) == (Cost(0, 1.5), Cost(0, 1.0))
+    ran(lab, "a", 0.1, minutes=1)
+    [file] = lab.runs.glob("measured/*/*/outcomes.jsonl")
+    file.write_text(file.read_text().replace('"seconds": 60', '"seconds": 75'))
+    assert spent(lab)["evaluations"].minutes == 1.25
+
+
+def test_an_event_after_one_that_was_cut_short_counts(lab: Lab) -> None:
+    trace = lab.round_folder() / "trace.jsonl"
+    trace.parent.mkdir(parents=True)
+    trace.write_text('{"event": "model", "elapsed_s": 0, "call": {"co')
+    Tracer(lab.round_folder()).emit("model", {"call": {"cost": 2.0}, "seconds": 0})
+    assert spent(lab)["improver"].dollars == 2.0
 
 
 def test_a_trace_line_cut_short_does_not_stop_anything(lab: Lab) -> None:
@@ -146,7 +171,7 @@ def test_a_baseline_that_does_not_fit_ends_the_round(lab: Lab) -> None:
     bench = FakeBench()
     bench.missing = lambda *_: 1  # type: ignore[method-assign]
     found = go_on(steps(lab, CHANGE, bench=bench))
-    assert found.state["ended"].startswith("stopped: the version in use could not be measured: 2 runs would cost")
+    assert found.state["ended"].startswith("stopped: the version in use could not be measured")
     assert not bench.measured
 
 
@@ -178,10 +203,13 @@ def test_a_version_that_the_round_cannot_afford_is_rolled_back(lab: Lab) -> None
     found = approve(round)
     assert found.state["verdict"] == {
         "kept": False,
-        "reasons": ["it could not be measured: 10 runs would cost about $5.00, and the round has $4.50 left"],
+        "reasons": ["it could not be measured within the round's limit"],
     }
     assert found.waiting and found.waiting["what"] == "a new recipe"
     assert not any("v002" in name for name in bench.measured)
+    trace = (lab.round_folder() / "trace.jsonl").read_text()
+    assert "10 runs would cost about $5.00, and the round has $4.50 left" in trace
+    assert "$5.00" not in str(sent(round)[-1])  # it may be the cost of a held-out task
     assert lab.rules.read_text() == before and lab.newest_version() == "v001"
     approve(round)
     record = json.loads((lab.records / "r001.json").read_text())
@@ -201,6 +229,10 @@ def test_a_round_ends_when_its_limit_is_used_up(lab: Lab) -> None:
 
 def test_the_improver_knows_what_is_left(lab: Lab) -> None:
     ran(lab, "a", 0.5, model="harness-coder")
+    held_out = lab.runs / "measured/harness-coder/held-out-1"
+    held_out.mkdir()
+    dearer = (held_out.parent / "eval-1/outcomes.jsonl").read_text().replace('"dollars": 0.5', '"dollars": 0.7')
+    (held_out / "outcomes.jsonl").write_text(dearer)
     round = steps(lab, call("read_results", about="scores"), CHANGE)
     go_on(round)
     assert "Left of the round's limit: $4.50. Measuring a new version: about $1.50" in str(sent(round)[1])
@@ -251,6 +283,24 @@ def test_a_limit_used_up_by_the_last_run_loses_nothing(lab: Lab) -> None:
     settings = parse_config(DEAR, env={})
     bench = Bench(lab, "r001", lambda _: {"model": ScriptedModel([used(say("done"), 2, 1)])})
     assert len(bench.measure("v001", settings, "", "eval", 1, Purse(lab, DOLLARS).check)) == 1
+
+
+def test_status_and_stop_need_no_limit(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    """As after an update that wants more paths in the fence."""
+    round = steps(lab, CHANGE)
+    go_on(round)
+    monkeypatch.setattr("harness.fence.MINIMUM", ("a-new-path",))
+    assert status(round)
+    stop(round)
+
+
+@pytest.mark.parametrize(("workers", "stopped"), [(1, True), (2, False)])
+def test_the_limit_is_checked_only_when_another_run_would_start(lab: Lab, workers: int, stopped: bool) -> None:
+    """With two workers the second run is at work already when the first ends."""
+    (lab.suite.root / "splits.toml").write_text('eval = ["chunk", "secret"]\nheld-out = []\ntiny = []\n')
+    bench = Bench(lab, "r001", lambda _: {"model": ScriptedModel([used(say("done"), 2, 1)] * 2)}, workers)
+    with pytest.raises(TooExpensive) if stopped else nullcontext():
+        assert len(bench.measure("v001", parse_config(DEAR, env={}), "", "eval", 1, Purse(lab, DOLLARS).check)) == 2
 
 
 def test_a_trace_without_calls_costs_nothing(tmp_path: Path) -> None:

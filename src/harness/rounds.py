@@ -27,6 +27,7 @@ from harness.tools.files import Workspace
 from harness.trace import read_trace, redact, run_meta, secret_values
 from harness.versions import CHECKOUT, code_version
 
+SESSION_ROLES: tuple[Role, ...] = ("worker", "reviewer", "screener")
 CONFIGURATION = "version"
 """What an eval in a round calls its only configuration."""
 TRIES = 2
@@ -298,8 +299,7 @@ class Bench:
 
 def session_models(config: Config) -> dict[str, str]:
     """The model of each role that works on a task."""
-    roles: tuple[Role, ...] = ("worker", "reviewer", "screener")
-    return {role: config.model(role).model for role in roles}
+    return {role: config.model(role).model for role in SESSION_ROLES}
 
 
 def measured(folder: Path) -> list[Measured]:
