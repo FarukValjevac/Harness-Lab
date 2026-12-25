@@ -1,0 +1,20 @@
+facts = [
+  ["3696"],
+  ["5321"],
+  ["320"],
+  ["256"],
+  ["254"],
+  ["erratum", "errata"],
+]
+reference = '''
+RFC 3696 adds up the two parts of an address, 64 octets before the "@" and 255 after it, and arrives at "a total limit of 320 characters" [1].
+
+RFC 5321 does not limit the address itself but the path it is sent in: "The maximum total length of a reverse-path or forward-path is 256 octets" including the punctuation [2]. Two of these octets are the angle brackets, so 254 are left for the address.
+
+The two disagree: 320 characters against 254. The smaller number holds, because a longer address does not fit into the commands of SMTP; a verified erratum to RFC 3696 corrects its limit to 254 for this reason [3].
+
+Sources:
+[1] https://www.rfc-editor.org/rfc/rfc3696.txt
+[2] https://www.rfc-editor.org/rfc/rfc5321.txt
+[3] https://www.rfc-editor.org/errata/eid1690
+'''

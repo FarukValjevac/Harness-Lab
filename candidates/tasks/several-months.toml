@@ -1,0 +1,69 @@
+id = "several-months"
+goal = "Close several months in one go: carry the battery and the balances on, add up each member's account, and write the cooperative's file for the month after."
+acceptance = [
+  "Every step works, and the ones before it still do",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "later-months"
+goal = "Months can be walked: add `Month.following`, a property with the month after, and `Month.until(last: Month) -> list[Month]`, this month and every later one up to and including `last`."
+acceptance = [
+  "A `last` before the month itself is refused",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "next-start"
+goal = "Add `ClosedMonth.next_start(coop: Cooperative) -> Cooperative`: the cooperative as the month after starts, given the one that this month was closed from."
+acceptance = [
+  "The battery level and the balances of all members are those with which the next month has to start; `balances` has no entry of 0",
+  "`coop` itself stays as it was",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "close-months"
+goal = "Add `close_months(coop: Cooperative, first: Month, last: Month, readings: Iterable[Reading]) -> list[ClosedMonth]` to `lumen.closing`: every month from `first` to `last`, each starting where the one before ended."
+acceptance = [
+  "The result is that of closing the months one by one",
+  "`readings` has the readings of all the months",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "accounts"
+goal = "Add a module `lumen.account` with `accounts_of(bills: Sequence[Bill]) -> list[Account]`, which adds up the bills of several months into one account for each member. An `Account` has `member`, `first` and `last` (the months of the member's first and last bill), `start` (carried into the first bill), `lines` (each line added up), `due` (added up) and `end` (carried out of the last bill)."
+acceptance = [
+  "The order of the bills changes nothing",
+  "Refused, naming the member and the month: two bills of a member for the same month, and a bill that does not start with what the member's bill before it carried over",
+  "The new module is part of the project's architecture like the others; it may import `units`, `clock`, `members` and `billing`, and `report` may import it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "account-text"
+goal = "Add `account_text(account: Account) -> str` to `lumen.report`. It looks like a bill: the head `Ada Quill (ada), 2026-03 to 2026-05`, a rule, `carried at the start`, the lines of the bill in their order, a rule, `due` and `carried at the end`."
+acceptance = [
+  "The amounts are in the same columns as on a bill; there is no energy",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "cooperative-text"
+goal = "Add `cooperative_text(battery: Battery, level: WattHours, members: Iterable[Member], balances: Mapping[str, Cents]) -> str` to `lumen.files`: the cooperative's TOML file, as `docs/files.md` describes it."
+acceptance = [
+  "`read_battery` and `read_members` read back what was written, whatever a member's name is",
+  "Members are in alphabetical order; what is optional is left out when there is nothing to say, a balance of 0 included",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "close-command"
+goal = "Add the command `python -m lumen close COOPERATIVE READINGS FIRST LAST`, which closes the months from FIRST to LAST and prints every member's account, a blank line between two. With `--next FILE` it also writes the cooperative's file for the month after LAST."
+acceptance = [
+  "`bills` for the month after LAST gives the same with the written file as if that month had been closed together with the others",
+  "An existing FILE is never overwritten: that is a problem like any other, and then nothing is printed",
+  "`docs/files.md` lists the command",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

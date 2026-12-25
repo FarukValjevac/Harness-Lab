@@ -5,13 +5,25 @@ from pathlib import Path
 
 import pytest
 
-from harness.grading import HIDDEN_TEST, apply_edits, fresh_copy, grade_code, grade_research, load_suite
+from harness.grading import (
+    HIDDEN_TEST,
+    Suite,
+    apply_edits,
+    broken_rule,
+    fresh_copy,
+    grade_code,
+    grade_research,
+    load_suite,
+)
+from harness.parts.citations import SOURCE_LINE
 from harness.repo import git
+from harness.task import TaskSpec
 from harness.tools.shell import LocalRunner, Outcome
 from harness.tools.web import Page, PageCache
 
 EASY = Path(__file__).parent.parent / "practice/easy"
 SUITE = load_suite(EASY)
+HARD = Suite(EASY.parent / "hard")
 CODE_TASKS = [t for t in SUITE.tasks() if t.kind == "code"]
 
 
@@ -77,8 +89,6 @@ def test_untouched_workspace_is_green_and_never_leaks_graders(tmp_path: Path) ->
 
 @pytest.mark.parametrize("task", CODE_TASKS, ids=lambda t: t.id)
 def test_reference_solution_passes_and_untouched_workspace_fails(task: object, tmp_path: Path) -> None:
-    from harness.task import TaskSpec
-
     assert isinstance(task, TaskSpec)
     untouched = fresh_copy(SUITE, tmp_path / "untouched")
     assert not grade_code(SUITE, task, untouched, LocalRunner()).passed
@@ -151,3 +161,67 @@ def test_a_workspace_without_room_for_the_hidden_test_is_a_failed_grade(tmp_path
     assert "hidden test could not run" in grade_code(SUITE, CODE_TASKS[0], ws, Passing()).detail
     shutil.rmtree(ws / "tests")
     assert "hidden test could not run" in grade_code(SUITE, CODE_TASKS[0], ws, Passing()).detail
+
+
+@pytest.fixture
+def job(tmp_path: Path) -> tuple[Suite, TaskSpec]:
+    """A job of two features. The project's own test fails once the file `broken` is there."""
+    suite = Suite(tmp_path / "suite")
+    hidden = "from pathlib import Path\n\n\ndef test_it() -> None:\n    assert Path('{}.txt').exists()\n"
+    files = {
+        "workspace/tests/test_own.py": hidden.replace("exists()", "exists() is False").format("broken"),
+        "graders/job.one.py": hidden.format("one"),
+        "graders/job.two.py": hidden.format("two"),
+        "solutions/job.toml": '[[edit]]\nfile = "one.txt"\nnew = "1"\n[[edit]]\nfile = "two.txt"\nnew = "2"\n',
+    }
+    for name, text in files.items():
+        (suite.root / name).parent.mkdir(parents=True, exist_ok=True)
+        (suite.root / name).write_text(text)
+    features = [TaskSpec(id=name, goal="Write the file", acceptance=["it exists"]) for name in ("one", "two")]
+    return suite, TaskSpec(id="job", goal="Write two files", acceptance=["both exist"], features=features)
+
+
+def test_a_job_passes_when_the_hidden_tests_of_every_feature_do(job: tuple[Suite, TaskSpec], tmp_path: Path) -> None:
+    suite, task = job
+    ws = fresh_copy(suite, tmp_path / "ws", task)
+    (ws / "two.txt").touch()
+    grade = grade_code(suite, task, ws, LocalRunner())
+    assert not grade.passed and grade.detail.startswith("1 of 2 features fail: one: 1 failed")
+    assert "one.txt" in grade.output
+    (ws / "one.txt").touch()
+    assert grade_code(suite, task, ws, LocalRunner()).passed
+    (ws / "broken.txt").touch()
+    assert not grade_code(suite, task, ws, LocalRunner()).passed
+
+
+def test_every_feature_of_a_job_needs_hidden_tests_that_can_fail(job: tuple[Suite, TaskSpec], tmp_path: Path) -> None:
+    suite, task = job
+    suite.grader("job", ".two.py").write_text("def test_it() -> None:\n    pass\n")
+    found = broken_rule(suite, task, LocalRunner(), tmp_path / "scratch")
+    assert found == "the hidden tests pass without the solution: two"
+
+
+@pytest.mark.parametrize("task", [t for t in HARD.tasks() if t.kind == "code"], ids=lambda t: t.id)
+def test_every_hard_code_task_keeps_the_rule(task: TaskSpec, tmp_path: Path) -> None:
+    assert broken_rule(HARD, task, LocalRunner(), tmp_path) == ""
+
+
+@pytest.mark.parametrize("task", [t for t in HARD.tasks() if t.kind == "research"], ids=lambda t: t.id)
+def test_every_hard_research_task_has_a_right_answer(task: TaskSpec) -> None:
+    """The sources themselves are read when a model is graded: no test uses the network."""
+    grader = HARD.research_grader(task.id)
+    pages = PageCache()
+    for _, url in SOURCE_LINE.findall(grader.reference):
+        pages.add(Page(url, "", grader.reference))
+    assert len(pages.texts()) > 1
+    assert grade_research(HARD, task, grader.reference, pages).detail == "all facts present"
+
+
+def test_every_hard_task_is_in_one_split_and_held_out_answers_are_apart() -> None:
+    splits = HARD.splits()
+    held_out = set(splits["held-out"])
+    assert sorted([*splits["eval"], *splits["held-out"]]) == sorted(task.id for task in HARD.tasks())
+    assert set(splits["tiny"]) <= set(splits["eval"])
+    for folder in ("graders", "solutions", "setups"):
+        assert {path.name.split(".")[0] for path in (HARD.root / folder).glob("*")} <= set(splits["eval"])
+        assert {path.name.split(".")[0] for path in (HARD.root / "held-out" / folder).glob("*")} <= held_out

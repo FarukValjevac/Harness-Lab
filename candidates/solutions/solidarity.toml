@@ -1,0 +1,774 @@
+[[edit]]
+file = "docs/files.md"
+old = '''
+level_wh = 500          # at the start of the month
+
+[[members]]
+'''
+new = '''
+level_wh = 500          # at the start of the month
+
+[solidarity]            # optional
+pot = 1250              # cents in the pot at the start of the month (R7.13)
+
+[[members]]
+'''
+
+[[edit]]
+file = "docs/files.md"
+old = '''
+left = 2026-08-31       # optional
+'''
+new = '''
+left = 2026-08-31       # optional
+solidarity = 25         # optional: percent for the solidarity pot (R2.10)
+'''
+
+[[edit]]
+file = "docs/files.md"
+old = '''
+| `python -m lumen statement COOPERATIVE READINGS 2026-03` | each line over all bills, the grid's part, the fund's part |
+'''
+new = '''
+| `python -m lumen statement COOPERATIVE READINGS 2026-03` | each line over all bills, the grid's part, the fund's part |
+| `python -m lumen solidarity COOPERATIVE READINGS 2026-03` | who gives to the solidarity pot, who gets how much from it |
+'''
+
+[[edit]]
+file = "docs/rules-2-members.md"
+old = '''
+- **R2.3** "Alphabetical order" in these rules is always the order of the member ids, digits before letters.
+'''
+new = '''
+- **R2.3** "Alphabetical order" in these rules is always the order of the member ids, digits before letters.
+- **R2.10** A roof member can give 0 to 100 percent of the pay for energy given to the pool to the **solidarity pot**
+  (R7.12). A hearth member gives nothing.
+'''
+
+[[edit]]
+file = "docs/rules-7-billing.md"
+old = '''
+- **R7.1** A bill has eight lines in this order: pool taken, battery taken, grid bought, losses, pool given, battery
+  given, grid sold, fee. All eight are there, even when they are 0.
+'''
+new = '''
+- **R7.1** A bill has ten lines in this order: pool taken, battery taken, grid bought, losses, pool given, battery
+  given, grid sold, fee, solidarity, support. All ten are there, even when they are 0.
+'''
+
+[[edit]]
+file = "docs/rules-7-billing.md"
+old = '''
+- **R7.7** The balance is what was carried over from the member's last bill plus the eight lines. A new member starts
+'''
+new = '''
+- **R7.7** The balance is what was carried over from the member's last bill plus the ten lines. A new member starts
+'''
+
+[[edit]]
+file = "docs/rules-7-billing.md"
+old = '''
+- **R7.11** The cooperative passes grid bought plus grid sold on to the grid. All other lines go to the **fund**,
+  which may lose money in a month. So the lines of all bills equal the grid's part plus the fund's, to the cent.
+'''
+new = '''
+- **R7.11** The cooperative passes grid bought plus grid sold on to the grid. Solidarity and support go into and
+  out of the solidarity pot. All other lines go to the **fund**, which may lose money in a month. So the lines of all
+  bills equal the grid's part plus the fund's plus the pot's change, to the cent.
+
+## Solidarity
+
+- **R7.12** The solidarity line is a charge: the member's percentage (R2.10) of the millicents credited on their pool
+  given line, rounded down to whole millicents, then rounded to cents like every line (R7.5, R7.6). It goes to the pot.
+- **R7.13** What is in the pot at the start of a month is given in full to the hearth members with a bill for that
+  month, split by weight (R4.5), the weight being their counted thirds (R2.8). It is their support line, a credit.
+  Without such a member it stays in the pot. What is collected in a month is given out in the next one at the earliest.
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+"""The members' monthly bills: eight lines, rounded once, and the balance (rules 7)."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+
+from lumen.clock import Month
+from lumen.flows import TAKEN, Flow
+from lumen.members import Member, active_in, beam_days, counted_thirds
+from lumen.settlement import SettledInterval
+from lumen.sharing import split_by_weight
+from lumen.tariff import LOSS_PRICE, fee_per_third, price_of
+from lumen.units import Cents, Millicents, WattHours, charge, round_to_cents
+
+COLLECTED_FROM: Cents = 500
+"""A smaller balance is carried over to the next month (R7.8)."""
+
+
+class Line(StrEnum):
+    """The lines of a bill, in the order they are printed (R7.1)."""
+
+    POOL_TAKEN = Flow.POOL_TAKEN.value
+    BATTERY_TAKEN = Flow.BATTERY_TAKEN.value
+    GRID_BOUGHT = Flow.GRID_BOUGHT.value
+    LOSSES = "losses"
+    POOL_GIVEN = Flow.POOL_GIVEN.value
+    BATTERY_GIVEN = Flow.BATTERY_GIVEN.value
+    GRID_SOLD = Flow.GRID_SOLD.value
+    FEE = "fee"
+
+
+@dataclass(frozen=True)
+class Bill:
+    """What one member owes for one month. Charges are positive, credits negative."""
+
+    member: Member
+    month: Month
+    energy: Mapping[Line, WattHours]
+    """The watt-hours behind every line except the fee."""
+    lines: Mapping[Line, Cents]
+    carried_in: Cents
+
+    @property
+    def balance(self) -> Cents:
+        """The carried balance plus the lines (R7.7)."""
+        return self.carried_in + sum(self.lines.values())
+
+    @property
+    def due(self) -> Cents:
+        """What the member pays now, or gets when it is negative (R7.8, R7.9)."""
+        is_final = self.month.is_december or self.member.leaves_in(self.month)
+        return self.balance if is_final or self.balance >= COLLECTED_FROM else 0
+
+    @property
+    def carried_out(self) -> Cents:
+        return self.balance - self.due
+
+
+def bill_month(
+    month: Month,
+    members: list[Member],
+    settled: Sequence[SettledInterval],
+    balances: Mapping[str, Cents],
+) -> list[Bill]:
+    """The bill of every member who was active in the month (R2.7), in alphabetical order."""
+    billed = active_in(members, month)
+    energy = {member.id: dict.fromkeys(_energy_lines(), 0) for member in billed}
+    exact: dict[str, dict[Line, Millicents]] = {
+        member.id: dict.fromkeys(_energy_lines(), 0) for member in billed
+    }
+    for result in settled:
+        for flow in Flow:
+            price = price_of(flow, result.interval)
+            sign = 1 if flow in TAKEN else -1
+            for member_id, flows in result.flows.items():
+                energy[member_id][Line(flow.value)] += flows[flow]
+                exact[member_id][Line(flow.value)] += sign * charge(flows[flow], price)
+
+    lost = sum(result.lost for result in settled)
+    for member_id, part in split_by_weight(
+        lost, {m.id: beam_days(m, month) for m in billed}
+    ).items():
+        energy[member_id][Line.LOSSES] = part
+        exact[member_id][Line.LOSSES] = charge(part, LOSS_PRICE)
+
+    rounded = {
+        line: round_line(billed, {member: lines[line] for member, lines in exact.items()})
+        for line in _energy_lines()
+    }
+    return [
+        Bill(
+            member=member,
+            month=month,
+            energy=energy[member.id],
+            lines={
+                line: _fee(member, month) if line is Line.FEE else rounded[line][member.id]
+                for line in Line
+            },
+            carried_in=balances.get(member.id, 0),
+        )
+        for member in billed
+    ]
+
+
+def _energy_lines() -> list[Line]:
+    return [line for line in Line if line is not Line.FEE]
+
+
+def _fee(member: Member, month: Month) -> Cents:
+    """The fee for the counted thirds of the month (R7.4)."""
+    return fee_per_third(member.kind, member.beams) * counted_thirds(member, month)
+
+
+def round_line(members: Sequence[Member], exact: Mapping[str, Millicents]) -> dict[str, Cents]:
+    """Round one line for every member so that the cents add up to the pool total (R7.5, R7.6)."""
+    cents = {member: round_to_cents(amount) for member, amount in exact.items()}
+    difference = round_to_cents(sum(exact.values())) - sum(cents.values())
+    step = 1 if difference > 0 else -1
+    in_turn = sorted((m for m in members if exact[m.id]), key=lambda m: (-m.beams, m.id))
+    for member in in_turn[: abs(difference)]:
+        cents[member.id] += step
+    return cents
+'''
+new = '''
+"""The members' monthly bills: ten lines, rounded once, and the balance (rules 7)."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+
+from lumen.clock import Month
+from lumen.flows import TAKEN, Flow
+from lumen.members import Kind, Member, active_in, beam_days, counted_thirds
+from lumen.settlement import SettledInterval
+from lumen.sharing import split_by_weight
+from lumen.tariff import LOSS_PRICE, fee_per_third, price_of
+from lumen.units import Cents, Millicents, WattHours, charge, round_to_cents
+
+COLLECTED_FROM: Cents = 500
+"""A smaller balance is carried over to the next month (R7.8)."""
+
+
+class Line(StrEnum):
+    """The lines of a bill, in the order they are printed (R7.1)."""
+
+    POOL_TAKEN = Flow.POOL_TAKEN.value
+    BATTERY_TAKEN = Flow.BATTERY_TAKEN.value
+    GRID_BOUGHT = Flow.GRID_BOUGHT.value
+    LOSSES = "losses"
+    POOL_GIVEN = Flow.POOL_GIVEN.value
+    BATTERY_GIVEN = Flow.BATTERY_GIVEN.value
+    GRID_SOLD = Flow.GRID_SOLD.value
+    FEE = "fee"
+    SOLIDARITY = "solidarity"
+    SUPPORT = "support"
+
+
+WITHOUT_ENERGY = (Line.FEE, Line.SOLIDARITY, Line.SUPPORT)
+
+
+@dataclass(frozen=True)
+class Bill:
+    """What one member owes for one month. Charges are positive, credits negative."""
+
+    member: Member
+    month: Month
+    energy: Mapping[Line, WattHours]
+    """The watt-hours behind every line that has some."""
+    lines: Mapping[Line, Cents]
+    carried_in: Cents
+
+    @property
+    def balance(self) -> Cents:
+        """The carried balance plus the lines (R7.7)."""
+        return self.carried_in + sum(self.lines.values())
+
+    @property
+    def due(self) -> Cents:
+        """What the member pays now, or gets when it is negative (R7.8, R7.9)."""
+        is_final = self.month.is_december or self.member.leaves_in(self.month)
+        return self.balance if is_final or self.balance >= COLLECTED_FROM else 0
+
+    @property
+    def carried_out(self) -> Cents:
+        return self.balance - self.due
+
+
+def bill_month(
+    month: Month,
+    members: list[Member],
+    settled: Sequence[SettledInterval],
+    balances: Mapping[str, Cents],
+    pot: Cents = 0,
+) -> list[Bill]:
+    """The bill of every member who was active in the month (R2.7), in alphabetical order."""
+    billed = active_in(members, month)
+    energy = {member.id: dict.fromkeys(_energy_lines(), 0) for member in billed}
+    exact: dict[str, dict[Line, Millicents]] = {
+        member.id: dict.fromkeys(_energy_lines(), 0) for member in billed
+    }
+    for result in settled:
+        for flow in Flow:
+            price = price_of(flow, result.interval)
+            sign = 1 if flow in TAKEN else -1
+            for member_id, flows in result.flows.items():
+                energy[member_id][Line(flow.value)] += flows[flow]
+                exact[member_id][Line(flow.value)] += sign * charge(flows[flow], price)
+
+    lost = sum(result.lost for result in settled)
+    for member_id, part in split_by_weight(
+        lost, {m.id: beam_days(m, month) for m in billed}
+    ).items():
+        energy[member_id][Line.LOSSES] = part
+        exact[member_id][Line.LOSSES] = charge(part, LOSS_PRICE)
+
+    for member in billed:  # R7.12
+        credit = -exact[member.id][Line.POOL_GIVEN]
+        exact[member.id][Line.SOLIDARITY] = credit * member.solidarity // 100
+
+    rounded = {
+        line: round_line(billed, {member: lines[line] for member, lines in exact.items()})
+        for line in (*_energy_lines(), Line.SOLIDARITY)
+    }
+    rounded[Line.FEE] = {member.id: _fee(member, month) for member in billed}
+    rounded[Line.SUPPORT] = {member.id: 0 for member in billed} | _support(billed, month, pot)
+    return [
+        Bill(
+            member=member,
+            month=month,
+            energy=energy[member.id],
+            lines={line: rounded[line][member.id] for line in Line},
+            carried_in=balances.get(member.id, 0),
+        )
+        for member in billed
+    ]
+
+
+def _energy_lines() -> list[Line]:
+    return [line for line in Line if line not in WITHOUT_ENERGY]
+
+
+def _fee(member: Member, month: Month) -> Cents:
+    """The fee for the counted thirds of the month (R7.4)."""
+    return fee_per_third(member.kind, member.beams) * counted_thirds(member, month)
+
+
+def _support(billed: list[Member], month: Month, pot: Cents) -> dict[str, Cents]:
+    """The pot, split over the hearth members (R7.13)."""
+    thirds = {m.id: counted_thirds(m, month) for m in billed if m.kind is Kind.HEARTH}
+    return {member: -cents for member, cents in split_by_weight(pot, thirds).items()}
+
+
+def round_line(members: Sequence[Member], exact: Mapping[str, Millicents]) -> dict[str, Cents]:
+    """Round one line for every member so that the cents add up to the pool total (R7.5, R7.6)."""
+    cents = {member: round_to_cents(amount) for member, amount in exact.items()}
+    difference = round_to_cents(sum(exact.values())) - sum(cents.values())
+    step = 1 if difference > 0 else -1
+    in_turn = sorted((m for m in members if exact[m.id]), key=lambda m: (-m.beams, m.id))
+    for member in in_turn[: abs(difference)]:
+        cents[member.id] += step
+    return cents
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+from lumen.files import read_battery, read_members, read_readings
+from lumen.report import bill_text, day_text, statement_text
+'''
+new = '''
+from lumen.files import read_battery, read_members, read_pot, read_readings
+from lumen.report import bill_text, day_text, solidarity_text, statement_text
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+    statement.add_argument("month", type=Month.parse)
+'''
+new = '''
+    statement.add_argument("month", type=Month.parse)
+    solidarity = commands.add_parser("solidarity", parents=[files], help="print who gives and gets")
+    solidarity.add_argument("month", type=Month.parse)
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+    coop = Cooperative(members, battery, level, balances)
+'''
+new = '''
+    coop = Cooperative(members, battery, level, balances, read_pot(args.cooperative))
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+        return statement_text(closed.statement, str(closed.month), closed.level)
+'''
+new = '''
+        return statement_text(closed.statement, str(closed.month), closed.level, closed.pot)
+    if args.command == "solidarity":
+        return solidarity_text(closed.bills, closed.pot - closed.statement.solidarity, closed.pot)
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+    """What each member's last bill carried over."""
+'''
+new = '''
+    """What each member's last bill carried over."""
+    pot: Cents = 0
+    """The solidarity pot (R7.13)."""
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+        self.battery.check_level(self.level)
+'''
+new = '''
+        self.battery.check_level(self.level)
+        if self.pot < 0:
+            raise ValueError(f"the solidarity pot must not be negative: {self.pot}")
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+    statement: Statement
+'''
+new = '''
+    statement: Statement
+    pot: Cents
+    """The solidarity pot at the end of the month."""
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+    bills = bill_month(month, coop.members, settled, coop.balances)
+    return ClosedMonth(month, settled, bills, state(bills))
+'''
+new = '''
+    bills = bill_month(month, coop.members, settled, coop.balances, coop.pot)
+    statement = state(bills)
+    return ClosedMonth(month, settled, bills, statement, coop.pot + statement.solidarity)
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+        left=_field(entry, "left", date, of) if "left" in entry else None,
+'''
+new = '''
+        left=_field(entry, "left", date, of) if "left" in entry else None,
+        solidarity=_field(entry, "solidarity", int, of) if "solidarity" in entry else 0,
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+    return battery, _field(entry, "level_wh", int)
+'''
+new = '''
+    return battery, _field(entry, "level_wh", int)
+
+
+def read_pot(path: Path) -> Cents:
+    """What is in the solidarity pot at the start of the month; without the table, nothing."""
+    data = _load(path)
+    return _field(_field(data, "solidarity", dict), "pot", int) if "solidarity" in data else 0
+'''
+
+[[edit]]
+file = "src/lumen/members.py"
+old = '''
+    left: date | None = None
+'''
+new = '''
+    left: date | None = None
+    solidarity: int = 0
+    """Percent of the pay for energy given to the pool that goes to the pot (R2.10)."""
+'''
+
+[[edit]]
+file = "src/lumen/members.py"
+old = '''
+            raise ValueError(f"{self.id}: the leaving day must be after the joining day")
+'''
+new = '''
+            raise ValueError(f"{self.id}: the leaving day must be after the joining day")
+        if not 0 <= self.solidarity <= 100:
+            raise ValueError(f"{self.id}: solidarity must be 0 to 100 percent")
+        if self.kind is Kind.HEARTH and self.solidarity:
+            raise ValueError(f"{self.id}: a hearth member has nothing to give for solidarity")
+'''
+
+[[edit]]
+file = "src/lumen/report.py"
+old = '''
+        amount = "" if line is Line.FEE else energy(bill.energy[line])
+'''
+new = '''
+        amount = energy(bill.energy[line]) if line in bill.energy else ""
+'''
+
+[[edit]]
+file = "src/lumen/report.py"
+old = '''
+def statement_text(statement: Statement, month: str, level: WattHours) -> str:
+'''
+new = '''
+def statement_text(statement: Statement, month: str, level: WattHours, pot: Cents) -> str:
+'''
+
+[[edit]]
+file = "src/lumen/report.py"
+old = '''
+            _row("to the fund", "", statement.fund),
+'''
+new = '''
+            _row("to the fund", "", statement.fund),
+            _row("to the solidarity pot", "", statement.solidarity),
+'''
+
+[[edit]]
+file = "src/lumen/report.py"
+old = '''
+            f"battery at the end of the month: {energy(level)}",
+'''
+new = '''
+            f"battery at the end of the month: {energy(level)}",
+            f"solidarity pot at the end of the month: {money(pot)}",
+'''
+
+[[edit]]
+file = "src/lumen/report.py"
+old = '''
+        ]
+    )
+
+'''
+new = '''
+        ]
+    )
+
+
+def solidarity_text(bills: Sequence[Bill], before: Cents, after: Cents) -> str:
+    """Who gives to the solidarity pot and who gets something from it."""
+    rows = []
+    for bill in bills:
+        if given := bill.lines[Line.SOLIDARITY]:
+            rows.append(f"{bill.member.id} gives {money(given)}")
+        if got := -bill.lines[Line.SUPPORT]:
+            rows.append(f"{bill.member.id} gets {money(got)}")
+    return "\n".join([*rows, f"pot: {money(before)} to {money(after)}"])
+
+'''
+
+[[edit]]
+file = "src/lumen/statement.py"
+old = '''
+GRID_LINES = (Line.GRID_BOUGHT, Line.GRID_SOLD)
+'''
+new = '''
+GRID_LINES = (Line.GRID_BOUGHT, Line.GRID_SOLD)
+POT_LINES = (Line.SOLIDARITY, Line.SUPPORT)
+'''
+
+[[edit]]
+file = "src/lumen/statement.py"
+old = '''
+        return sum(cents for line, cents in self.totals.items() if line not in GRID_LINES)
+'''
+new = '''
+        elsewhere = (*GRID_LINES, *POT_LINES)
+        return sum(cents for line, cents in self.totals.items() if line not in elsewhere)
+
+    @property
+    def solidarity(self) -> Cents:
+        """How the solidarity pot changes; negative when more is given out than collected."""
+        return sum(self.totals[line] for line in POT_LINES)
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+from collections.abc import Mapping
+'''
+new = '''
+from collections.abc import Mapping
+from dataclasses import replace
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+def test_a_quiet_month_still_shows_all_eight_lines() -> None:
+'''
+new = '''
+def test_a_quiet_month_still_shows_all_ten_lines() -> None:
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+        "fee",
+'''
+new = '''
+        "fee",
+        "solidarity",
+        "support",
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+old = '''
+    assert list(bill.lines.values()) == [0, 0, 0, 0, 0, 0, 0, 540]
+'''
+new = '''
+    assert list(bill.lines.values()) == [0, 0, 0, 0, 0, 0, 0, 540, 0, 0]
+
+
+def test_solidarity_is_a_part_of_the_pay_for_the_pool() -> None:
+    """R7.12"""
+    members = [replace(member("ada"), solidarity=50), member("bo", kind=Kind.HEARTH)]
+    use = {("ada", date(2026, 3, 3), 48): (3000, 0), ("bo", date(2026, 3, 3), 48): (0, 2000)}
+    lines = bills_of(members, use)["ada"].lines
+    assert (lines[Line.POOL_GIVEN], lines[Line.SOLIDARITY]) == (-18, 9)
+
+
+def test_the_pot_is_given_to_the_hearth_members() -> None:
+    """R7.13"""
+    late = member("cleo", kind=Kind.HEARTH, joined=date(2026, 3, 20))
+    members = [member("ada"), member("bo", kind=Kind.HEARTH), late]
+    coop = Cooperative(members, BATTERY, pot=101)
+    closed = close_month(coop, MARCH, quiet_month(members, MARCH, {}))
+    assert [bill.lines[Line.SUPPORT] for bill in closed.bills] == [0, -76, -25]
+    assert (closed.pot, closed.statement.solidarity) == (0, -101)
+'''
+
+[[edit]]
+file = "tests/test_cli.py"
+old = '''
+
+
+def test_day(files: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+'''
+new = '''
+
+
+def test_solidarity(files: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    with Path(files[0]).open("a") as file:
+        file.write("[solidarity]\npot = 120\n")
+    assert main(["solidarity", *files, "2026-03"]) == 0
+    assert capsys.readouterr().out == "bo gets 1.20\npot: 1.20 to 0.00\n"
+
+
+def test_day(files: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+'''
+
+[[edit]]
+file = "tests/test_files.py"
+old = '''
+from lumen.files import read_battery, read_members, read_readings
+'''
+new = '''
+from lumen.files import read_battery, read_members, read_pot, read_readings
+'''
+
+[[edit]]
+file = "tests/test_files.py"
+old = '''
+    with pytest.raises(ValueError, match="field larger than field limit"):
+        list(read_readings(path))
+'''
+new = '''
+    with pytest.raises(ValueError, match="field larger than field limit"):
+        list(read_readings(path))
+
+
+def test_the_pot_is_optional(path: Path) -> None:
+    path.write_text(COOPERATIVE)
+    assert read_pot(path) == 0
+    path.write_text(COOPERATIVE + "[solidarity]\npot = 5\n")
+    assert read_pot(path) == 5
+'''
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+from datetime import date
+'''
+new = '''
+from dataclasses import replace
+from datetime import date
+'''
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+from lumen.members import active_days, active_in, active_on, beam_days, counted_thirds
+'''
+new = '''
+from lumen.members import Kind, active_days, active_in, active_on, beam_days, counted_thirds
+'''
+
+[[edit]]
+file = "tests/test_members.py"
+old = '''
+        member("bo", joined=date(2026, 3, 1), left=date(2026, 3, 1))
+'''
+new = '''
+        member("bo", joined=date(2026, 3, 1), left=date(2026, 3, 1))
+
+
+@pytest.mark.parametrize(("kind", "percent"), [(Kind.ROOF, 101), (Kind.ROOF, -1), (Kind.HEARTH, 1)])
+def test_impossible_solidarity_is_refused(kind: Kind, percent: int) -> None:
+    """R2.10"""
+    with pytest.raises(ValueError, match="bo: "):
+        replace(member("bo", kind=kind), solidarity=percent)
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+        "fee                                 6.30",
+'''
+new = '''
+        "fee                                 6.30",
+        "solidarity                          0.00",
+        "support                             0.00",
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+    text = statement_text(closed.statement, str(closed.month), closed.level)
+    assert text.splitlines()[-3:] == [
+'''
+new = '''
+    text = statement_text(closed.statement, str(closed.month), closed.level, closed.pot)
+    assert text.splitlines()[-5:] == [
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+        "to the fund                         6.37",
+'''
+new = '''
+        "to the fund                         6.37",
+        "to the solidarity pot               0.00",
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+        "battery at the end of the month: 0.000 kWh",
+'''
+new = '''
+        "battery at the end of the month: 0.000 kWh",
+        "solidarity pot at the end of the month: 0.00",
+'''
+
+[[edit]]
+file = "tests/test_worked_example.py"
+old = '''
+    lines = {bill.member.id: list(bill.lines.values()) for bill in closed.bills}
+'''
+new = '''
+    lines = {bill.member.id: list(bill.lines.values())[:8] for bill in closed.bills}
+'''
+
+[[edit]]
+file = "tests/test_worked_example.py"
+old = '''
+    assert list(closed.statement.totals.values()) == [16, 40, 68, 4, -12, -23, -1, 1500]
+'''
+new = '''
+    assert list(closed.statement.totals.values()) == [16, 40, 68, 4, -12, -23, -1, 1500, 0, 0]
+'''

@@ -1,0 +1,537 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| | `statement` | the pool's money | `units`, `billing` |
+'''
+new = '''
+| | `statement` | the pool's money | `units`, `billing` |
+| | `account` | a member's bills added up over several months | `units`, `clock`, `members`, `billing` |
+'''
+
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| | `report` | writing text | domain, except `sharing`; `settlement`, `tariff`, `billing`, `statement` |
+'''
+new = '''
+| | `report` | writing text | domain, except `sharing`; `settlement`, `tariff`, `billing`, `statement`, `account` |
+'''
+
+[[edit]]
+file = "docs/files.md"
+old = '''
+| `python -m lumen day COOPERATIVE READINGS 2026-03-29` | one settled day, a row for each slot |
+'''
+new = '''
+| `python -m lumen day COOPERATIVE READINGS 2026-03-29` | one settled day, a row for each slot |
+| `python -m lumen close COOPERATIVE READINGS 2026-03 2026-05` | every member's account over these months; `--next FILE` also writes the cooperative's file for the month after |
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+]
+
+# Closing a month joins the layers, without files or text.
+'''
+new = '''
+]
+
+[[imports]]
+module = "lumen.account"
+must_not_import = [
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+
+# Closing a month joins the layers, without files or text.
+'''
+
+[[edit]]
+file = "src/lumen/account.py"
+new = '''
+"""A member's account over several months: the bills added up."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+from lumen.billing import Bill, Line
+from lumen.clock import Month
+from lumen.members import Member
+from lumen.units import Cents
+
+
+@dataclass(frozen=True)
+class Account:
+    """The start plus the lines is what was due plus the end."""
+
+    member: Member
+    first: Month
+    last: Month
+    start: Cents
+    """What the first bill was carried."""
+    lines: Mapping[Line, Cents]
+    due: Cents
+    end: Cents
+    """What the last bill carries over."""
+
+
+def accounts_of(bills: Sequence[Bill]) -> list[Account]:
+    """One account for every member with a bill, in alphabetical order."""
+    by_member: dict[str, list[Bill]] = {}
+    for bill in sorted(bills, key=lambda bill: (bill.member.id, bill.month)):
+        by_member.setdefault(bill.member.id, []).append(bill)
+    return [_add_up(own) for own in by_member.values()]
+
+
+def _add_up(bills: list[Bill]) -> Account:
+    """Add up a member's bills, which are in order and follow on from each other."""
+    for before, bill in zip(bills, bills[1:], strict=False):
+        if bill.month == before.month:
+            raise ValueError(f"{bill.member.id}: two bills for {bill.month}")
+        if bill.carried_in != before.carried_out:
+            raise ValueError(f"{bill.member.id}: the bill of {bill.month} does not follow on")
+    return Account(
+        member=bills[-1].member,
+        first=bills[0].month,
+        last=bills[-1].month,
+        start=bills[0].carried_in,
+        lines={line: sum(bill.lines[line] for bill in bills) for line in Line},
+        due=sum(bill.due for bill in bills),
+        end=bills[-1].carried_out,
+    )
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+from pathlib import Path
+
+from lumen.clock import Month
+'''
+new = '''
+from pathlib import Path
+
+from lumen.account import accounts_of
+from lumen.clock import Month
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+from lumen.closing import ClosedMonth, Cooperative, close_month
+from lumen.files import read_battery, read_members, read_readings
+from lumen.report import bill_text, day_text, statement_text
+'''
+new = '''
+from lumen.closing import ClosedMonth, Cooperative, close_month, close_months
+from lumen.files import cooperative_text, read_battery, read_members, read_readings
+from lumen.report import account_text, bill_text, day_text, statement_text
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+    day.add_argument("day", type=date.fromisoformat)
+'''
+new = '''
+    day.add_argument("day", type=date.fromisoformat)
+    close = commands.add_parser("close", parents=[files], help="close several months in a row")
+    close.add_argument("first", type=Month.parse)
+    close.add_argument("last", type=Month.parse)
+    close.add_argument("--next", type=Path, help="write the cooperative's file for the month after")
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+def _close(args: argparse.Namespace, month: Month) -> ClosedMonth:
+'''
+new = '''
+def _cooperative(args: argparse.Namespace) -> Cooperative:
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+    coop = Cooperative(members, battery, level, balances)
+    return close_month(coop, month, read_readings(args.readings))
+'''
+new = '''
+    return Cooperative(members, battery, level, balances)
+
+
+def _close(args: argparse.Namespace, month: Month) -> ClosedMonth:
+    return close_month(_cooperative(args), month, read_readings(args.readings))
+
+
+def _close_several(args: argparse.Namespace) -> str:
+    coop = _cooperative(args)
+    closed = close_months(coop, args.first, args.last, read_readings(args.readings))
+    for month in closed:
+        coop = month.next_start(coop)
+    if args.next:
+        with args.next.open("x") as file:  # never over a file that is there
+            file.write(cooperative_text(coop.battery, coop.level, coop.members, coop.balances))
+    accounts = accounts_of([bill for month in closed for bill in month.bills])
+    return "\n\n".join(account_text(account) for account in accounts)
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+def _run(args: argparse.Namespace) -> str:
+'''
+new = '''
+def _run(args: argparse.Namespace) -> str:
+    if args.command == "close":
+        return _close_several(args)
+'''
+
+[[edit]]
+file = "src/lumen/clock.py"
+old = '''
+
+    @property
+    def is_december(self) -> bool:
+'''
+new = '''
+
+    @property
+    def following(self) -> "Month":
+        """The month after this one."""
+        years, before = divmod(self.number, 12)
+        return Month(self.year + years, before + 1)
+
+    def until(self, last: "Month") -> list["Month"]:
+        """This month and every later one up to the last."""
+        if last < self:
+            raise ValueError(f"{last} is before {self}")
+        months = [self]
+        while months[-1] != last:
+            months.append(months[-1].following)
+        return months
+
+    @property
+    def is_december(self) -> bool:
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+from dataclasses import dataclass, field
+'''
+new = '''
+from dataclasses import dataclass, field, replace
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+        return self.settled[-1].level_after
+
+
+'''
+new = '''
+        return self.settled[-1].level_after
+
+    def next_start(self, coop: Cooperative) -> Cooperative:
+        """What the next month starts with. Who got no bill keeps their balance (R7.7)."""
+        balances = {**coop.balances, **{bill.member.id: bill.carried_out for bill in self.bills}}
+        carried = {member: cents for member, cents in balances.items() if cents}
+        return replace(coop, level=self.level, balances=carried)
+
+
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+    return ClosedMonth(month, settled, bills, state(bills))
+'''
+new = '''
+    return ClosedMonth(month, settled, bills, state(bills))
+
+
+def close_months(
+    coop: Cooperative, first: Month, last: Month, readings: Iterable[Reading]
+) -> list[ClosedMonth]:
+    """Close one month after the other, each from where the one before it ended."""
+    all_readings = list(readings)
+    closed: list[ClosedMonth] = []
+    for month in first.until(last):
+        closed.append(close_month(coop, month, all_readings))
+        coop = closed[-1].next_start(coop)
+    return closed
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+import csv
+'''
+new = '''
+import csv
+import json
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+from collections.abc import Iterator
+'''
+new = '''
+from collections.abc import Iterable, Iterator, Mapping
+'''
+
+[[edit]]
+file = "src/lumen/files.py"
+old = '''
+            raise ValueError(f"{path.name} line {rows.line_num}: {error}") from None
+'''
+new = '''
+            raise ValueError(f"{path.name} line {rows.line_num}: {error}") from None
+
+
+def cooperative_text(
+    battery: Battery,
+    level: WattHours,
+    members: Iterable[Member],
+    balances: Mapping[str, Cents],
+) -> str:
+    """The cooperative as TOML, for `read_battery` and `read_members`."""
+    lines = [
+        "[battery]",
+        f"capacity_wh = {battery.capacity}",
+        f"limit_wh = {battery.limit}",
+        f"level_wh = {level}",
+    ]
+    for member in sorted(members, key=lambda member: member.id):
+        lines += [
+            "",
+            "[[members]]",
+            f"id = {_toml_string(member.id)}",
+            f"name = {_toml_string(member.name)}",
+            f"kind = {_toml_string(member.kind.value)}",
+            f"beams = {member.beams}",
+            f"joined = {member.joined}",
+        ]
+        if member.left is not None:
+            lines.append(f"left = {member.left}")
+        if balances.get(member.id):
+            lines.append(f"carried = {balances[member.id]}")
+    return "\n".join(lines) + "\n"
+
+
+def _toml_string(text: str) -> str:
+    """A JSON string is a TOML string too, once DEL is escaped."""
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+'''
+
+[[edit]]
+file = "src/lumen/report.py"
+old = '''
+from collections.abc import Sequence
+
+from lumen.billing import Bill, Line
+'''
+new = '''
+from collections.abc import Sequence
+
+from lumen.account import Account
+from lumen.billing import Bill, Line
+'''
+
+[[edit]]
+file = "src/lumen/report.py"
+old = '''
+    return "\n".join(rows)
+'''
+new = '''
+    return "\n".join(rows)
+
+
+def account_text(account: Account) -> str:
+    """One member's account over several months."""
+    member = account.member
+    return "\n".join(
+        [
+            f"{member.name} ({member.id}), {account.first} to {account.last}",
+            "-" * WIDTH,
+            _row("carried at the start", "", account.start),
+            *(_row(line.value, "", account.lines[line]) for line in Line),
+            "-" * WIDTH,
+            _row("due", "", account.due),
+            _row("carried at the end", "", account.end),
+        ]
+    )
+'''
+
+[[edit]]
+file = "tests/test_account.py"
+new = '''
+from dataclasses import replace
+
+import pytest
+
+from lumen.account import accounts_of
+from lumen.clock import Month
+from lumen.closing import Cooperative, close_months
+from tests.samples import BATTERY, MARCH, member, quiet_month
+
+APRIL = Month(2026, 4)
+ADA = member("ada")
+READINGS = quiet_month([ADA], MARCH, {}) + quiet_month([ADA], APRIL, {})
+
+
+def test_months_are_closed_one_after_the_other_and_added_up() -> None:
+    """R7.7, R7.8"""
+    coop = Cooperative([ADA], BATTERY, balances={"ada": -700})
+    closed = close_months(coop, MARCH, APRIL, READINGS)
+    [account] = accounts_of([bill for month in closed for bill in month.bills][::-1])
+    assert (account.first, account.last) == (MARCH, APRIL)
+    assert (account.start, sum(account.lines.values())) == (-700, 1080)
+    assert (account.due, account.end) == (0, 380)
+
+
+def test_bills_that_do_not_follow_on_are_refused() -> None:
+    first, second = close_months(Cooperative([ADA], BATTERY), MARCH, APRIL, READINGS)
+    with pytest.raises(ValueError, match="ada: two bills for 2026-03"):
+        accounts_of([*first.bills, *first.bills])
+    with pytest.raises(ValueError, match="ada: the bill of 2026-04"):
+        accounts_of([*first.bills, replace(second.bills[0], carried_in=1)])
+'''
+
+[[edit]]
+file = "tests/test_cli.py"
+old = '''
+
+
+def test_day(files: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+'''
+new = '''
+
+
+def test_close(files: list[str], capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    after = tmp_path / "april.toml"
+    assert main(["close", *files, "2026-03", "2026-03", "--next", str(after)]) == 0
+    assert "Bo Fenn (bo), 2026-03 to 2026-03" in capsys.readouterr().out
+    assert "level_wh = 375" in after.read_text()
+    assert main(["close", *files, "2026-03", "2026-03", "--next", str(after)]) == 1
+
+
+def test_day(files: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+'''
+
+[[edit]]
+file = "tests/test_clock.py"
+old = '''
+        Month.parse("2026-13")
+'''
+new = '''
+        Month.parse("2026-13")
+
+
+def test_months_follow_each_other() -> None:
+    assert Month(2026, 11).until(Month(2027, 1)) == [
+        Month(2026, 11),
+        Month(2026, 12),
+        Month(2027, 1),
+    ]
+    with pytest.raises(ValueError, match="2026-10 is before 2026-11"):
+        Month(2026, 11).until(Month(2026, 10))
+'''
+
+[[edit]]
+file = "tests/test_closing.py"
+old = '''
+        Cooperative([], BATTERY, level=10_001)
+'''
+new = '''
+        Cooperative([], BATTERY, level=10_001)
+
+
+def test_who_gets_no_bill_keeps_the_balance() -> None:
+    """R7.7"""
+    late = member("bo", joined=date(2026, 4, 1))
+    coop = Cooperative([member("ada"), late], BATTERY, balances={"bo": 90})
+    closed = close_month(coop, MARCH, quiet_month([member("ada")], MARCH, {}))
+    assert closed.next_start(coop).balances == {"bo": 90}
+'''
+
+[[edit]]
+file = "tests/test_files.py"
+old = '''
+from lumen.files import read_battery, read_members, read_readings
+'''
+new = '''
+from lumen.files import cooperative_text, read_battery, read_members, read_readings
+'''
+
+[[edit]]
+file = "tests/test_files.py"
+old = '''
+    with pytest.raises(ValueError, match="field larger than field limit"):
+        list(read_readings(path))
+'''
+new = '''
+    with pytest.raises(ValueError, match="field larger than field limit"):
+        list(read_readings(path))
+
+
+def test_a_written_cooperative_is_read_back(path: Path) -> None:
+    ada = Member("ada", 'Ada "Q" \\ \n\x7f', Kind.ROOF, 3, date(2025, 6, 1), date(2026, 8, 31))
+    bo = Member("bo", "Bo", Kind.HEARTH, 1, date(2025, 6, 1))
+    path.write_text(cooperative_text(Battery(10, 5), 7, [bo, ada], {"ada": -5, "bo": 0}))
+    assert read_members(path) == ([ada, bo], {"ada": -5})
+    assert read_battery(path) == (Battery(10, 5), 7)
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+import pytest
+
+from lumen.closing import ClosedMonth, Cooperative, close_month
+'''
+new = '''
+import pytest
+
+from lumen.account import accounts_of
+from lumen.closing import ClosedMonth, Cooperative, close_month
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+from lumen.report import bill_text, day_text, energy, money, statement_text
+'''
+new = '''
+from lumen.report import account_text, bill_text, day_text, energy, money, statement_text
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+    assert rows[10].split() == ["9", "03:15", "dawn", "0", "300", "900", "0", "0", "0", "0", "0"]
+'''
+new = '''
+    assert rows[10].split() == ["9", "03:15", "dawn", "0", "300", "900", "0", "0", "0", "0", "0"]
+
+
+def test_account(closed: ClosedMonth) -> None:
+    assert account_text(accounts_of(closed.bills)[0]).splitlines()[::6] == [
+        "Ada (ada), 2026-03 to 2026-03",
+        "losses                              0.00",
+        "due                                 0.00",
+    ]
+'''

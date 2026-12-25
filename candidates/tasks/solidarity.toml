@@ -1,0 +1,65 @@
+id = "solidarity"
+goal = "The cooperative introduces solidarity: roof members can give a part of what they earn from the pool, and the hearth members get it a month later."
+acceptance = [
+  "Every step works, and the ones before it still do",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "share"
+goal = "A member has a `solidarity` percentage: a whole number from 0 to 100, by default 0. Only roof members may have one above 0. Add it to `Member` as the last field, and to the member's table in the cooperative's file, where it is optional."
+acceptance = [
+  "Other values are refused",
+  "The rulebook has the rule, with a number of its own, and a test quotes it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "line"
+goal = "The bill gets a line `solidarity` (`Line.SOLIDARITY`) after the fee. It is a charge: the member's percentage of the exact amount credited on their *pool given* line, rounded down to whole millicents. From there on it is rounded like the other lines."
+acceptance = [
+  "The line is on every bill, also when it is 0, and has no watt-hours, like the fee",
+  "The members' cents on the line add up to its pool total",
+  "The rulebook has the rule, with a number of its own, and a test quotes it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "statement"
+goal = "What the members give goes into a pot, not to the fund. Add the property `Statement.solidarity`, what the month puts into the pot, and show it in the text of the statement as `to the solidarity pot`, right after the fund."
+acceptance = [
+  "The lines of all bills equal the parts of the grid, the fund and the pot together",
+  "The rulebook says so too",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "support"
+goal = "The pot helps the hearth members. `Cooperative` gets a last field `pot`, the cents in it at the start of the month, by default 0. All of it is given to the hearth members who get a bill for that month, split by weight as in R4.5, the weight being their counted thirds. It is a credit on a new last line of the bill, `support` (`Line.SUPPORT`). `ClosedMonth.pot` is what is in the pot at the end of the month."
+acceptance = [
+  "What is collected in a month is not given out in the same month",
+  "If no hearth member gets a bill, everything stays in the pot",
+  "`Statement.solidarity` is the change of the pot, and the fund has no part in it",
+  "A negative pot is refused",
+  "The line is on every bill and has no watt-hours",
+  "The rulebook has the rule, with a number of its own, and a test quotes it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "pot-file"
+goal = "The cooperative's file can have a table `[solidarity]` with `pot`, the cents in the pot at the start of the month; without the table there are none. Add `read_pot(path: Path) -> Cents` to `lumen.files`, let every command use it, and end the text of the statement with `solidarity pot at the end of the month: 12.05`."
+acceptance = [
+  "A table without a whole number `pot` is refused",
+  "`docs/files.md` describes the table",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "report"
+goal = "Add the command `python -m lumen solidarity COOPERATIVE READINGS 2026-03`. It prints a line like `ada gives 1.20` for every bill with a solidarity charge and `bo gets 0.60` for every bill with support, in the order of the bills, and at the end the pot before and after the month: `pot: 3.00 to 3.60`."
+acceptance = [
+  "Whoever gives or gets 0 is not listed",
+  "`docs/files.md` lists the command",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

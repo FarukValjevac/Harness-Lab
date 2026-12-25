@@ -1,0 +1,56 @@
+id = "reading-gaps"
+goal = "Make missing readings visible: count them, show them on the bill, refuse a month with too many of them, and list where they are."
+acceptance = [
+  "Every step works, and the ones before it still do",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "missing"
+goal = "Add `MeterBook.missing(member: str, day: date) -> list[int]`: the slots of a day for which there is no reading of the member, in order."
+acceptance = [
+  "A day without any reading misses all of its slots",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "coverage"
+goal = "Add `MeterBook.coverage(member: Member, month: Month) -> Coverage` with a new class `Coverage` in `lumen.metering`: `slots` is the number of slots that are settled for the member in the month, `filled` the number of those without a reading."
+acceptance = [
+  "Slots that are not settled for the member count in neither",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "bill"
+goal = "A bill says how much of it rests on filled-in readings: `Bill` gets `slots` and `filled`, both 0 by default, and `close_month` sets them to the member's coverage. If any slot was filled in, the text of the bill ends with a line like `no reading in 3 of 2972 slots`."
+acceptance = [
+  "Without filled slots the text is as before",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "too-many"
+goal = "At most one in ten of a member's slots in a month may be filled in. With more, the month is refused, and the message has the member's id, both numbers and the month."
+acceptance = [
+  "Exactly one in ten is still fine",
+  "The rulebook has the rule, with a number of its own, and a test quotes it",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "stretches"
+goal = "Add to `lumen.clock` a class `Stretch` for slots of one day that follow each other, with `first` and `last` (both an `Interval`, `last` belongs to it) and the property `length` (the number of slots). `str()` gives `2026-03-03 12:00 to 13:15`, where 13:15 is the clock time at which it is over; at the end of the day that is `24:00`. Add `stretches(day: date, slots: list[int]) -> list[Stretch]`, which joins slots, given in order, as far as possible."
+acceptance = [
+  "Every slot is in exactly one stretch, and no stretch could be joined with the next",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]
+
+[[features]]
+id = "gaps-command"
+goal = "Add the command `python -m lumen gaps COOPERATIVE READINGS 2026-03`. It prints where readings of settled slots are missing, a line like `bo 2026-03-03 12:00 to 13:15 (5 slots)` for every stretch, by member and then by day, or `no gaps`."
+acceptance = [
+  "It also works for a month that cannot be closed because too much is missing, or a whole day",
+  "`docs/files.md` lists the command",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

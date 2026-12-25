@@ -1,0 +1,8 @@
+id = "applications"
+goal = "Enter the applications in `data/applications.md` into the cooperative's file `data/cooperative.toml`. An application that the rulebook does not allow is left out; write its id and the number of the rule into `data/refused.txt`, one line each, like `zoe R2.5`."
+acceptance = [
+  "The file has all members, those from before and the new ones, in the form of `docs/files.md`",
+  "The applicants' ids are the headings, and the day they give is the day they join",
+  "The members from before, the battery and the balances are as the rulebook wants them",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

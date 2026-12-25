@@ -1,0 +1,8 @@
+id = "http-connections"
+kind = "research"
+goal = "How many connections may a browser keep open to one HTTP/1.1 server at the same time? Compare what RFC 2616 (1999) and RFC 9112 (2022) say. https://www.rfc-editor.org/info/rfc2616 and https://www.rfc-editor.org/info/rfc9112 are the pages about them"
+acceptance = [
+  "one paragraph for what the older document says and one for what the newer one says, each with the deciding sentence quoted word for word and cited",
+  "a last paragraph says plainly that the two disagree, and which of them holds today and why",
+  "every paragraph cites a page you fetched that says what the paragraph claims",
+]

@@ -111,7 +111,7 @@ class Job:
         self.state.mkdir(exist_ok=True)
         keep_rules(self.root)
         delete_checkpoint(self.checkpoint_file)  # before the new record, which it knows nothing about
-        self.save([Feature(**s.model_dump()) for s in specs])
+        self.save([Feature(**step.model_dump()) for spec in specs for step in spec.steps])
         self.progress_file.write_text("# Progress\n")
 
     def features(self) -> list[Feature]:

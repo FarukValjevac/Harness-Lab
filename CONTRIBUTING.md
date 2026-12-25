@@ -76,6 +76,11 @@ A task needs no harness code. The easy tasks show the format:
   such as a planted bug.
 - A hard task is also named in `practice/hard/splits.toml`, in either `eval` or `held-out`. The grader, solution and setup
   of a held-out task go into `practice/hard/held-out/`, in the same folders. `harness eval --split eval` runs one split.
+- **A long job** is a code task with several `[[features]]` in its `tasks/<id>.toml`, each with an `id`, `goal` and
+  `acceptance` of its own. The harness gives them to a fresh session one by one, in this order, so a later feature may
+  build on an earlier one and names what it needs of it. Every feature has its own hidden tests,
+  `graders/<job>.<feature>.py`; the solution is one file for the whole job. The job passes when the project at the end
+  passes all of them. `harness run --task` accepts such a file too.
 - **A research task** is `tasks/<id>.toml` with `kind = "research"` and `graders/<id>.toml` with the `facts` the
   answer must contain. `research-python` is an example. A hard one also has a `reference`: a right answer with its
   sources, for the judge.

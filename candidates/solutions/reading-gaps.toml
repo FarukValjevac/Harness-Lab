@@ -1,0 +1,638 @@
+[[edit]]
+file = "docs/files.md"
+old = '''
+| `python -m lumen statement COOPERATIVE READINGS 2026-03` | each line over all bills, the grid's part, the fund's part |
+'''
+new = '''
+| `python -m lumen statement COOPERATIVE READINGS 2026-03` | each line over all bills, the grid's part, the fund's part |
+| `python -m lumen gaps COOPERATIVE READINGS 2026-03` | where readings are missing, also for a month that cannot be closed yet |
+'''
+
+[[edit]]
+file = "docs/rules-3-metering.md"
+old = '''
+  one.
+'''
+new = '''
+  one.
+- **R3.7** Of the slots on a member's active days in a month, at most one in ten may be filled in by R3.3. With more, the
+  month is refused.
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+    carried_in: Cents
+'''
+new = '''
+    carried_in: Cents
+    slots: int = 0
+    """The slots of the member's active days."""
+    filled: int = 0
+    """How many of them had no reading (R3.3)."""
+'''
+
+[[edit]]
+file = "src/lumen/cli.py"
+old = '''
+"""Command line: `python -m lumen <command> COOPERATIVE.toml READINGS.csv YYYY-MM`."""
+
+import argparse
+import sys
+from datetime import date
+from pathlib import Path
+
+from lumen.clock import Month
+from lumen.closing import ClosedMonth, Cooperative, close_month
+from lumen.files import read_battery, read_members, read_readings
+from lumen.report import bill_text, day_text, statement_text
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="lumen", description="Close a month of Lumen Collective.")
+    files = argparse.ArgumentParser(add_help=False)
+    files.add_argument("cooperative", type=Path, help="members and battery, a TOML file")
+    files.add_argument("readings", type=Path, help="the month's meter readings, a CSV file")
+    commands = parser.add_subparsers(dest="command", required=True)
+    bills = commands.add_parser("bills", parents=[files], help="print the members' bills")
+    bills.add_argument("month", type=Month.parse)
+    bills.add_argument("--member", help="only this member's bill")
+    statement = commands.add_parser("statement", parents=[files], help="print where the money goes")
+    statement.add_argument("month", type=Month.parse)
+    day = commands.add_parser("day", parents=[files], help="print how one day was settled")
+    day.add_argument("day", type=date.fromisoformat)
+    return parser
+
+
+def _close(args: argparse.Namespace, month: Month) -> ClosedMonth:
+    members, balances = read_members(args.cooperative)
+    battery, level = read_battery(args.cooperative)
+    coop = Cooperative(members, battery, level, balances)
+    return close_month(coop, month, read_readings(args.readings))
+
+
+def _run(args: argparse.Namespace) -> str:
+    if args.command == "day":
+        closed = _close(args, Month(args.day.year, args.day.month))
+        return day_text([result for result in closed.settled if result.interval.day == args.day])
+    closed = _close(args, args.month)
+    if args.command == "statement":
+        return statement_text(closed.statement, str(closed.month), closed.level)
+    bills = [bill for bill in closed.bills if args.member in (None, bill.member.id)]
+    if not bills:
+        raise ValueError(f"no bill for {args.member or 'anyone'} in {closed.month}")
+    return "\n\n".join(bill_text(bill) for bill in bills)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run one command; a problem with the input is one line on standard error."""
+    args = _parser().parse_args(argv)
+    try:
+        print(_run(args))
+    except (OSError, ValueError) as error:
+        print(f"lumen: {error}", file=sys.stderr)
+        return 1
+    return 0
+'''
+new = '''
+"""Command line: `python -m lumen <command> COOPERATIVE.toml READINGS.csv YYYY-MM`."""
+
+import argparse
+import sys
+from datetime import date
+from pathlib import Path
+
+from lumen.clock import Month, stretches
+from lumen.closing import ClosedMonth, Cooperative, close_month
+from lumen.files import read_battery, read_members, read_readings
+from lumen.members import active_in
+from lumen.metering import MeterBook
+from lumen.report import bill_text, day_text, gaps_text, statement_text
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="lumen", description="Close a month of Lumen Collective.")
+    files = argparse.ArgumentParser(add_help=False)
+    files.add_argument("cooperative", type=Path, help="members and battery, a TOML file")
+    files.add_argument("readings", type=Path, help="the month's meter readings, a CSV file")
+    commands = parser.add_subparsers(dest="command", required=True)
+    bills = commands.add_parser("bills", parents=[files], help="print the members' bills")
+    bills.add_argument("month", type=Month.parse)
+    bills.add_argument("--member", help="only this member's bill")
+    statement = commands.add_parser("statement", parents=[files], help="print where the money goes")
+    statement.add_argument("month", type=Month.parse)
+    gaps = commands.add_parser("gaps", parents=[files], help="print where readings are missing")
+    gaps.add_argument("month", type=Month.parse)
+    day = commands.add_parser("day", parents=[files], help="print how one day was settled")
+    day.add_argument("day", type=date.fromisoformat)
+    return parser
+
+
+def _close(args: argparse.Namespace, month: Month) -> ClosedMonth:
+    members, balances = read_members(args.cooperative)
+    battery, level = read_battery(args.cooperative)
+    coop = Cooperative(members, battery, level, balances)
+    return close_month(coop, month, read_readings(args.readings))
+
+
+def _gaps(args: argparse.Namespace) -> str:
+    """Works also for a month that cannot be closed yet."""
+    members, _ = read_members(args.cooperative)
+    book = MeterBook(members, read_readings(args.readings))
+    return gaps_text(
+        [
+            (member.id, stretch)
+            for member in active_in(members, args.month)
+            for day in args.month.days()
+            if member.is_active(day)
+            for stretch in stretches(day, book.missing(member.id, day))
+        ]
+    )
+
+
+def _run(args: argparse.Namespace) -> str:
+    if args.command == "gaps":
+        return _gaps(args)
+    if args.command == "day":
+        closed = _close(args, Month(args.day.year, args.day.month))
+        return day_text([result for result in closed.settled if result.interval.day == args.day])
+    closed = _close(args, args.month)
+    if args.command == "statement":
+        return statement_text(closed.statement, str(closed.month), closed.level)
+    bills = [bill for bill in closed.bills if args.member in (None, bill.member.id)]
+    if not bills:
+        raise ValueError(f"no bill for {args.member or 'anyone'} in {closed.month}")
+    return "\n\n".join(bill_text(bill) for bill in bills)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run one command; a problem with the input is one line on standard error."""
+    args = _parser().parse_args(argv)
+    try:
+        print(_run(args))
+    except (OSError, ValueError) as error:
+        print(f"lumen: {error}", file=sys.stderr)
+        return 1
+    return 0
+'''
+
+[[edit]]
+file = "src/lumen/clock.py"
+old = '''
+        return [day for day in month if day in self]
+'''
+new = '''
+        return [day for day in month if day in self]
+
+
+@dataclass(frozen=True)
+class Stretch:
+    """Slots of one day that follow each other."""
+
+    first: Interval
+    last: Interval
+
+    def __str__(self) -> str:
+        """For example `2026-03-03 12:00 to 13:15`, where 13:15 is no longer part of it."""
+        day, after = self.first.day, self.last.slot + 1
+        end = "24:00" if after == slots_in(day) else f"{Interval(day, after).starts_at:%H:%M}"
+        return f"{day} {self.first.starts_at:%H:%M} to {end}"
+
+    @property
+    def length(self) -> int:
+        return self.last.slot - self.first.slot + 1
+
+
+def stretches(day: date, slots: list[int]) -> list[Stretch]:
+    """The slots, which are in order, joined where one follows the other."""
+    starts = [slot for slot in slots if slot - 1 not in slots]
+    ends = [slot for slot in slots if slot + 1 not in slots]
+    return [
+        Stretch(Interval(day, first), Interval(day, last))
+        for first, last in zip(starts, ends, strict=True)
+    ]
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+from dataclasses import dataclass, field
+'''
+new = '''
+from dataclasses import dataclass, field, replace
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+from lumen.metering import MeterBook, Reading
+'''
+new = '''
+from lumen.metering import Coverage, MeterBook, Reading
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+    bills = bill_month(month, coop.members, settled, coop.balances)
+'''
+new = '''
+    bills = [
+        _with_coverage(bill, book.coverage(bill.member, month))
+        for bill in bill_month(month, coop.members, settled, coop.balances)
+    ]
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+    return ClosedMonth(month, settled, bills, state(bills))
+'''
+new = '''
+    return ClosedMonth(month, settled, bills, state(bills))
+
+
+def _with_coverage(bill: Bill, coverage: Coverage) -> Bill:
+    """The bill with the number of filled slots, or a refusal if there are too many (R3.7)."""
+    if not coverage.is_enough:
+        raise ValueError(
+            f"{bill.member.id}: no readings for {coverage.filled} of {coverage.slots} slots "
+            f"in {bill.month}"
+        )
+    return replace(bill, slots=coverage.slots, filled=coverage.filled)
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+from lumen.clock import Interval, intervals_of
+'''
+new = '''
+from lumen.clock import Interval, Month, intervals_of, slots_in
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+CRUMB_LIMIT: WattHours = 10
+'''
+new = '''
+CRUMB_LIMIT: WattHours = 10
+MOST_FILLED = 10
+"""One slot in so many may be filled in (R3.7)."""
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+    return Net(surplus=surplus if surplus >= CRUMB_LIMIT else 0)
+'''
+new = '''
+    return Net(surplus=surplus if surplus >= CRUMB_LIMIT else 0)
+
+
+@dataclass(frozen=True)
+class Coverage:
+    """How much of a member's month was read, and how much was filled in (R3.3)."""
+
+    slots: int
+    filled: int
+
+    @property
+    def is_enough(self) -> bool:
+        """At most a tenth may be filled in (R3.7)."""
+        return self.filled * MOST_FILLED <= self.slots
+'''
+
+[[edit]]
+file = "src/lumen/metering.py"
+old = '''
+        return nets
+'''
+new = '''
+        return nets
+
+    def missing(self, member: str, day: date) -> list[int]:
+        """The slots of a day without a reading, in order; all of them if the day has none."""
+        read = self._days.get((member, day), {})
+        return [interval.slot for interval in intervals_of(day) if interval.slot not in read]
+
+    def coverage(self, member: Member, month: Month) -> Coverage:
+        """How many slots of the member's active days have no reading (R3.7)."""
+        days = [day for day in month.days() if member.is_active(day)]
+        return Coverage(
+            slots=sum(slots_in(day) for day in days),
+            filled=sum(len(self.missing(member.id, day)) for day in days),
+        )
+'''
+
+[[edit]]
+file = "src/lumen/report.py"
+old = '''
+"""Write bills, statements and settled days as plain text."""
+
+from collections.abc import Sequence
+
+from lumen.billing import Bill, Line
+from lumen.flows import Flow
+from lumen.settlement import SettledInterval
+from lumen.statement import Statement
+from lumen.tariff import band_of
+from lumen.units import Cents, WattHours
+
+WIDTH = 40
+
+
+def money(amount: Cents) -> str:
+    """Cents as euros, for example -12.05."""
+    sign = "-" if amount < 0 else ""
+    euros, cents = divmod(abs(amount), 100)
+    return f"{sign}{euros}.{cents:02}"
+
+
+def energy(amount: WattHours) -> str:
+    """Watt-hours as kilowatt-hours with all three decimals, for example 1.050 kWh."""
+    return f"{amount // 1000}.{amount % 1000:03} kWh"
+
+
+def bill_text(bill: Bill) -> str:
+    """One member's bill."""
+    rows = [f"{bill.member.name} ({bill.member.id}), {bill.month}", "-" * WIDTH]
+    for line in Line:
+        amount = "" if line is Line.FEE else energy(bill.energy[line])
+        rows.append(_row(line.value, amount, bill.lines[line]))
+    rows += [
+        "-" * WIDTH,
+        _row("carried from last month", "", bill.carried_in),
+        _row("due", "", bill.due),
+        _row("carried to next month", "", bill.carried_out),
+    ]
+    return "\n".join(rows)
+
+
+def statement_text(statement: Statement, month: str, level: WattHours) -> str:
+    """The month's statement for the whole cooperative."""
+    return "\n".join(
+        [
+            f"Lumen Collective, {month}",
+            "-" * WIDTH,
+            *(_row(line.value, "", statement.totals[line]) for line in Line),
+            "-" * WIDTH,
+            _row("to the grid", "", statement.grid),
+            _row("to the fund", "", statement.fund),
+            f"battery at the end of the month: {energy(level)}",
+        ]
+    )
+
+
+def _row(label: str, amount: str, cents: Cents) -> str:
+    return (
+        f"{label:<14}{amount:>14}{money(cents):>12}" if amount else f"{label:<28}{money(cents):>12}"
+    )
+
+
+def day_text(settled: Sequence[SettledInterval]) -> str:
+    """One row per interval of a day: band, flows in Wh, loss and battery level."""
+    heads = ["slot", "time", "band", *(flow.value for flow in Flow), "lost", "level"]
+    rows = [
+        [
+            str(result.interval.slot),
+            result.interval.starts_at.strftime("%H:%M"),
+            band_of(result.interval).value,
+            *(str(result.total(flow)) for flow in Flow),
+            str(result.lost),
+            str(result.level_after),
+        ]
+        for result in settled
+    ]
+    return "\n".join(
+        "  ".join(f"{cell:>{len(head)}}" for cell, head in zip(row, heads, strict=True))
+        for row in [heads, *rows]
+    )
+'''
+new = '''
+"""Write bills, statements and settled days as plain text."""
+
+from collections.abc import Sequence
+
+from lumen.billing import Bill, Line
+from lumen.clock import Stretch
+from lumen.flows import Flow
+from lumen.settlement import SettledInterval
+from lumen.statement import Statement
+from lumen.tariff import band_of
+from lumen.units import Cents, WattHours
+
+WIDTH = 40
+
+
+def money(amount: Cents) -> str:
+    """Cents as euros, for example -12.05."""
+    sign = "-" if amount < 0 else ""
+    euros, cents = divmod(abs(amount), 100)
+    return f"{sign}{euros}.{cents:02}"
+
+
+def energy(amount: WattHours) -> str:
+    """Watt-hours as kilowatt-hours with all three decimals, for example 1.050 kWh."""
+    return f"{amount // 1000}.{amount % 1000:03} kWh"
+
+
+def bill_text(bill: Bill) -> str:
+    """One member's bill."""
+    rows = [f"{bill.member.name} ({bill.member.id}), {bill.month}", "-" * WIDTH]
+    for line in Line:
+        amount = "" if line is Line.FEE else energy(bill.energy[line])
+        rows.append(_row(line.value, amount, bill.lines[line]))
+    rows += [
+        "-" * WIDTH,
+        _row("carried from last month", "", bill.carried_in),
+        _row("due", "", bill.due),
+        _row("carried to next month", "", bill.carried_out),
+    ]
+    if bill.filled:
+        rows.append(f"no reading in {bill.filled} of {bill.slots} slots")
+    return "\n".join(rows)
+
+
+def gaps_text(gaps: Sequence[tuple[str, Stretch]]) -> str:
+    """One line for every stretch without readings."""
+    if not gaps:
+        return "no gaps"
+    return "\n".join(f"{member} {stretch} ({stretch.length} slots)" for member, stretch in gaps)
+
+
+def statement_text(statement: Statement, month: str, level: WattHours) -> str:
+    """The month's statement for the whole cooperative."""
+    return "\n".join(
+        [
+            f"Lumen Collective, {month}",
+            "-" * WIDTH,
+            *(_row(line.value, "", statement.totals[line]) for line in Line),
+            "-" * WIDTH,
+            _row("to the grid", "", statement.grid),
+            _row("to the fund", "", statement.fund),
+            f"battery at the end of the month: {energy(level)}",
+        ]
+    )
+
+
+def _row(label: str, amount: str, cents: Cents) -> str:
+    return (
+        f"{label:<14}{amount:>14}{money(cents):>12}" if amount else f"{label:<28}{money(cents):>12}"
+    )
+
+
+def day_text(settled: Sequence[SettledInterval]) -> str:
+    """One row per interval of a day: band, flows in Wh, loss and battery level."""
+    heads = ["slot", "time", "band", *(flow.value for flow in Flow), "lost", "level"]
+    rows = [
+        [
+            str(result.interval.slot),
+            result.interval.starts_at.strftime("%H:%M"),
+            band_of(result.interval).value,
+            *(str(result.total(flow)) for flow in Flow),
+            str(result.lost),
+            str(result.level_after),
+        ]
+        for result in settled
+    ]
+    return "\n".join(
+        "  ".join(f"{cell:>{len(head)}}" for cell, head in zip(row, heads, strict=True))
+        for row in [heads, *rows]
+    )
+'''
+
+[[edit]]
+file = "tests/test_cli.py"
+old = '''
+
+
+def test_day(files: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+'''
+new = '''
+
+
+def test_gaps(files: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["gaps", *files, "2026-03"]) == 0
+    assert capsys.readouterr().out == "no gaps\n"
+    assert main(["gaps", *files, "2026-04"]) == 0
+    assert capsys.readouterr().out.startswith("ada 2026-04-01 00:00 to 24:00 (96 slots)\n")
+
+
+def test_day(files: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+'''
+
+[[edit]]
+file = "tests/test_clock.py"
+old = '''
+from lumen.clock import Interval, Month, intervals_of, slots_in
+'''
+new = '''
+from lumen.clock import Interval, Month, intervals_of, slots_in, stretches
+'''
+
+[[edit]]
+file = "tests/test_clock.py"
+old = '''
+        Month.parse("2026-13")
+'''
+new = '''
+        Month.parse("2026-13")
+
+
+def test_slots_in_a_row_are_a_stretch() -> None:
+    found = stretches(date(2026, 3, 29), [0, 7, 8, 91])
+    assert [str(stretch) for stretch in found] == [
+        "2026-03-29 00:00 to 00:15",
+        "2026-03-29 01:45 to 03:15",
+        "2026-03-29 23:45 to 24:00",
+    ]
+    assert [stretch.length for stretch in found] == [1, 2, 1]
+'''
+
+[[edit]]
+file = "tests/test_closing.py"
+old = '''
+        Cooperative([], BATTERY, level=10_001)
+'''
+new = '''
+        Cooperative([], BATTERY, level=10_001)
+
+
+def test_a_month_with_too_many_filled_slots_is_refused() -> None:
+    """R3.7"""
+    ada = member("ada", left=date(2026, 3, 1))
+    readings = quiet_month([ada], MARCH, {})
+    [bill] = close_month(Cooperative([ada], BATTERY), MARCH, readings[9:]).bills
+    assert (bill.filled, bill.slots) == (9, 96)
+    with pytest.raises(ValueError, match="ada: no readings for 10 of 96 slots in 2026-03"):
+        close_month(Cooperative([ada], BATTERY), MARCH, readings[10:])
+'''
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+from lumen.clock import slots_in
+'''
+new = '''
+from lumen.clock import Month, slots_in
+'''
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+from lumen.metering import MeterBook, Net, Reading, net_of
+'''
+new = '''
+from lumen.metering import Coverage, MeterBook, Net, Reading, net_of
+'''
+
+[[edit]]
+file = "tests/test_metering.py"
+old = '''
+        Reading("ada", at(DAY), 0, -1)
+'''
+new = '''
+        Reading("ada", at(DAY), 0, -1)
+
+
+def test_filled_slots_are_counted_on_active_days() -> None:
+    """R3.7"""
+    ada = member("ada", left=date(2026, 3, 2))
+    book = MeterBook(
+        [ada], [Reading("ada", at(date(2026, 3, 1), slot), 0, 1) for slot in range(90)]
+    )
+    assert book.missing("ada", date(2026, 3, 1)) == [90, 91, 92, 93, 94, 95]
+    assert book.coverage(ada, Month(2026, 3)) == Coverage(slots=192, filled=102)
+
+
+@pytest.mark.parametrize(("filled", "enough"), [(0, True), (19, True), (20, False)])
+def test_one_slot_in_ten_may_be_filled(filled: int, enough: bool) -> None:
+    """R3.7"""
+    assert Coverage(slots=192, filled=filled).is_enough is enough
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+from datetime import date
+'''
+new = '''
+from dataclasses import replace
+from datetime import date
+'''
+
+[[edit]]
+file = "tests/test_report.py"
+old = '''
+    assert rows[10].split() == ["9", "03:15", "dawn", "0", "300", "900", "0", "0", "0", "0", "0"]
+'''
+new = '''
+    assert rows[10].split() == ["9", "03:15", "dawn", "0", "300", "900", "0", "0", "0", "0", "0"]
+
+
+def test_a_bill_says_how_many_slots_had_no_reading(closed: ClosedMonth) -> None:
+    text = bill_text(replace(closed.bills[0], filled=3))
+    assert text.splitlines()[-1] == "no reading in 3 of 2972 slots"
+'''
