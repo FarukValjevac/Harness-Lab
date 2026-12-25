@@ -1,0 +1,25 @@
+name: Try Docker
+on:
+  push:
+    branches: [103-gen-tasks]
+permissions:
+  contents: read
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked
+      - run: uv run pytest -q -m docker
+      - run: |
+          cp -r practice/hard/workspace /tmp/ws
+          uv run python -c "
+          from pathlib import Path
+          from harness.config import SandboxConfig
+          from harness.tools.shell import make_runner
+          r = make_runner(SandboxConfig())
+          for argv in (['pytest', '-q'], ['ruff', 'check', '.'], ['mypy', '.'], ['ruff', 'format', '--check', '.']):
+              o = r.run(argv, Path('/tmp/ws'), 300); print(argv, o.exit_code, o.output[-400:]); assert o.exit_code == 0
+          "
