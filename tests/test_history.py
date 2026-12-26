@@ -38,6 +38,7 @@ ROUNDS = [
         "tried": None,
         "verdict": None,
         "written": False,
+        "ended": "stopped by a person",
     },  # stopped before a version was tried
     record(3, "v002", "v003", False, (0.6, 0.012), (0.5, 0.031)),
     {
@@ -47,17 +48,28 @@ ROUNDS = [
         "tried": {"name": "v004", "changed": "A dearer model."},
         "verdict": {"kept": False, "reasons": ["it could not be measured"]},
     },
+    {
+        "round": "r005",
+        "version": "v002",
+        "tried": None,
+        "verdict": None,
+        "written": False,
+        "ended": "nothing to propose: the failures | are chance",
+    },
 ]
 
 
 def test_the_table_has_every_version_tried_and_the_first_one() -> None:
     header, _, *rows = as_table(entries(ROUNDS)).splitlines()
-    assert header == "| Version | Round | Verdict | Passed | Judge (0 to 3) | Cost | Time | What changed |"
+    assert (
+        header == "| Version | Round | Verdict | Passed | Judge (0 to 3) | Cost | Time | What changed, or why nothing |"
+    )
     assert rows == [
         "| v001 | r001 | in use | 40% | – | $0.0100 | 2.0 min |  |",
         "| v002 | r001 | kept | 60% | – | $0.0120 | 2.0 min | Change \\| v002 and more. |",
         "| v003 | r003 | rolled back | 50% | – | $0.0310 | 2.0 min | Change \\| v003 and more. |",
         "| v004 | r004 | rolled back | – | – | – | – | A dearer model. |",
+        "| v002 | r005 | nothing to propose | – | – | – | – | the failures \\| are chance |",
     ]
 
 
@@ -106,7 +118,7 @@ def test_the_version_in_use_is_shown_again_when_its_scores_are_new() -> None:
 
 
 def test_the_first_version_is_shown_even_if_the_first_one_tried_was_not_measured() -> None:
-    unmeasured = ROUNDS[-1] | {"round": "r001", "version": "v001"}
+    unmeasured = ROUNDS[3] | {"round": "r001", "version": "v001"}
     stopped = unmeasured | {"round": "r002", "tried": {"name": "v005", "changed": "x"}, "verdict": None}
     later = record(3, "v001", "v006", True, (0.4, 0.01), (0.6, 0.01))
     assert named([unmeasured, stopped, later]) == [
@@ -115,6 +127,12 @@ def test_the_first_version_is_shown_even_if_the_first_one_tried_was_not_measured
         ("v001", "in use"),
         ("v006", "kept"),
     ]
+
+
+def test_a_history_of_rounds_without_a_proposal_still_works() -> None:
+    found = entries([ROUNDS[-1]])
+    assert named([ROUNDS[-1]]) == [("v002", "nothing to propose")]
+    assert "<circle" not in chart(found).split("not in use")[1]
 
 
 def test_a_chart_without_costs_still_works() -> None:

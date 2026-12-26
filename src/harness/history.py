@@ -6,6 +6,7 @@ from itertools import pairwise
 from typing import Any
 
 from harness.results import MEASURES, RULED
+from harness.rounds import NOTHING_TO_PROPOSE
 
 SURFACE, INK, MUTED, GRID, LINE = "#ffffff", "#191919", "#666666", "#e7e7e7", "#257de0"
 WIDTH, PLOT_HEIGHT, LEFT, RIGHT = 720, 150, 70, 24
@@ -22,17 +23,21 @@ class Entry:
     scores: dict[str, float | None]
     in_use: bool
     changed: str = ""
+    """What the version changed, or why a round had nothing to propose."""
 
 
 def entries(records: list[dict[str, Any]]) -> list[Entry]:
-    """Every version tried, in the order of the rounds.
+    """Every version tried, and every round that ended with nothing to propose, in the order of the rounds.
 
-    Before it comes the version in use that it was compared with, unless its scores are there already.
+    Before a version comes the version in use that it was compared with, unless its scores are there already.
     """
     found: list[Entry] = []
     used: dict[str, float | None] = {}
     for record in records:
         if not (tried := record["tried"]):
+            if record["ended"].startswith(NOTHING_TO_PROPOSE):
+                reason = record["ended"].removeprefix(f"{NOTHING_TO_PROPOSE}: ")
+                found.append(Entry(record["version"], record["round"], NOTHING_TO_PROPOSE, {}, False, reason))
             continue
         verdict = record["verdict"] or {}
         held_out = verdict.get("held_out") or {"before": {}, "after": {}}  # the round could not afford to measure it
@@ -57,7 +62,7 @@ def shown(measure: str, value: float | None) -> str:
 def as_table(found: list[Entry]) -> str:
     titles = [MEASURES[measure].title for measure in RULED.values()]
     rows = [
-        ["Version", "Round", "Verdict", *titles, "What changed"],
+        ["Version", "Round", "Verdict", *titles, "What changed, or why nothing"],
         ["---"] * (len(titles) + 4),
         *(
             [
