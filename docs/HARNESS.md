@@ -249,8 +249,8 @@ model is free, has a price or reports its cost. `--status` and the record show w
 at the same time add up.
 
 `harness improve --history` lists every version that was tried, with its averages on the held-out tasks and the verdict,
-and draws pass rate and cost per version in `results/rounds.svg`. The list also has the rounds that ended with nothing to
-propose, with the reason. Both come from the records alone.
+and draws pass rate and cost per version in `results/rounds.svg`. The list also has the rounds that tried no version
+because there was nothing to propose, with the reason. Both come from the records alone.
 
 No round starts, and no proposal reaches you, with a `base_url` that has more than a scheme, host, port and a usual path
 such as `/v1` or `/api/v1`, because the rest can hold a key. The path may be made of `api`, `openai`, `inference` and a

@@ -147,7 +147,9 @@ def build_parser() -> argparse.ArgumentParser:
     answer.add_argument("--stop", action="store_true", help="end the round; without a verdict nothing changes")
     answer.add_argument("--status", action="store_true", help="show where the round stands")
     answer.add_argument(
-        "--history", action="store_true", help="list every version tried, and draw their scores in results/rounds.svg"
+        "--history",
+        action="store_true",
+        help="list what every round tried, or why it tried nothing, and draw the scores in results/rounds.svg",
     )
     imp.add_argument(
         "--study",

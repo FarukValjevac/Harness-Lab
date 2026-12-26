@@ -27,7 +27,7 @@ class Entry:
 
 
 def entries(records: list[dict[str, Any]]) -> list[Entry]:
-    """Every version tried, and every round that ended with nothing to propose, in the order of the rounds.
+    """Every version tried, and every round that had nothing to propose instead, in the order of the rounds.
 
     Before a version comes the version in use that it was compared with, unless its scores are there already.
     """
