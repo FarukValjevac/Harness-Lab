@@ -30,7 +30,7 @@ A small, readable agent harness that works with any model, from a free local 3B 
 
 **It also catches mistakes while the model works.** In a later test, a reviewer, Haiku again, read the finished work and sent it back with reasons when something was wrong. With this reviewer Haiku passed 27 of 33 runs, without it 21 of 33. That is probably more than chance ([study](results/STUDY.md#what-each-part-adds)).
 
-**A free local model, too.** On 29 November 2026, qwen2.5-coder 3B passed **0 of 4** tasks on its own and **4 of 4** inside the harness, with one run per task. The results page has [this run and all others of the model](results/README.md#all-runs-of-the-3b-model), with their conditions.
+**A free local model, too.** On 29 November 2026, qwen2.5-coder 3B passed **0 of 4** tasks on its own and **4 of 4** inside the harness, with one run per task. The [results page](results/README.md#the-3b-model-with-and-without-the-harness) has the conditions, and the numbers of this model's later and larger runs.
 
 **What's next:** a stronger model, Claude Sonnet 5.6, already passes nearly all of these tasks with the new rule in place, even with the harness's guides, checks, reviewer and context reset switched off. So the next question is whether the harness helps strong models on longer, harder jobs.
 
