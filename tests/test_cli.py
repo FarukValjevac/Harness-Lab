@@ -661,6 +661,32 @@ def test_run_refuses_a_workspace_below_the_folder_of_another_job(
     assert {path: path.lstat().st_mtime_ns for path in ws.parent.rglob("*")} == before
 
 
+@pytest.mark.parametrize(
+    ("link", "workspace"),
+    [("ws/sub/.harness", "ws/sub"), ("ws/sub/.harness", "ws/sub/deeper"), ("ws/long", "ws/long")],
+)
+@pytest.mark.parametrize("start", ["", "/"])
+def test_run_refuses_a_workspace_below_another_job_whatever_the_links_there(
+    ws: Path, capsys: pytest.CaptureFixture[str], link: str, workspace: str, start: str
+) -> None:
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    Path(link).symlink_to(start + "x" * 300)  # longer than a file name can be
+    assert main(["run", workspace, "--task", "task.toml"]) == 2
+    assert f"error: {workspace} is below {ws}, " in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("link", ["ws/sub/.harness", "ws/long"])
+@pytest.mark.parametrize("start", ["", "/"])
+def test_traces_below_a_job_are_refused_whatever_the_links_there(
+    ws: Path, capsys: pytest.CaptureFixture[str], link: str, start: str
+) -> None:
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    Path(link).symlink_to(start + "x" * 300)
+    traces = link.removesuffix("/.harness")
+    assert main(["lessons", traces]) == 2
+    assert f"error: {traces} is in {ws}, " in capsys.readouterr().err
+
+
 def test_run_takes_a_workspace_once_no_folder_above_has_job_state(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     use_model(monkeypatch, lambda: ScriptedModel([]))
     Job(ws).start([load_task(ws.parent / "task.toml")])

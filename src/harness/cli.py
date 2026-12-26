@@ -208,13 +208,27 @@ def folders_behind(path: Path) -> list[Path]:
     return [p for r in real for p in (r, *r.parents)]
 
 
+def same_folder(one: Path, other: Path) -> bool:
+    try:
+        return one.samefile(other)
+    except OSError:  # one of them is missing or cannot be reached
+        return False
+
+
 def depends_on(path: Path, workspace: Path) -> bool:
-    return any(p.exists() and p.samefile(workspace) for p in folders_behind(path))
+    return any(same_folder(p, workspace) for p in folders_behind(path))
+
+
+def has_job(folder: Path) -> bool:
+    try:
+        return Job(folder).exists()
+    except OSError:  # it cannot be reached
+        return False
 
 
 def in_a_job(path: Path) -> bool:
     """Whether a job's commands could have changed what is at a path; prints an error if so."""
-    job = next((p for p in folders_behind(path) if Job(p).exists()), None)
+    job = next((p for p in folders_behind(path) if has_job(p)), None)
     if job is None:
         return False
     print(
@@ -228,8 +242,7 @@ def in_a_job(path: Path) -> bool:
 
 def below_another_job(workspace: Path) -> bool:
     """Whether another job's commands could have prepared a workspace; prints an error if so."""
-    jobs = (p for p in folders_behind(workspace) if Job(p).exists())
-    job = next((p for p in jobs if not (workspace.exists() and p.samefile(workspace))), None)
+    job = next((p for p in folders_behind(workspace) if not same_folder(p, workspace) and has_job(p)), None)
     if job is None:
         return False
     print(
