@@ -689,24 +689,54 @@ def test_traces_below_a_job_are_refused_whatever_the_links_there(
     assert f"error: {traces} is in {ws}, " in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("command", [["lessons"], ["lessons", "--workspace", "."], ["run", ".", "--resume"], ["ping"]])
+def close(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let nothing in a folder be found by its full path: what a folder without rights does, but also for root."""
+
+    def closed(look: Callable[..., os.stat_result]) -> Callable[..., os.stat_result]:
+        def look_from_outside(path: Any, *args: Any, **options: Any) -> os.stat_result:
+            if not isinstance(path, int) and folder in Path(path).parents:
+                raise PermissionError(errno.EACCES, "Permission denied", str(path))
+            return look(path, *args, **options)
+
+        return look_from_outside
+
+    monkeypatch.setattr(os, "stat", closed(os.stat))
+    monkeypatch.setattr(os, "lstat", closed(os.lstat))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["lessons"],
+        ["lessons", "link/../../../runs"],
+        ["lessons", "--workspace", "."],
+        ["run", ".", "--resume"],
+        ["run", "../../clean", "--task", "../../task.toml", "--runs", "link/../../../runs"],
+        ["ping"],
+    ],
+)
 def test_a_folder_that_cannot_be_looked_at_counts_as_one_with_a_job(
     ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str]
 ) -> None:
     Job(ws).start([load_task(ws.parent / "task.toml")])
-    (ws / "sub" / "harness.toml").touch()
+    (ws / "sub" / "a" / "b" / "c").mkdir(parents=True)
+    (ws / "sub" / "link").symlink_to("a/b/c")
+    if command == ["ping"]:
+        (ws / "sub" / "harness.toml").touch()
     monkeypatch.chdir(ws / "sub")
-    stat = os.stat
-
-    def closed(path: Any, *args: Any, **options: Any) -> os.stat_result:
-        if not isinstance(path, int) and ws in Path(path).parents:
-            raise PermissionError(errno.EACCES, "Permission denied", str(path))
-        return stat(path, *args, **options)
-
-    monkeypatch.setattr(os, "stat", closed)  # what a folder without rights does, also for root
+    close(ws, monkeypatch)
     monkeypatch.setattr("harness.cli.role_model", lambda *_: pytest.fail("a model was made"))
     assert main(command) == 2
-    assert f" {ws}, where a job has run or which cannot be looked at" in capsys.readouterr().err
+    assert ", where a job has run or which cannot be looked at" in capsys.readouterr().err
+
+
+def test_a_workspace_keeps_its_own_job_when_its_name_cannot_be_followed(
+    ws: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_model(monkeypatch, lambda: ScriptedModel([]))
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    monkeypatch.chdir(ws)
+    assert main(["run", "missing/..", "--resume", "--runs", "../runs"]) == 0
 
 
 def test_run_takes_a_workspace_once_no_folder_above_has_job_state(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -198,14 +198,14 @@ MAX_LINKS = 40
 
 def folders_behind(path: Path) -> list[Path]:
     """Every folder a path lies in once links are followed, and every folder that holds a link on the way."""
-    path, places = path.absolute(), []
+    places = []  # links are looked for in the path as given: its full name may lead through a closed folder
     for _ in range(MAX_LINKS):
         link = next((step for step in (*reversed(path.parents), path) if os.path.islink(step)), None)
         if link is None:
             break
         places.append(link.parent)
         path = link.parent / link.readlink() / path.relative_to(link)
-    real = [Path(os.path.normpath(place)) for place in (*places, path)]
+    real = [Path(os.path.normpath(place.absolute())) for place in (*places, path)]
     return [p for r in real for p in (r, *r.parents)]
 
 
@@ -251,7 +251,8 @@ def in_a_job(path: Path) -> bool:
 
 def below_another_job(workspace: Path) -> bool:
     """Whether another job's commands could have prepared a workspace; prints an error if so."""
-    job = folder_with_a_job(p for p in folders_behind(workspace) if not same_folder(p, workspace))
+    own = Path(os.path.realpath(workspace))
+    job = folder_with_a_job(p for p in folders_behind(workspace) if not same_folder(p, own))
     if job is None:
         return False
     print(
