@@ -48,7 +48,11 @@ When a phase is done, review its whole diff the same way before starting the nex
 - Results come only from real runs and are added unedited.
 - Never push to `main`. The maintainer's agents squash-merge a pull request, the release one included, once it has been
   reviewed and every check on its newest commit is green. Never merge on a red or running check.
-  Open the maintainer's own pull requests as a draft and mark them ready after the review: a ready one merges by
-  itself once CI is green.
+  Open the maintainer's own pull requests as a draft and mark them ready after the review is posted: a ready one
+  merges by itself once CI is green.
+- Before they merge, the maintainer's agents post their review on the pull request, as a comment and not an approval. It
+  starts with "Automated review" and gives the real findings and what was fixed, or says that nothing was found. It
+  never reads as a review by the maintainer, never reports a review that did not happen, and leaves out the details of
+  security problems that are private or not fixed yet.
 - Never weaken the fence, the sandbox, the workspace limits or the web address checks without the maintainer's
   sign-off. A security problem goes through `SECURITY.md`, not a public issue.
