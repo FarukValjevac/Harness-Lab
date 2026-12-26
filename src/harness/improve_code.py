@@ -97,6 +97,7 @@ CHECKS = {
     "pytest": ["pytest", "-q", "-m", "not docker", *(f"--deselect={name}" for name in NEED_ANSWERS + NEEDS_A_VERSION)],
 }
 """The repository's own checks, as in its CI but for the tests named above."""
+CODER_CHANGED_NOTHING = "the coder changed nothing"
 CHECK_TIMEOUT_S = 1800.0
 CHECK_MEMORY = "4g"
 """For mypy, which reads LangChain too."""
@@ -265,7 +266,7 @@ def allowed_files(copy: Path, start: str, settings: ImproveSettings) -> dict[str
     """What was changed since the commit `start`. Raises if any of it may not be."""
     changed = changed_paths(copy, start, last_commit(copy))
     if not changed:
-        raise ToolError("the coder changed nothing")
+        raise ToolError(CODER_CHANGED_NOTHING)
     paths = sorted(changed)
     reasons = [reason for path in paths if (reason := not_a_part(copy, path))]
     if reasons := reasons + refused_paths(paths, settings, copy):

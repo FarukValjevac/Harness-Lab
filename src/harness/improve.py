@@ -44,6 +44,7 @@ from harness.cost import Spending
 from harness.fence import ImproveSettings, refused_settings
 from harness.grading import Split
 from harness.improve_code import (
+    CODER_CHANGED_NOTHING,
     PARTS,
     change_code,
     changed_session,
@@ -128,6 +129,15 @@ MAX_REPLIES = 60
 THREAD: RunnableConfig = {"configurable": {"thread_id": "round"}, "recursion_limit": 3 * MAX_REPLIES}
 TOO_EXPENSIVE = "could not be measured within the round's limit"
 """The improver reads this, so it has no numbers: an estimate can come from a single held-out task."""
+MAX_REPEATS = 3
+"""So many proposals in a row that are the same, or change nothing, end the round."""
+REFUSED = "refused, and nobody was asked: "
+CHANGES_NOTHING = "it changes nothing"
+EMPTY = {f"error: {REFUSED}{CHANGES_NOTHING}", f"error: {CODER_CHANGED_NOTHING}"}
+"""The answers to a proposal that changes nothing."""
+APPROVED = "Approved as "
+CONTENT = {"propose_change": ("harness_toml", "agents_md", "task"), "propose_recipe": ("recipe",)}
+"""The arguments of a proposal that say what it changes. The others only describe it."""
 BEGIN = "Begin the round. Go on with one tool call at a time until the round is over."
 GO_ON = "Nothing was done, because you called no tool. Call exactly one."
 
@@ -303,12 +313,12 @@ class Steps:
         elif proposal["about"] == "version":
             name = self.lab.next_version()
             update["tried"] = {"name": name, "approved_by": decision["by"], **proposal["new"]}
-            answer = f"Approved as {name}. Measure it now with run_evaluation."
+            answer = f"{APPROVED}{name}. Measure it now with run_evaluation."
         else:
             name = proposal["new"]["name"]
             self.lab.write_recipe(name, proposal["new"]["text"])
             update["new_recipe"], update["ended"] = proposal["new"], "finished"
-            answer = f"Approved as {name}. The round is over."
+            answer = f"{APPROVED}{name}. The round is over."
         return {**self.answered(state, answer), **update}
 
     def write(self, state: State) -> State:
@@ -330,6 +340,9 @@ class Steps:
         update: State = {"messages": added(state, [ToolMessage(answer, tool_call_id=call["id"], name=call["name"])])}
         if state["replies"] >= MAX_REPLIES:
             update["ended"] = out_of_replies()
+        measured = not state["tried"] or state["verdict"]  # an approved version is not dropped
+        if measured and (reason := in_circles({**state, **update})):
+            update["ended"] = f"{NOTHING_TO_PROPOSE}: {reason}"
         return update
 
     def record(self, state: State) -> None:
@@ -347,7 +360,7 @@ class Steps:
             }
             check_text(changed, why, *new.values())
             if reasons := self.refused(state, new["harness_toml"], new["agents_md"]):
-                raise ToolError("refused, and nobody was asked: " + "; ".join(reasons))
+                raise ToolError(REFUSED + "; ".join(reasons))
             shown = [
                 *unified(state["settings"], new["harness_toml"], "harness.toml"),
                 *unified(state["rules"], new["agents_md"], "AGENTS.md"),
@@ -465,7 +478,7 @@ class Steps:
         except RecursionError:
             return ["harness.toml: its values are nested too deeply"]
         if current == proposed and rules == state["rules"]:
-            return ["it changes nothing"]
+            return [CHANGES_NOTHING]
         reasons = refused_settings(current, proposed, parse_settings(state["limits"])) + unsafe_urls(proposed)
         if "Budget" in current.harness.parts and "Budget" not in proposed.harness.parts:
             reasons.append('harness.parts: no proposal may drop "Budget", which limits every run')
@@ -558,6 +571,26 @@ def failures_read(state: State) -> set[str]:
         for call in reply.tool_calls
         if call["name"] == "read_results"
     }
+
+
+def in_circles(state: State) -> str:
+    """Why more proposals would lead nowhere, if the last ones were all the same or changed nothing."""
+    last: list[tuple[str, ...]] = []
+    for reply, answer in pairwise(messages(state)):
+        if not (isinstance(reply, AIMessage) and isinstance(answer, ToolMessage)):
+            continue
+        call = reply.tool_calls[0]
+        if call["name"] not in CONTENT or argument_error(reply, call):
+            continue
+        content = tuple(str(call["args"].get(key) or "").strip() for key in CONTENT[call["name"]])
+        if answer.text.startswith(APPROVED):
+            last = []
+        else:
+            last.append(() if answer.text in EMPTY or not any(content) else (call["name"], *content))
+    last = last[-MAX_REPEATS:]
+    if len(last) < MAX_REPEATS or len(set(last)) > 1:
+        return ""
+    return f"the last {MAX_REPEATS} proposals " + ("were all the same" if last[0] else "changed nothing")
 
 
 def added(state: State, new: list[AnyMessage]) -> list[dict[str, Any]]:

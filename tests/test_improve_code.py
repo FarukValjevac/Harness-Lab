@@ -332,6 +332,14 @@ def test_the_checks_leave_out_exactly_the_tests_that_are_named() -> None:
         assert function in {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
 
 
+def test_changes_of_nothing_end_the_round(code_lab: Lab) -> None:
+    tasks = [f"Leave everything as it is, {n}." for n in range(3)]
+    script = [call("propose_change", changed="Nothing at all.", why="The code is fine.", task=task) for task in tasks]
+    round = steps(code_lab, *script, coder=(say("done"),) * 3)
+    assert go_on(round).state["ended"] == "nothing to propose: the last 3 proposals changed nothing"
+    assert answers(round) == ["error: the coder changed nothing"] * 2
+
+
 def test_a_rejected_change_starts_again_from_the_commit(code_lab: Lab) -> None:
     coder = (*CODED, write(f"{PARTS}/more.py", "MORE = 1\n"), say("done"))
     round = steps(code_lab, CHANGE, CHANGE, coder=coder)
