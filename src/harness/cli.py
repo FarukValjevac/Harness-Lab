@@ -5,10 +5,11 @@ import contextlib
 import getpass
 import os
 import signal
+import stat
 import sys
 import tempfile
 import traceback
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from math import isfinite
 from pathlib import Path
 from typing import Any, get_args
@@ -197,28 +198,53 @@ MAX_LINKS = 40
 
 def folders_behind(path: Path) -> list[Path]:
     """Every folder a path lies in once links are followed, and every folder that holds a link on the way."""
-    path, places = path.absolute(), []
-    for _ in range(MAX_LINKS):
-        link = next((step for step in (*reversed(path.parents), path) if os.path.islink(step)), None)
-        if link is None:
-            break
-        places.append(link.parent)
-        path = link.parent / link.readlink() / path.relative_to(link)
-    real = [Path(os.path.normpath(place)) for place in (*places, path)]
+    places: list[Path] = []
+    here, steps = Path(), [*reversed(path.parts)]
+    while steps:
+        here = Path(os.path.normpath(here / steps.pop()))  # no link is left in here, so ".." can go by name
+        names = (here, Path(os.path.normpath(here.absolute())))  # either can lead through a closed folder
+        link = next((name for name in names if os.path.islink(name)), None)
+        if link and len(places) < MAX_LINKS:
+            places.append(link.parent)
+            here = link.parent
+            steps += reversed(link.readlink().parts)
+    real = [Path(os.path.normpath(place.absolute())) for place in (*places, here)]
     return [p for r in real for p in (r, *r.parents)]
 
 
+def same_folder(one: Path, other: Path) -> bool:
+    try:
+        return one.samefile(other)
+    except OSError:  # one of them is missing or cannot be reached
+        return False
+
+
 def depends_on(path: Path, workspace: Path) -> bool:
-    return any(p.exists() and p.samefile(workspace) for p in folders_behind(path))
+    return any(same_folder(p, workspace) for p in folders_behind(path))
+
+
+def folder_with_a_job(folders: Iterable[Path]) -> Path | None:
+    """The first folder where a job has run or, without one, a folder that may not be looked at."""
+    closed = None
+    for folder in folders:
+        try:
+            if stat.S_ISREG(Job(folder).features_file.stat().st_mode):
+                return folder
+        except PermissionError:  # a job's commands can close its folder
+            closed = folder
+        except OSError:  # nothing is there
+            continue
+    return closed
 
 
 def in_a_job(path: Path) -> bool:
     """Whether a job's commands could have changed what is at a path; prints an error if so."""
-    job = next((p for p in folders_behind(path) if Job(p).exists()), None)
+    job = folder_with_a_job(folders_behind(path))
     if job is None:
         return False
     print(
-        f"error: {path} is in {job}, where a job has run, so its commands could have changed it.\n"
+        f"error: {path} is in {job}, where a job has run or which cannot be looked at, so a job's commands could "
+        "have changed it.\n"
         "Keep settings, task suites, traces and results in a folder outside and run harness from there. If no job is "
         f"open in {job} any more, check what is in it, links included, and delete {job / STATE_DIR}.",
         file=sys.stderr,
@@ -226,13 +252,21 @@ def in_a_job(path: Path) -> bool:
     return True
 
 
-def led_out_of_a_job(workspace: Path) -> bool:
-    """Whether a link in the folder of another job leads to a workspace outside it; prints an error if so."""
-    real = workspace.resolve()
-    job = next((p for p in folders_behind(workspace) if Job(p).exists() and not real.is_relative_to(p.resolve())), None)
+def below_another_job(workspace: Path) -> bool:
+    """Whether another job's commands could have prepared a workspace; prints an error if so."""
+    own = Path(os.path.realpath(workspace))
+    folders = (*folders_behind(workspace), *folders_behind(own))  # past a loop of links only the second is complete
+    job = folder_with_a_job(p for p in folders if not same_folder(p, own))
     if job is None:
         return False
-    print(f"error: {workspace} leads out of {job}, where a job has run; if you mean {real}, name it", file=sys.stderr)
+    print(
+        f"error: {workspace} is below {job}, where a job has run or which cannot be looked at, or reached through a "
+        "link there, so another job's commands could have prepared it.\n"
+        "Use a copy of its files alone, without .git and .harness, in a folder outside. Or, if no job is open in "
+        f"{job} any more, check what {workspace} holds, its own .git and .harness included, and delete "
+        f"{job / STATE_DIR}.",
+        file=sys.stderr,
+    )
     return True
 
 
@@ -281,7 +315,7 @@ def upload(langfuse: Langfuse, trace: Path) -> None:
 
 
 def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs: Path = Path("runs")) -> int:
-    if led_out_of_a_job(workspace):
+    if below_another_job(workspace):
         return 2
     job = Job(workspace.resolve())
     if resume and not job.exists():
@@ -712,8 +746,9 @@ def gen_task(kind: GeneratedKind, seed: int, role: Role, project: Path, out: Pat
 
 
 def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
-    if in_a_job(runs) or (workspace and led_out_of_a_job(workspace)):
+    if in_a_job(runs) or (workspace and below_another_job(workspace)):
         return 2
+    workspace = workspace and workspace.resolve()  # the folder that was checked, whatever its links do later
     # an eval keeps each run's workspace next to its trace; files in there are the agent's
     traces = sorted(p for p in runs.rglob("trace.jsonl") if "workspace" not in p.relative_to(runs).parts)
     if not traces:
