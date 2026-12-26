@@ -63,7 +63,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           uv sync --locked
-          uv run harness improve --level code --study tiny
+          uv run harness improve --level code --study eval
       - if: always()
         run: |
           uv run harness improve --status || true
