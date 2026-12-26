@@ -202,13 +202,12 @@ class Steps:
                 f"a round with spending_limit_usd needs a price in harness.toml for {', '.join(names)}; for models on "
                 "your own machine set minutes_limit in improve.toml instead"
             )
-        if self.level == "code":
-            refuse_without_sandbox(config)
+        commit = self.checked_commit(config) if self.level == "code" else ""
         return {
             "started": now(),
             "study": self.study,
             "level": self.level,
-            "commit": clean_commit(self.lab) if self.level == "code" else "",
+            "commit": commit,
             "version": self.lab.version_in_use(),
             "settings": self.lab.settings.read_text(),
             "rules": self.lab.rules.read_text(),
@@ -225,6 +224,20 @@ class Steps:
             "decisions": [],
             "ended": "",
         }
+
+    def checked_commit(self, config: Config) -> str:
+        """The commit to start from. Its own checks have to pass, or no change could ever pass them."""
+        refuse_without_sandbox(config)
+        commit = clean_commit(self.lab)
+        self.model(config)  # a missing key ends the round before the checks, which take minutes
+        copy = self.lab.round_folder() / "unchanged"
+        _, failed = run_checks(self.lab, commit, {}, copy, self.runner(self.lab, commit, copy, config), self.show)
+        if failed:
+            raise RoundError(
+                f"the code as it is fails {failed.name}, so no change could pass. Correct and commit it first:\n"
+                f"{failed.report}"
+            )
+        return commit
 
     def baseline(self, state: State) -> State:
         config = parse_config(state["settings"], env={})
@@ -747,7 +760,8 @@ def go_on(steps: Steps, decision: Decision | None = None) -> Status:
         graph.invoke(None if found else {"ended": ""}, THREAD, durability="sync")
         after = _status(steps, graph)
         assert after
-        return replace(after, round=file.parent.name)
+        # from its own folder: once a round is over, its record is there and the lab names the folder of the next one
+        return replace(after, round=file.parent.name, spent=spent(steps.lab, file.parent))
 
 
 def stop(steps: Steps) -> Status:

@@ -60,14 +60,20 @@ CODED: tuple[Step, ...] = (write(f"{PARTS}/budget.py"), say("done"))
 
 @dataclass
 class FakeRunner:
-    """Passes every check but the one that `fails`."""
+    """Passes every check but the one that `fails`. `ran` leaves out the checks of the commit as it is."""
 
     fails: str = ""
+    fails_unchanged: str = ""
+    unchanged: list[str] = field(default_factory=list)
     ran: list[str] = field(default_factory=list)
     seen: dict[str, str] = field(default_factory=dict)
     """The files of the copy that was checked."""
 
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+        if cwd.name == "unchanged":
+            self.unchanged.append(" ".join(argv))
+            failed = self.fails_unchanged and argv == CHECKS[self.fails_unchanged]
+            return Outcome(int(bool(failed)), "the reason" if failed else "")
         self.ran.append(" ".join(argv))
         self.seen = {
             str(p.relative_to(cwd)): p.read_text() for p in cwd.rglob("*") if p.is_file() and ".git" not in p.parts
@@ -199,6 +205,17 @@ def test_a_change_that_fails_a_check_goes_back_with_the_report(code_lab: Lab, fa
     assert answer.endswith("the reason at the end") and len(answer) < 1000
     assert len(runner.ran) == list(CHECKS).index(fails) + 1  # the first failure ends them
     assert cast(FakeBench, round.bench).measured == ["v001 eval x1", "v001 held-out x2"]
+
+
+def test_code_that_fails_its_own_checks_starts_no_round(code_lab: Lab) -> None:
+    runner = FakeRunner(fails_unchanged="pytest")
+    round = steps(code_lab, CHANGE, runner=runner)
+    with pytest.raises(RoundError, match=r"the code as it is fails pytest, .*\nthe reason"):
+        go_on(round)
+    assert status(round) is None and not cast(FakeBench, round.bench).measured
+    runner.fails_unchanged = ""
+    assert go_on(round).waiting  # nothing of it is left in the way
+    assert runner.unchanged == [" ".join(argv) for argv in CHECKS.values()] * 2
 
 
 def replaced_by_a_link(file: Path) -> None:
@@ -373,10 +390,10 @@ def test_code_that_changes_while_a_round_works_ends_the_step(code_lab: Lab, befo
     model, asked = round.model(Config()), 0
     bench = cast(CodeBench, round.bench)
 
-    def change_it(config: Config) -> Any:  # asked for before the baseline and before each reply
+    def change_it(config: Config) -> Any:  # asked for at the start, before the baseline and before each reply
         nonlocal asked
         asked += 1
-        if asked == {"baseline": 1, "coder": 2, "evaluation": 3}[before]:
+        if asked == {"baseline": 2, "coder": 3, "evaluation": 4}[before]:
             edited(code_lab)
         return model
 
@@ -534,6 +551,7 @@ def test_the_command_starts_a_round_on_the_code(
     monkeypatch.setattr(cli, "Lab", lambda: code_lab)
     monkeypatch.setattr(cli, "Bench", lambda *_: CodeBench(coder=free([say("done")])))
     monkeypatch.setattr(cli, "role_model", lambda *_: improver)
+    monkeypatch.setattr("harness.improve.run_checks", lambda *_: ([], None))
     assert cli.main(["improve", "--level", "code"]) == 1  # the improver's script is over
     assert improver.calls[1][-1]["content"] == "budget.py\ncitations.py"
     assert "the coder changed nothing" in improver.calls[2][-1]["content"]

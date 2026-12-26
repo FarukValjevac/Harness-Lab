@@ -75,6 +75,10 @@ class FakeBench:
         return {f"{split}-secret-9": "Failed: 1 failed"}
 
 
+SETTINGS = (ROOT / "versions/v001/harness.toml").read_text()
+"""Not those of the checkout, which a person may have set to other models."""
+
+
 @pytest.fixture
 def lab(tmp_path: Path) -> Lab:
     """A checkout with what a round needs, and one task in each split."""
@@ -83,8 +87,8 @@ def lab(tmp_path: Path) -> Lab:
     (lab.root / "recipes").mkdir()
     shutil.copyfile(ROOT / "recipes/r001.md", lab.root / "recipes/r001.md")
     shutil.copytree(ROOT / "practice/easy/workspace", lab.suite.workspace)
-    for file in ("harness.toml", "improve.toml"):
-        shutil.copyfile(ROOT / file, lab.root / file)
+    lab.settings.write_text(SETTINGS)
+    shutil.copyfile(ROOT / "improve.toml", lab.root / "improve.toml")
     for rules in (lab.rules, lab.root / "versions/v001/AGENTS.md"):
         rules.write_text("# lumen\n")
     task = (ROOT / "practice/easy/tasks/chunk.toml").read_text()
@@ -245,9 +249,6 @@ def test_a_stop_while_measuring_loses_nothing(lab: Lab, problem: Any) -> None:
     found = go_on(round)
     assert found.waiting and found.waiting["what"] == "a new recipe"
     assert found.state["verdict"] and found.state["verdict"]["kept"]
-
-
-SETTINGS = (ROOT / "harness.toml").read_text()
 
 
 @pytest.mark.parametrize(
