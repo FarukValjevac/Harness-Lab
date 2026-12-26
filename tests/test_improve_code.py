@@ -340,6 +340,11 @@ def test_changes_of_nothing_end_the_round(code_lab: Lab) -> None:
     assert answers(round) == ["error: the coder changed nothing"] * 2
 
 
+def test_the_same_task_ends_the_round_whatever_the_coder_makes_of_it(code_lab: Lab) -> None:
+    round = steps(code_lab, *[CHANGE] * 3, coder=(say("done"), *CODED, say("done")), runner=FakeRunner("pytest"))
+    assert go_on(round).state["ended"] == "nothing to propose: the last 3 proposals were all the same"
+
+
 def test_a_rejected_change_starts_again_from_the_commit(code_lab: Lab) -> None:
     coder = (*CODED, write(f"{PARTS}/more.py", "MORE = 1\n"), say("done"))
     round = steps(code_lab, CHANGE, CHANGE, coder=coder)

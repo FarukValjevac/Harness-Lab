@@ -8,6 +8,7 @@ neither loses nor repeats one.
 """
 
 import hashlib
+import json
 import time
 import tomllib
 from collections.abc import Callable
@@ -136,8 +137,9 @@ CHANGES_NOTHING = "it changes nothing"
 EMPTY = {f"error: {REFUSED}{CHANGES_NOTHING}", f"error: {CODER_CHANGED_NOTHING}"}
 """The answers to a proposal that changes nothing."""
 APPROVED = "Approved as "
-CONTENT = {"propose_change": ("harness_toml", "agents_md", "task"), "propose_recipe": ("recipe",)}
-"""The arguments of a proposal that say what it changes. The others only describe it."""
+PROPOSALS = {"propose_change", "propose_recipe"}
+DESCRIBE = {"changed", "why"}
+"""The arguments that only describe a proposal. The others are what it changes."""
 BEGIN = "Begin the round. Go on with one tool call at a time until the round is over."
 GO_ON = "Nothing was done, because you called no tool. Call exactly one."
 
@@ -575,22 +577,25 @@ def failures_read(state: State) -> set[str]:
 
 def in_circles(state: State) -> str:
     """Why more proposals would lead nowhere, if the last ones were all the same or changed nothing."""
-    last: list[tuple[str, ...]] = []
+    last: list[tuple[str, bool]] = []
+    """The content of each proposal, and whether it changed nothing."""
     for reply, answer in pairwise(messages(state)):
         if not (isinstance(reply, AIMessage) and isinstance(answer, ToolMessage)):
             continue
         call = reply.tool_calls[0]
-        if call["name"] not in CONTENT or argument_error(reply, call):
-            continue
-        content = tuple(str(call["args"].get(key) or "").strip() for key in CONTENT[call["name"]])
-        if answer.text.startswith(APPROVED):
+        measured = call["name"] == "run_evaluation" and not answer.text.startswith("error: ")
+        if measured or answer.text.startswith(APPROVED):
             last = []
-        else:
-            last.append(() if answer.text in EMPTY or not any(content) else (call["name"], *content))
+        elif call["name"] in PROPOSALS and not argument_error(reply, call):
+            texts = {key: str(value or "").strip() for key, value in call["args"].items() if key not in DESCRIBE}
+            content = sorted((key, text) for key, text in texts.items() if text)
+            last.append((json.dumps(content), answer.text in EMPTY or not content))
     last = last[-MAX_REPEATS:]
-    if len(last) < MAX_REPEATS or len(set(last)) > 1:
+    if len(last) < MAX_REPEATS:
         return ""
-    return f"the last {MAX_REPEATS} proposals " + ("were all the same" if last[0] else "changed nothing")
+    if all(empty for _, empty in last):
+        return f"the last {MAX_REPEATS} proposals changed nothing"
+    return f"the last {MAX_REPEATS} proposals were all the same" if len({content for content, _ in last}) == 1 else ""
 
 
 def added(state: State, new: list[AnyMessage]) -> list[dict[str, Any]]:

@@ -383,6 +383,7 @@ def test_different_proposals_go_on(lab: Lab) -> None:
     broken = AIMessage('{"name": "propose_change", "arguments": {"agents_md": "}')
     other = proposal(harness_toml=NO_SANDBOX + "# other\n")
     script = [same, same, other, same, empty, empty, broken, broken, broken, same]
+    script += [proposal(rules=f"# {n}") for n in range(3)]  # an argument that there is not
     assert go_on(steps(lab, *script, CHANGE)).waiting
 
 
@@ -394,9 +395,10 @@ def test_a_person_is_asked_until_the_same_proposal_was_rejected_three_times(lab:
 
 
 def test_an_approved_version_is_still_measured_when_its_proposal_comes_again(lab: Lab) -> None:
-    round = steps(lab, *[CHANGE] * 5, MEASURE, RECIPE)
+    round = steps(lab, *[CHANGE] * 5, MEASURE, READ, RECIPE)
     go_on(round)
-    assert approve(round).waiting and not lab.records.exists()
+    found = approve(round).waiting
+    assert found and found["what"] == "a new recipe"
 
 
 def test_files_changed_by_hand_are_not_overwritten(lab: Lab) -> None:
