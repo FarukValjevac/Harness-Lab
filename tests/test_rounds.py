@@ -353,6 +353,54 @@ def test_an_approved_version_is_measured_before_the_improver_can_end_the_round(l
     assert record(lab)["written"] and lab.version_in_use() == "v002"
 
 
+def proposal(why: str = "It may help the worker.", **change: Any) -> AIMessage:
+    return call("propose_change", changed="Another setting.", why=why, **change)
+
+
+NO_SANDBOX = SETTINGS.replace('kind = "docker"', 'kind = "local"')
+SAME = "nothing to propose: the last 3 proposals were all the same"
+EMPTY = "nothing to propose: the last 3 proposals changed nothing"
+
+
+@pytest.mark.parametrize(
+    ("script", "ended"),
+    [
+        ([proposal(f"Reason number {n}.", harness_toml=NO_SANDBOX) for n in range(3)], SAME),
+        ([proposal(harness_toml=NO_SANDBOX), READ] * 3, SAME),
+        ([RECIPE] * 3, SAME),
+        ([proposal(harness_toml=SETTINGS + f"# {n}\n") for n in range(3)], EMPTY),
+        ([proposal(), proposal(agents_md=" "), proposal(agents_md="# lumen")], EMPTY),
+    ],
+)
+def test_an_improver_that_goes_in_circles_ends_the_round(lab: Lab, script: list[Step], ended: str) -> None:
+    round = steps(lab, *script)
+    assert go_on(round).state["ended"] == record(lab)["ended"] == ended
+    assert len([answer for answer in answers(round) if answer.startswith("error: ")]) == 2  # the third ends it
+
+
+def test_different_proposals_go_on(lab: Lab) -> None:
+    same, empty = proposal(harness_toml=NO_SANDBOX), proposal(agents_md="# lumen")
+    broken = AIMessage('{"name": "propose_change", "arguments": {"agents_md": "}')
+    other = proposal(harness_toml=NO_SANDBOX + "# other\n")
+    script = [same, same, other, same, empty, empty, broken, broken, broken, same]
+    script += [proposal(rules=f"# {n}") for n in range(3)]  # an argument that there is not
+    assert go_on(steps(lab, *script, CHANGE)).waiting
+
+
+def test_a_person_is_asked_until_the_same_proposal_was_rejected_three_times(lab: Lab) -> None:
+    round = steps(lab, *[CHANGE] * 3)
+    go_on(round)
+    assert reject(round, "No.").waiting and reject(round, "No.").waiting
+    assert reject(round, "No.").state["ended"] == SAME
+
+
+def test_an_approved_version_is_still_measured_when_its_proposal_comes_again(lab: Lab) -> None:
+    round = steps(lab, *[CHANGE] * 5, MEASURE, READ, RECIPE)
+    go_on(round)
+    found = approve(round).waiting
+    assert found and found["what"] == "a new recipe"
+
+
 def test_files_changed_by_hand_are_not_overwritten(lab: Lab) -> None:
     round = steps(lab, CHANGE, MEASURE)
     go_on(round)
