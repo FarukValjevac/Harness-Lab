@@ -11,3 +11,10 @@ model = "claude-haiku-5-5"
 effort = "low"
 max_tokens = 16000
 context_tokens = 100000
+
+[models.sonnet]                # as haiku, for about twenty times its price
+provider = "anthropic"
+model = "claude-sonnet-5-6"
+effort = "low"
+max_tokens = 16000
+context_tokens = 100000

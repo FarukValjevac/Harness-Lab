@@ -1,6 +1,6 @@
 # Results
 
-> **WIP (work in progress):** the final results are still to come. The tables on this page are from early, small runs, and later runs don't confirm them yet. The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness, and most runs with the harness ended at the time or step limit. Stronger models pass almost all of these tasks without the harness too. A first small run on harder tasks shows no clear difference between the configurations. More runs are to come.
+> **WIP (work in progress):** the final results are still to come. The tables on this page are from early, small runs, and later runs don't confirm them yet. The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness, and most runs with the harness ended at the time or step limit. Stronger models pass almost all of these tasks without the harness too. On harder tasks, Claude Haiku 5.5 passed more with the harness than without it, but not by enough to be sure, and the reviewer seems to add the most. Claude Sonnet 5.6 passes nearly all of them without it. [STUDY.md](STUDY.md) has what each part adds, per model.
 
 Results are written by `harness eval` to this folder. Each file names the model and provider, the harness version and, in a table of roles, the provider, model and endpoint of every role (files from before versions existed name only the model and provider); it shows the averages per run with their noise ([how to read them](../docs/HARNESS.md#running-an-eval); older files have fewer measures, count only the worker's tokens and have no noise) and how many attempts a task had (`max_attempts`; the tables without that column had one), and every trace starts with the same version, providers, models and endpoints, so results from hosted models stay comparable when a model name later points elsewhere. The run of 29 November 2026 ([`2026-11-29-harness-coder-bare+full.md`](2026-11-29-harness-coder-bare+full.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
 
@@ -65,6 +65,16 @@ To reproduce: `uv run harness eval --only bare,full --tasks fix-word-count,resea
 
 To reproduce: make `claude-haiku-5-5` the worker as in [docs/MODELS.md](../docs/MODELS.md#claude), with `effort = "low"`, `max_tokens = 16000`, `context_tokens = 100000`, `max_steps = 60`, `max_minutes = 15`, `max_dollars = 0.15` and the model's prices. Put `versions/v001/AGENTS.md` in place of the hard project's `AGENTS.md`, which has changed since. Then run `uv run harness eval --split tiny --repeat 3 --workers 6`.
 
+## The study: what each part adds, per model
+
+**WIP:** two of the three files ended at their limit in dollars before every configuration had run. [STUDY.md](STUDY.md) puts them side by side with the early runs of the 3B model, with every number. All were made after the round of improvement below, on the held-out hard tasks, with low effort and on GitHub-hosted runners (`ubuntu-24.04`): Claude Haiku 5.5 from Anthropic ([first file](2026-12-26-study-haiku.md), [second file](2026-12-26-study-haiku-2.md)) and Claude Sonnet 5.6 from Anthropic ([file](2026-12-26-study-sonnet.md)).
+
+- *With Haiku the harness probably helps.* More runs passed than without it, but by less than twice the noise, and most of the difference comes from the one research task. A run costs more, and a passed task about the same.
+- *The reviewer adds the most of all parts with Haiku.* This difference is about twice the noise. The checks matter in the one research task: without them most answers failed the grader's strict check of the citations, though the judge found their facts and sources right. The guides and the context reset show no clear effect.
+- *Sonnet passes nearly every run without a harness.* So these tasks can't show what a harness adds to a model of that size.
+
+To reproduce: `uv run harness study` with the options at the top of each file, and the settings named at the end of [STUDY.md](STUDY.md#what-to-keep-in-mind).
+
 ## The first round of improvement
 
 **WIP:** one round with one model. In a [round](../docs/HARNESS.md#rounds-of-improvement), the harness lets a model propose a better version of itself, and a rule in code keeps it or rolls it back. This one used Claude Haiku 5.5 with low effort in every role and a limit in dollars ([record](rounds/r001.json), [chart](rounds.svg)).
@@ -75,4 +85,4 @@ To reproduce: make `claude-haiku-5-5` the worker as in [docs/MODELS.md](../docs/
 - *Research did not change through the rule.* The model does not see it in research tasks, so the changes there, up and down, are chance.
 - *What was approved,* by the maintainer's agent and not by a person: the proposal for `AGENTS.md`, and the second version of the improver's new [recipe](../recipes/r002.md). The first was sent back, as one point told the improver to overrule the verdict.
 
-The hard project now uses the rules of `v002`. The results above are from before.
+The hard project now uses the rules of `v002`. The first run on hard tasks was made before it, the study after it.
