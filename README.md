@@ -161,7 +161,7 @@ agent = create_agent(model, tools=tools, middleware=[LoopBreaker(), Budget(max_c
 
 ## Self-improvement
 
-**WIP (work in progress):** in the first real round, with Claude Haiku 5.5, one new rule for the worker made a large difference on the held-out hard tasks and was kept. The maintainer's agent approved it, not a person. It also showed that many of those tasks were hard for the same reason, so a gain like this can't be expected again ([more](results/README.md#the-first-round-of-improvement)). No round with `--level code` has led to a kept change yet.
+**WIP (work in progress):** in the first real round, with Claude Haiku 5.5, one new rule for the worker made a large difference on the held-out hard tasks and was kept. The maintainer's agent approved it, not a person. It also showed that many of those tasks were hard for the same reason, so a gain like this can't be expected again ([more](results/README.md#the-first-round-of-improvement)). Rounds with `--level code` ran too, but none led to a kept change yet ([why](results/README.md#the-first-rounds-on-the-code)).
 
 `harness improve` runs one round. The `improver` model reads the failed runs of the hard tasks and proposes a change to the settings, to the worker's rules or, with `--level code`, to the code of the parts. What keeps it safe:
 

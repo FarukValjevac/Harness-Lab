@@ -286,6 +286,9 @@ have changed and not committed.
    commands that open the pull request. A branch of that name with other content is never moved: the round asks you to
    rename it.
 
+Some changes can't pass, because tests hold the exact wording and are in the fence: the standard instructions of the
+worker and the reviewer, for example. A round on the settings can change those, in `[harness.instructions]`.
+
 Nothing but your reading of the diff protects you from approved code that means harm:
 
 - It can reach whatever you can reach: your files, the network, the answers of the held-out tasks, and the keys of other
