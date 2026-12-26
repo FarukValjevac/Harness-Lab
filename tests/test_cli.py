@@ -634,27 +634,54 @@ def test_settings_are_read_again_once_the_job_state_is_removed(ws: Path, monkeyp
     assert main(["ping"]) == 0
 
 
-@pytest.mark.parametrize(
-    "command", [["run", "ws/app", "--task", "task.toml"], ["lessons", "--workspace", "ws/app"]], ids=["run", "lessons"]
-)
-def test_a_workspace_inside_the_folder_of_a_job_has_to_be_a_real_folder(
-    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str]
+@pytest.mark.parametrize("options", [["--task", "task.toml"], ["--task", "task.toml", "--start-over"], ["--resume"]])
+@pytest.mark.parametrize("workspace", ["ws/app", "ws/deep/er", "ws/new", "ws/out", "alias", "ws/out/../other"])
+def test_run_refuses_a_workspace_below_the_folder_of_another_job(
+    ws: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    workspace: str,
+    options: list[str],
+) -> None:
+    other = ws.parent / "other"
+    for folder in (ws / "app", ws / "deep" / "er", other):
+        folder.mkdir(parents=True)
+    (ws / "out").symlink_to(other)
+    (ws.parent / "alias").symlink_to("ws/app")
+    for folder in (ws / "app", ws / "deep" / "er", other, ws):
+        Job(folder).start([load_task(ws.parent / "task.toml")])
+    before = {path: path.lstat().st_mtime_ns for path in ws.parent.rglob("*")}
+    use_model(monkeypatch, lambda: ScriptedModel([]))
+    monkeypatch.setattr("harness.repo.subprocess.run", lambda *_, **__: pytest.fail("git was used"))
+    monkeypatch.setattr("harness.cli.run_job", lambda *_, **__: pytest.fail("the job went on"))
+
+    assert main(["run", workspace, *options]) == 2
+    error = capsys.readouterr().err
+    assert error.startswith(f"error: {workspace} is below {ws}, ") and f"delete {ws / '.harness'}" in error
+    assert {path: path.lstat().st_mtime_ns for path in ws.parent.rglob("*")} == before
+
+
+def test_run_takes_a_workspace_once_no_folder_above_has_job_state(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    use_model(monkeypatch, lambda: ScriptedModel([]))
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    command = ["run", "ws/sub", "--task", "task.toml"]
+    assert main(command) == 2
+    shutil.rmtree(ws / ".harness")
+    assert main(command) == 0
+
+
+@pytest.mark.parametrize("workspace", ["ws", "./ws/../ws", "ws/sub/..", "alias", "alias/sub/..", "ws/self"])
+def test_a_workspace_keeps_its_own_job_under_every_name(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, workspace: str
 ) -> None:
     use_model(monkeypatch, lambda: ScriptedModel([]))
-    monkeypatch.setattr("harness.cli.run_job", lambda *args, **kwargs: JobSummary())
-    monkeypatch.chdir(ws.parent)
+    (ws.parent / "alias").symlink_to("ws")
+    (ws / "self").symlink_to(".")
     Job(ws).start([load_task(ws.parent / "task.toml")])
-    other = ws.parent / "other"
-    other.mkdir()
-    (ws / "app").symlink_to(other)
-    assert main(command) == 2
-    assert f"leads out of {ws}" in capsys.readouterr().err
-    assert list(other.iterdir()) == []
-
-    (ws / "app").unlink()
-    (ws / "app").mkdir()
-    main(command)
-    assert "leads out of" not in capsys.readouterr().err
+    assert main(["run", workspace, "--resume"]) == 0
+    assert main(["run", workspace, "--task", "task.toml", "--start-over"]) == 0
+    monkeypatch.chdir(ws / "sub")
+    assert main(["run", "..", "--resume", "--runs", "../../runs"]) == 0
 
 
 @pytest.mark.parametrize("option", ["--suite", "--configs"])

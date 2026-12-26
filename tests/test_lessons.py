@@ -7,10 +7,12 @@ from typing import Any
 import pytest
 
 from harness.cli import main
+from harness.job import Job
 from harness.lessons import accept_lessons, add_lessons, analyse, failures_markdown, proposals
 from harness.parts import Budget
 from harness.parts.screener import WARNINGS
 from harness.parts.tools import ToolError
+from harness.task import TaskSpec
 from harness.trace import Tracer
 
 
@@ -152,6 +154,37 @@ def test_lessons_are_written_only_inside_the_workspace(
     assert main(["lessons", str(tmp_path / "runs"), "--workspace", str(ws)]) == 2
     assert "error: 'AGENTS.md' is outside the workspace" in capsys.readouterr().err
     assert outside.read_text() == "# Map\n"
+
+
+@pytest.mark.parametrize("workspace", ["ws/app", "ws/out", "alias"])
+def test_no_lessons_for_a_workspace_below_the_folder_of_a_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], workspace: str
+) -> None:
+    runs(tmp_path / "runs")
+    ws, other = tmp_path / "ws", tmp_path / "other"
+    for folder in (ws / "app", other):
+        folder.mkdir(parents=True)
+        (folder / "AGENTS.md").write_text("# Map\n")
+    (ws / "out").symlink_to(other)
+    (tmp_path / "alias").symlink_to("ws/app")
+    Job(ws).start([TaskSpec(id="one", goal="Create the file one.py", acceptance=["it exists"])])
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO("y\n"))
+    monkeypatch.setattr("harness.repo.subprocess.run", lambda *_, **__: pytest.fail("git was used"))
+    assert main(["lessons", "--workspace", workspace]) == 2
+    assert f"error: {workspace} is below {ws}, " in capsys.readouterr().err
+    assert (ws / "app/AGENTS.md").read_text() == (other / "AGENTS.md").read_text() == "# Map\n"
+    assert not (tmp_path / "runs/failures.md").exists()
+
+
+def test_lessons_for_a_workspace_with_its_own_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runs(tmp_path / "runs")
+    (tmp_path / "ws").mkdir()
+    (tmp_path / "alias").symlink_to("ws")
+    Job(tmp_path / "ws").start([TaskSpec(id="one", goal="Create the file one.py", acceptance=["it exists"])])
+    monkeypatch.setattr("sys.stdin", io.StringIO("y\n"))
+    assert main(["lessons", str(tmp_path / "runs"), "--workspace", str(tmp_path / "alias")]) == 0
+    assert "Read a file with read_file" in (tmp_path / "ws/AGENTS.md").read_text()
 
 
 def test_only_the_harness_own_traces_are_analysed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

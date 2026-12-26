@@ -226,13 +226,20 @@ def in_a_job(path: Path) -> bool:
     return True
 
 
-def led_out_of_a_job(workspace: Path) -> bool:
-    """Whether a link in the folder of another job leads to a workspace outside it; prints an error if so."""
-    real = workspace.resolve()
-    job = next((p for p in folders_behind(workspace) if Job(p).exists() and not real.is_relative_to(p.resolve())), None)
+def below_another_job(workspace: Path) -> bool:
+    """Whether another job's commands could have prepared a workspace; prints an error if so."""
+    jobs = (p for p in folders_behind(workspace) if Job(p).exists())
+    job = next((p for p in jobs if not (workspace.exists() and p.samefile(workspace))), None)
     if job is None:
         return False
-    print(f"error: {workspace} leads out of {job}, where a job has run; if you mean {real}, name it", file=sys.stderr)
+    print(
+        f"error: {workspace} is below {job}, where a job has run, or reached through a link there, so that job's "
+        "commands could have prepared it.\n"
+        "Use a copy of its files alone, without .git and .harness, in a folder outside. Or, if no job is open in "
+        f"{job} any more, check what {workspace} holds, its own .git and .harness included, and delete "
+        f"{job / STATE_DIR}.",
+        file=sys.stderr,
+    )
     return True
 
 
@@ -281,7 +288,7 @@ def upload(langfuse: Langfuse, trace: Path) -> None:
 
 
 def run(workspace: Path, tasks: list[Path], resume: bool, start_over: bool, runs: Path = Path("runs")) -> int:
-    if led_out_of_a_job(workspace):
+    if below_another_job(workspace):
         return 2
     job = Job(workspace.resolve())
     if resume and not job.exists():
@@ -712,7 +719,7 @@ def gen_task(kind: GeneratedKind, seed: int, role: Role, project: Path, out: Pat
 
 
 def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
-    if in_a_job(runs) or (workspace and led_out_of_a_job(workspace)):
+    if in_a_job(runs) or (workspace and below_another_job(workspace)):
         return 2
     # an eval keeps each run's workspace next to its trace; files in there are the agent's
     traces = sorted(p for p in runs.rglob("trace.jsonl") if "workspace" not in p.relative_to(runs).parts)
