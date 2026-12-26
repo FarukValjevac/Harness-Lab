@@ -1,6 +1,6 @@
 # Results
 
-> **WIP (work in progress):** the final results are still to come. The tables on this page are from early, small runs, and later runs don't confirm them yet. The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness, and most runs with the harness ended at the time or step limit. Stronger models pass almost all of these tasks without the harness too. On harder tasks, Claude Haiku 5.5 passed more with the harness than without it, but not by enough to be sure, and the reviewer seems to add the most. Claude Sonnet 5.6 passes nearly all of them without it. [STUDY.md](STUDY.md) has what each part adds, per model.
+> **WIP (work in progress):** the final results are still to come. On 29 November 2026, a free 3B model passed 0 of 4 tasks on its own and 4 of 4 inside the harness, with one run per task. On 25 December 2026, on slower machines and with three runs per task, on all 12 tasks, it passed 0 of 36 runs on its own and 0 to 2 of 36 inside the harness ([table](#the-3b-model-with-and-without-the-harness)). Stronger models pass almost all of these tasks without the harness too. On harder tasks, Claude Haiku 5.5 passed more with the harness than without it, but not by enough to be sure, and the reviewer seems to add the most. Claude Sonnet 5.6 passes nearly all of them without it. [STUDY.md](STUDY.md) has what each part adds, per model.
 
 Results are written by `harness eval` to this folder. Each file names the model and provider, the harness version and, in a table of roles, the provider, model and endpoint of every role (files from before versions existed name only the model and provider); it shows the averages per run with their noise ([how to read them](../docs/HARNESS.md#running-an-eval); older files have fewer measures, count only the worker's tokens and have no noise) and how many attempts a task had (`max_attempts`; the tables without that column had one), and every trace starts with the same version, providers, models and endpoints, so results from hosted models stay comparable when a model name later points elsewhere. The run of 29 November 2026 ([`2026-11-29-harness-coder-bare+full.md`](2026-11-29-harness-coder-bare+full.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
 
@@ -17,6 +17,19 @@ Results are written by `harness eval` to this folder. Each file names the model 
 | title-small-words | ✗ | ✓ |
 
 **What this run shows.** In this run the same 3B model failed every task on its own and passed every task inside the harness. The bare model stopped early: it averaged about five steps and declared the work done before the change was made or tested. Without checks nothing stops it, so the first plain-text reply ends the run. With the full harness it can't finish until ruff, mypy, pytest and the reviewer agree (or, for research, the citation check passes). It took more steps to get there, and the hidden graders confirmed the work.
+
+## The 3B model with and without the harness
+
+All published runs of the same model, qwen2.5-coder 3B with an 8,192-token context window, without the harness (`bare`) and with it (`full`). The last column counts only the 4 tasks of 29 November, which are among the 12:
+
+| Date | Harness | Machines | Tasks × runs | bare | full | The 4 tasks of 29 November: bare, full |
+|---|---|---|---|---|---|---|
+| 29 November 2026 ([file](2026-11-29-harness-coder-bare+full.md)) | v1's agent loop, commit not recorded | one faster machine, not named in the file ([#210](https://github.com/FarukValjevac/Harness-Lab/pull/210)) | 4 × 1 | **0/4** | **4/4** | 0/4, 4/4 |
+| 25 December 2026 ([file](2026-12-25-harness-coder-bare+full-v1-loop.md)) | v1's agent loop, `e1895df` | GitHub's free Linux runners, no GPU | 12 × 3 | 0/36 | 0/36 | 0/12, 0/12 |
+| 25 December 2026 ([file](2026-12-25-harness-coder-bare+full.md)) | v2's agent loop, `e729915` | GitHub's free Linux runners, no GPU | 12 × 3 | 0/36 | 2/36 | 0/12, 2/12 |
+| 25 December 2026 ([file](2026-12-25-harness-coder-full+no-guides+no-checks+no-reviewer+no-reset.md)) | v2's agent loop, `c7fdbeb`, 16 minutes per session | GitHub's free Linux runners, no GPU | 12 × 3 | – | 1/36 | –, 1/12 |
+
+An eval before the one of 29 November passed 0 of 4 both ways because of bugs in the harness, which were fixed first ([#43](https://github.com/FarukValjevac/Harness-Lab/issues/43)). In the run at `e729915`, 34 of the 36 runs with the harness ended at the time or step limit. The runs with one part switched off are in the next section and in the last file of the table.
 
 ## Ablations: one part switched off
 
@@ -46,7 +59,7 @@ Each configuration is the full harness with one part removed ([`2026-11-30-harne
 **What it doesn't show yet.**
 
 - *How much each part adds, reliably.* Each ablation ran once on 4 tasks. Ranking the parts needs `--repeat` and more tasks, as in the [study](STUDY.md).
-- *How it does on new tasks.* These 4 tasks are the ones the first eval run exposed problems on, and the harness was fixed against them ([#43](https://github.com/FarukValjevac/Harness-Lab/issues/43)). Later runs covered all 12 tasks in the suite and don't confirm the early result yet.
+- *How it does on new tasks.* These 4 tasks are the ones the first eval run exposed problems on, and the harness was fixed against them ([#43](https://github.com/FarukValjevac/Harness-Lab/issues/43)). The runs of 25 December cover all 12 tasks in the suite ([table](#the-3b-model-with-and-without-the-harness)).
 - *How stable it is.* Each task ran once, and the full harness averaged 7.9 minutes against an 8-minute limit per session, so some passes were close to timing out. In later runs on slower machines, each task ran three times and most runs with the harness ended at the time or step limit.
 - *A fair research comparison.* In the runs above, the model without guides was never told the `Sources:` answer format that the grader requires, so bare research failed on format, whatever the model knew. Runs from now on name the format in every research task, in every configuration; the results above are unchanged.
 - *Whether the harness matters more than the model.* The tables above cover one model. Later runs with stronger models pass almost all of these tasks without the harness, so the tasks are too easy to tell. That needs harder tasks, like those of the [study](STUDY.md). Claude Sonnet 5.6, the strongest model there, passed nearly all of them without the harness, so the question stays open for strong models.
