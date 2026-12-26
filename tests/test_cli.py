@@ -746,6 +746,8 @@ def test_a_workspace_keeps_its_own_job_when_its_name_cannot_be_followed(
         ["run", "clean", "--task", "task.toml", "--runs", "missing/../alias"],
         ["lessons", "missing/../alias"],
         ["lessons", "--workspace", "missing/../alias"],
+        ["run", "loop/../alias", "--task", "task.toml"],
+        ["lessons", "--workspace", "loop/../alias"],
     ],
 )
 def test_a_link_into_a_job_is_seen_after_a_name_that_leads_nowhere(
@@ -753,6 +755,7 @@ def test_a_link_into_a_job_is_seen_after_a_name_that_leads_nowhere(
 ) -> None:
     Job(ws).start([load_task(ws.parent / "task.toml")])
     (ws.parent / "alias").symlink_to("ws/sub")
+    (ws.parent / "loop").symlink_to("loop")
     monkeypatch.setattr("harness.cli.run_job", lambda *_, **__: pytest.fail("the job went on"))
     assert main(command) == 2
     assert f" {ws}, where a job has run" in capsys.readouterr().err

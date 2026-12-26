@@ -255,7 +255,8 @@ def in_a_job(path: Path) -> bool:
 def below_another_job(workspace: Path) -> bool:
     """Whether another job's commands could have prepared a workspace; prints an error if so."""
     own = Path(os.path.realpath(workspace))
-    job = folder_with_a_job(p for p in folders_behind(workspace) if not same_folder(p, own))
+    folders = (*folders_behind(workspace), *folders_behind(own))  # past a loop of links only the second is complete
+    job = folder_with_a_job(p for p in folders if not same_folder(p, own))
     if job is None:
         return False
     print(
