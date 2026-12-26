@@ -52,7 +52,7 @@ When a phase is done, review its whole diff the same way before starting the nex
   merges by itself once CI is green.
 - Before they merge, the maintainer's agents post their review on the pull request, as a comment review and not an
   approval. It starts with "Automated review" and gives the real findings and what was fixed, or says that nothing was
-  found. It never reads as a review by the maintainer, never reports a review that did not happen, and leaves out the details of
-  security problems that are private or not fixed yet.
+  found. It never reads as a review by the maintainer, never reports a review that did not happen, and leaves
+  out the details of security problems that are private or not fixed yet.
 - Never weaken the fence, the sandbox, the workspace limits or the web address checks without the maintainer's
   sign-off. A security problem goes through `SECURITY.md`, not a public issue.
