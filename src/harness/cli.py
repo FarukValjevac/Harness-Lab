@@ -5,10 +5,11 @@ import contextlib
 import getpass
 import os
 import signal
+import stat
 import sys
 import tempfile
 import traceback
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from math import isfinite
 from pathlib import Path
 from typing import Any, get_args
@@ -219,20 +220,28 @@ def depends_on(path: Path, workspace: Path) -> bool:
     return any(same_folder(p, workspace) for p in folders_behind(path))
 
 
-def has_job(folder: Path) -> bool:
-    try:
-        return Job(folder).exists()
-    except OSError:  # it cannot be reached
-        return False
+def folder_with_a_job(folders: Iterable[Path]) -> Path | None:
+    """The first folder where a job has run or, without one, a folder that may not be looked at."""
+    closed = None
+    for folder in folders:
+        try:
+            if stat.S_ISREG(Job(folder).features_file.stat().st_mode):
+                return folder
+        except PermissionError:  # a job's commands can close its folder
+            closed = folder
+        except OSError:  # nothing is there
+            continue
+    return closed
 
 
 def in_a_job(path: Path) -> bool:
     """Whether a job's commands could have changed what is at a path; prints an error if so."""
-    job = next((p for p in folders_behind(path) if has_job(p)), None)
+    job = folder_with_a_job(folders_behind(path))
     if job is None:
         return False
     print(
-        f"error: {path} is in {job}, where a job has run, so its commands could have changed it.\n"
+        f"error: {path} is in {job}, where a job has run or which cannot be looked at, so a job's commands could "
+        "have changed it.\n"
         "Keep settings, task suites, traces and results in a folder outside and run harness from there. If no job is "
         f"open in {job} any more, check what is in it, links included, and delete {job / STATE_DIR}.",
         file=sys.stderr,
@@ -242,12 +251,12 @@ def in_a_job(path: Path) -> bool:
 
 def below_another_job(workspace: Path) -> bool:
     """Whether another job's commands could have prepared a workspace; prints an error if so."""
-    job = next((p for p in folders_behind(workspace) if not same_folder(p, workspace) and has_job(p)), None)
+    job = folder_with_a_job(p for p in folders_behind(workspace) if not same_folder(p, workspace))
     if job is None:
         return False
     print(
-        f"error: {workspace} is below {job}, where a job has run, or reached through a link there, so that job's "
-        "commands could have prepared it.\n"
+        f"error: {workspace} is below {job}, where a job has run or which cannot be looked at, or reached through a "
+        "link there, so another job's commands could have prepared it.\n"
         "Use a copy of its files alone, without .git and .harness, in a folder outside. Or, if no job is open in "
         f"{job} any more, check what {workspace} holds, its own .git and .harness included, and delete "
         f"{job / STATE_DIR}.",

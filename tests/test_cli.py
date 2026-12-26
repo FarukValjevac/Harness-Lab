@@ -1,4 +1,6 @@
+import errno
 import json
+import os
 import shutil
 import signal
 import subprocess
@@ -685,6 +687,26 @@ def test_traces_below_a_job_are_refused_whatever_the_links_there(
     traces = link.removesuffix("/.harness")
     assert main(["lessons", traces]) == 2
     assert f"error: {traces} is in {ws}, " in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", [["lessons"], ["lessons", "--workspace", "."], ["run", ".", "--resume"], ["ping"]])
+def test_a_folder_that_cannot_be_looked_at_counts_as_one_with_a_job(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    (ws / "sub" / "harness.toml").touch()
+    monkeypatch.chdir(ws / "sub")
+    stat = os.stat
+
+    def closed(path: Any, *args: Any, **options: Any) -> os.stat_result:
+        if not isinstance(path, int) and ws in Path(path).parents:
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return stat(path, *args, **options)
+
+    monkeypatch.setattr(os, "stat", closed)  # what a folder without rights does, also for root
+    monkeypatch.setattr("harness.cli.role_model", lambda *_: pytest.fail("a model was made"))
+    assert main(command) == 2
+    assert f" {ws}, where a job has run or which cannot be looked at" in capsys.readouterr().err
 
 
 def test_run_takes_a_workspace_once_no_folder_above_has_job_state(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
