@@ -514,7 +514,15 @@ def test_the_image_holds_what_the_checks_need(tmp_path: Path) -> None:
     head = last_commit(lab.root)
     clean_copy(lab, head, copy)
     runner = code_runner(lab, head, copy, Config())
-    for argv in (CHECKS["ruff"], CHECKS["mypy"], ["pytest", "-q", "tests/parts"], ["git", "--version"]):
+    left_behind = "import subprocess\nfor _ in range(300): subprocess.run(['sh', '-c', 'true &'], check=True)"
+    processes = "tests/test_dispatch.py::test_the_end_of_the_harness_ends_its_local_commands"  # needs pgrep
+    for argv in (
+        CHECKS["ruff"],
+        CHECKS["mypy"],
+        ["pytest", "-q", "tests/parts", processes],
+        ["git", "--version"],
+        ["python", "-c", left_behind],  # more than the sandbox allows at once
+    ):
         outcome = runner.run(argv, copy, 600)
         assert outcome.exit_code == 0, outcome.output
 

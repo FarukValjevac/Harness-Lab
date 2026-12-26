@@ -103,7 +103,8 @@ NETWORK = {"http_proxy", "https_proxy", "all_proxy", "no_proxy", "ssl_cert_file"
 IMAGE = "harness-lab-checks"
 DOCKERFILE = """\
 FROM python:3.12-slim
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git procps tini \
+  && rm -rf /var/lib/apt/lists/*
 RUN git config --system safe.directory "*"
 RUN pip install --no-cache-dir uv
 WORKDIR /opt/harness-lab
@@ -112,6 +113,8 @@ RUN uv sync --locked --no-install-project --no-cache
 ENV PATH="/opt/harness-lab/.venv/bin:$PATH" PYTHONPATH=/workspace/src
 ENV PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS="-p no:cacheprovider"
 WORKDIR /workspace
+# Without it, the processes that the tests leave behind stay until no new one may start.
+ENTRYPOINT ["tini", "--"]
 """
 
 
