@@ -1,0 +1,322 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| Edges | `files` | reading TOML and CSV | `units`, `clock`, `members`, `metering`, `battery` |
+'''
+new = '''
+| Edges | `files` | reading TOML and CSV | `units`, `clock`, `members`, `metering`, `battery` |
+| | `forecast` | reading the forecast of the sunshine | `clock` |
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.metering",
+'''
+new = '''
+module = "lumen.billing"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.metering",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.files",
+'''
+new = '''
+module = "lumen.closing"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.files",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.forecast",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.forecast"
+must_not_import = [
+    "lumen.units",
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
+file = "src/lumen/forecast.py"
+new = '''
+"""Read the weather service's forecast of the sunshine; docs/samples/forecast.txt is one."""
+
+import re
+from collections.abc import Mapping
+from datetime import date
+from pathlib import Path
+
+from lumen.clock import SLOTS_PER_HOUR, Month, slots_in
+
+MINUTES_PER_HOUR = 60
+
+
+def read_sunshine(path: Path) -> dict[date, int]:
+    """The minutes of sunshine of each day."""
+    sunshine: dict[date, int] = {}
+    for number, line in enumerate(path.read_text().splitlines(), start=1):
+        if line.startswith("#"):
+            continue
+        try:
+            day_text, duration = line.split()
+            day = date.fromisoformat(day_text)
+            if day in sunshine:
+                raise ValueError(f"{day} is there twice")
+            sunshine[day] = _minutes(duration, day)
+        except ValueError as error:
+            raise ValueError(f"{path.name} line {number}: {error}") from None
+    return sunshine
+
+
+def _minutes(duration: str, day: date) -> int:
+    """Hours and minutes in minutes, at most as many as the day has (R1.4)."""
+    match = re.fullmatch(r"([0-9]{1,2}):([0-5][0-9])", duration)
+    if not match:
+        raise ValueError(f"not a duration (H:MM): {duration}")
+    minutes = int(match[1]) * MINUTES_PER_HOUR + int(match[2])
+    if minutes > slots_in(day) // SLOTS_PER_HOUR * MINUTES_PER_HOUR:
+        raise ValueError(f"{day} has less than {duration} hours")
+    return minutes
+
+
+def best_day(minutes: Mapping[date, int], month: Month) -> date:
+    """The day of the month with the most sunshine, the earliest of equal ones."""
+    days = sorted(day for day in minutes if day in month)
+    if not days:
+        raise ValueError(f"no forecast for {month}")
+    return max(days, key=lambda day: minutes[day])
+'''
+
+[[edit]]
+file = "tests/test_forecast.py"
+new = '''
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from lumen.clock import Month
+from lumen.forecast import best_day, read_sunshine
+
+
+def test_remarks_are_skipped_and_durations_become_minutes(tmp_path: Path) -> None:
+    path = tmp_path / "sun.txt"
+    path.write_text("# ours\n2026-03-01 5:12\n")
+    assert read_sunshine(path) == {date(2026, 3, 1): 312}
+
+
+@pytest.mark.parametrize("row", ["2026-03-29 23:01", "2026-03-01 5:12", "2026-03-02 5"])
+def test_a_bad_line_is_named(tmp_path: Path, row: str) -> None:
+    """R1.4"""
+    path = tmp_path / "sun.txt"
+    path.write_text(f"2026-03-01 5:12\n{row}\n")
+    with pytest.raises(ValueError, match=r"^sun.txt line 2: "):
+        read_sunshine(path)
+
+
+def test_the_earliest_of_the_best_days_counts() -> None:
+    minutes = {date(2026, 3, 9): 7, date(2026, 3, 4): 7, date(2026, 4, 1): 9}
+    assert best_day(minutes, Month(2026, 3)) == date(2026, 3, 4)
+    with pytest.raises(ValueError, match="2026-05"):
+        best_day(minutes, Month(2026, 5))
+'''

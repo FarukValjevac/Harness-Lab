@@ -1,0 +1,8 @@
+id = "battery-log"
+goal = "The battery writes a log of its level; `docs/samples/levels.txt` is a piece of it. Add a new module `lumen.levels` to the edges, with `read_levels(path: Path) -> dict[Interval, WattHours]`, which gives the level at the start of each slot in the log."
+acceptance = [
+  "Lines that start with `*` are remarks",
+  "A line that cannot be read, a slot the day does not have, a level below 0 and a slot that is there twice are refused with the name of the file and the number of the line, like in `read_readings`",
+  "The new module has its place in the project like every other module",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

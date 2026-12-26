@@ -1,0 +1,271 @@
+[[edit]]
+file = "src/lumen/footprint.py"
+new = '''
+"""What a kilowatt-hour from the pool or the battery saves in carbon dioxide."""
+
+from lumen.clock import Interval
+from lumen.flows import Flow
+from lumen.tariff import Band, band_of
+
+GRAMS_OF_THE_GRID: dict[Band, int] = {
+    Band.NIGHT: 420,
+    Band.DAWN: 380,
+    Band.SUN: 90,
+    Band.DUSK: 510,
+    Band.GIFT: 420,
+}
+"""Grams of CO2 for a kilowatt-hour from the grid."""
+
+
+def saved_per_kwh(flow: Flow, interval: Interval) -> int:
+    """The grams that a kilowatt-hour of a flow saves: those of the grid that it replaces."""
+    if flow not in (Flow.POOL_TAKEN, Flow.BATTERY_TAKEN):
+        return 0
+    return GRAMS_OF_THE_GRID[band_of(interval)]
+'''
+
+[[edit]]
+file = "tests/test_footprint.py"
+new = '''
+from datetime import date
+
+from lumen.flows import Flow
+from lumen.footprint import saved_per_kwh
+from tests.samples import at
+
+
+def test_only_energy_of_the_cooperative_saves_what_the_grid_would_cost() -> None:
+    dusk = at(date(2026, 3, 3), 70)
+    saved = {flow: saved_per_kwh(flow, dusk) for flow in Flow}
+    assert saved == {**dict.fromkeys(Flow, 0), Flow.POOL_TAKEN: 510, Flow.BATTERY_TAKEN: 510}
+'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = "def _energy_lines()"
+new = '''
+def savings(settled: Sequence[SettledInterval]) -> dict[str, int]:
+    """The grams of CO2 that each member saved, rounded down once."""
+    exact: dict[str, int] = {}
+    for result in settled:
+        for member_id, flows in result.flows.items():
+            saved = sum(flows[flow] * saved_per_kwh(flow, result.interval) for flow in Flow)
+            exact[member_id] = exact.get(member_id, 0) + saved
+    return {member_id: milligrams // 1000 for member_id, milligrams in exact.items()}
+
+
+def _energy_lines()'''
+
+[[edit]]
+file = "src/lumen/billing.py"
+old = '''
+from lumen.flows import TAKEN, Flow
+'''
+new = '''
+from lumen.flows import TAKEN, Flow
+from lumen.footprint import saved_per_kwh
+'''
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = "from lumen.billing import Bill, bill_month"
+new = "from lumen.billing import Bill, bill_month, savings"
+
+[[edit]]
+file = "src/lumen/closing.py"
+old = '''
+        return self.settled[-1].level_after
+'''
+new = '''
+        return self.settled[-1].level_after
+
+    @property
+    def savings(self) -> dict[str, int]:
+        """The grams of CO2 that each member saved."""
+        return savings(self.settled)
+'''
+
+[[edit]]
+file = "tests/test_billing.py"
+new = '''
+
+
+def test_savings_are_rounded_down_once() -> None:
+    members, day = [member("ada"), member("bo")], date(2026, 3, 3)
+    use = {(m, day, slot): wh for slot in (30, 31) for m, wh in (("ada", (900, 0)), ("bo", (0, 7)))}
+    closed = close_month(Cooperative(members, BATTERY), MARCH, quiet_month(members, MARCH, use))
+    assert closed.savings == {"ada": 0, "bo": 5}
+'''
+
+[[edit]]
+file = "docs/architecture.md"
+old = "| Money | `billing` | lines, rounding, balances | domain, `settlement`, `tariff` |"
+new = '''
+| | `footprint` | what a kWh saves in CO2 | `clock`, `flows`, `tariff` |
+| Money | `billing` | lines, rounding, balances, saved CO2 | domain, `settlement`, `tariff`, `footprint` |'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.footprint",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.footprint",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.footprint",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.footprint",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.footprint",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.footprint",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.footprint",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.footprint",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.footprint",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.footprint",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.footprint",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.footprint",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+new = '''
+
+[[imports]]
+module = "lumen.footprint"
+must_not_import = [
+    "lumen.units",
+    "lumen.sharing",
+    "lumen.members",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''

@@ -1,0 +1,7 @@
+id = "saved-carbon"
+goal = "The members want to see what carbon dioxide they save. Every kWh that a member takes from the pool or the battery saves the CO2 of a kWh from the grid: 420 grams at night, 380 at dawn, 90 in the sun band, 510 at dusk and 420 in the gift band. The numbers go into a new module `lumen.footprint` in the prices layer: `saved_per_kwh(flow: Flow, interval: Interval) -> int`, in grams, 0 for the four other flows. What a member saves in a month is added up exactly and rounded down once to whole grams: `savings(settled: Sequence[SettledInterval]) -> dict[str, int]`, by member id, with every member who gets a bill, also one who saved 0. Put this function where the project's architecture wants it, and import it in `lumen.closing`, whose `ClosedMonth` gets a property `savings` with its result."
+acceptance = [
+  "The new module has its place in the project like every other module",
+  "The layers keep to what they may know",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

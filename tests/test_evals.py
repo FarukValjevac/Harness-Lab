@@ -262,6 +262,34 @@ def test_eval_runs_grades_and_counts_crashes(tmp_path: Path) -> None:
     assert not list(tmp_path.rglob("checkpoint*"))  # a run of an eval is never resumed
 
 
+def test_a_job_is_one_run_of_all_its_features(tmp_path: Path) -> None:
+    names = ("slugify", "chunk", "roman")
+    suite = Suite(tmp_path / "suite", SUITE.workspace)
+    (suite.root / "tasks").mkdir(parents=True)
+    (suite.root / "graders").mkdir()
+    spec = 'id = "job"\ngoal = "Add all of them"\nacceptance = ["they are there"]\n'
+    for name in names:
+        spec += f'[[features]]\nid = "{name}"\ngoal = "Add this one"\nacceptance = ["it is there"]\n'
+        (suite.root / f"graders/job.{name}.py").write_text(SUITE.grader(name, ".py").read_text())
+    (suite.root / "tasks/job.toml").write_text(spec)
+
+    def solve(spec: Any, ws: Workspace, *args: Any, **kwargs: Any) -> RunResult:
+        if spec.id == left_out:
+            return RunResult("max_steps", reason="out of steps")
+        apply_edits(ws.root, SUITE.solution(spec.id))
+        return RunResult("done", answer="done")
+
+    config = Config(sandbox=SandboxConfig(kind="local"))
+    configs = load_configs(ROOT / "evals.toml", config.harness, only=["bare"])
+    found = {}
+    for left_out in ("", "chunk"):
+        out, model = tmp_path / f"out-{left_out}", ScriptedModel([])
+        [found[left_out]] = run_eval(suite, configs, config, model, out, runner=LocalRunner(), session=solve, meta=META)
+    assert found[""].passed and found[""].finished
+    assert not found["chunk"].passed and not found["chunk"].finished
+    assert found["chunk"].detail.startswith("1 of 3 features fail: chunk: ")
+
+
 def test_the_graders_output_is_kept_without_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SOME_KEY", "hush-hush-hush")
     monkeypatch.setattr("harness.evals.grade_code", lambda *args: Grade(False, "1 failed", "E  hush-hush-hush"))
@@ -395,9 +423,9 @@ def wrong_splits(suite: Suite) -> list[str]:
     if not set(tiny) <= set(studied) or len(set(tiny)) != len(tiny) or len(tiny) != min(5, len(studied)):
         wrong.append("tiny is not five tasks from eval")
     for folder in ("graders", "solutions", "setups"):
-        if any(path.stem in held_out for path in (suite.root / folder).glob("*")):
+        if any(path.name.split(".")[0] in held_out for path in (suite.root / folder).glob("*")):
             wrong.append(f"{folder} shows a held-out answer")
-        if any(path.stem not in held_out for path in (suite.root / "held-out" / folder).glob("*")):
+        if any(path.name.split(".")[0] not in held_out for path in (suite.root / "held-out" / folder).glob("*")):
             wrong.append(f"held-out/{folder} hides an answer that is not held out")
     return wrong
 

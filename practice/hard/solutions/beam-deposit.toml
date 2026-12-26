@@ -1,0 +1,279 @@
+[[edit]]
+file = "docs/architecture.md"
+old = '''
+| Prices | `tariff` | bands, prices, fees | domain, except `sharing` |
+'''
+new = '''
+| Prices | `tariff` | bands, prices, fees | domain, except `sharing` |
+| | `deposit` | the deposit for the beams | `units`, `clock`, `members` |
+'''
+
+[[edit]]
+file = "docs/rules-6-tariff.md"
+old = '''
+  30 cents for each beam.
+'''
+new = '''
+  30 cents for each beam.
+- **R6.9** A member pays a **deposit** with their first bill: 400 cents a beam for roof, 250 for hearth, at most 5000.
+  It is paid back with their last bill. Whoever gets only one bill neither pays nor gets it. It is not on the bill yet.
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.units"
+must_not_import = [
+    "lumen.deposit",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.clock"
+must_not_import = [
+    "lumen.deposit",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.flows"
+must_not_import = [
+    "lumen.deposit",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.sharing"
+must_not_import = [
+    "lumen.deposit",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.units",
+'''
+new = '''
+module = "lumen.members"
+must_not_import = [
+    "lumen.deposit",
+    "lumen.units",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.metering"
+must_not_import = [
+    "lumen.deposit",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.battery"
+must_not_import = [
+    "lumen.deposit",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.tariff",
+'''
+new = '''
+module = "lumen.settlement"
+must_not_import = [
+    "lumen.deposit",
+    "lumen.tariff",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.tariff"
+must_not_import = [
+    "lumen.deposit",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.clock",
+'''
+new = '''
+module = "lumen.statement"
+must_not_import = [
+    "lumen.deposit",
+    "lumen.clock",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.flows",
+'''
+new = '''
+module = "lumen.files"
+must_not_import = [
+    "lumen.deposit",
+    "lumen.flows",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.sharing",
+'''
+new = '''
+module = "lumen.report"
+must_not_import = [
+    "lumen.deposit",
+    "lumen.sharing",
+'''
+
+[[edit]]
+file = "harness-rules.toml"
+old = '''
+    "lumen.files",
+    "lumen.cli",
+]
+'''
+new = '''
+    "lumen.files",
+    "lumen.cli",
+]
+
+[[imports]]
+module = "lumen.deposit"
+must_not_import = [
+    "lumen.flows",
+    "lumen.sharing",
+    "lumen.metering",
+    "lumen.battery",
+    "lumen.settlement",
+    "lumen.tariff",
+    "lumen.billing",
+    "lumen.statement",
+    "lumen.closing",
+    "lumen.files",
+    "lumen.report",
+    "lumen.cli",
+]
+'''
+
+[[edit]]
+file = "src/lumen/deposit.py"
+new = '''
+"""The deposit that members pay for their beams, and get back when they leave (R6.9)."""
+
+from datetime import timedelta
+
+from lumen.clock import Month
+from lumen.members import Kind, Member
+from lumen.units import Cents
+
+DEPOSIT_PER_BEAM: dict[Kind, Cents] = {Kind.ROOF: 400, Kind.HEARTH: 250}
+HIGHEST_DEPOSIT: Cents = 5000
+
+
+def deposit_due(member: Member, month: Month) -> Cents:
+    """What the member pays with their first bill, or gets, negative, with the last (R6.9)."""
+    pays = member.joined + timedelta(days=1) in month
+    gets = member.leaves_in(month)
+    if pays == gets:
+        return 0
+    amount = min(DEPOSIT_PER_BEAM[member.kind] * member.beams, HIGHEST_DEPOSIT)
+    return amount if pays else -amount
+'''
+
+[[edit]]
+file = "tests/test_deposit.py"
+new = '''
+from datetime import date
+
+import pytest
+
+from lumen.clock import Month
+from lumen.deposit import deposit_due
+from lumen.members import Kind
+from tests.samples import MARCH, member
+
+
+@pytest.mark.parametrize(
+    ("beams", "kind", "amount"),
+    [(12, Kind.ROOF, 4800), (13, Kind.ROOF, 5000), (2, Kind.HEARTH, 500)],
+)
+def test_the_deposit_goes_by_kind_and_beams(beams: int, kind: Kind, amount: int) -> None:
+    """R6.9"""
+    bo = member("bo", beams, kind, joined=date(2026, 3, 1), left=date(2026, 5, 1))
+    months = [Month(2026, number) for number in (2, 3, 4, 5, 6)]
+    assert [deposit_due(bo, month) for month in months] == [0, amount, 0, -amount, 0]
+
+
+def test_joining_on_the_last_day_puts_it_on_the_next_months_bill() -> None:
+    """R2.7, R6.9"""
+    bo = member("bo", joined=date(2026, 3, 31))
+    assert [deposit_due(bo, month) for month in (MARCH, Month(2026, 4))] == [0, 400]
+
+
+def test_a_single_bill_has_no_deposit() -> None:
+    """R6.9"""
+    bo = member("bo", joined=date(2026, 3, 1), left=date(2026, 3, 9))
+    assert deposit_due(bo, MARCH) == 0
+'''

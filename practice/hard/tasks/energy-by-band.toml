@@ -1,0 +1,7 @@
+id = "energy-by-band"
+goal = "Add a new module `lumen.usage` to the energy layer, and let the `day` command use it. `taken_by(settled: Sequence[SettledInterval], label: Callable[[Interval], str]) -> dict[str, WattHours]` adds up all the energy that the members took (from the pool, the battery and the grid) under the label of its interval; labels without any energy are left out. `report.band_text(settled: Sequence[SettledInterval]) -> str` writes a row for every band in which energy was taken, in the order of `Band`: the band on the left in 14 characters, the energy on the right in 14. The `day` command prints it after its table and an empty line; for a day without any use it prints only the table."
+acceptance = [
+  "The new module has its place in the project like every other module",
+  "No layer learns something that it is not supposed to know",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

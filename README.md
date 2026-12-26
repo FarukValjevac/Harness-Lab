@@ -6,7 +6,7 @@
 
 A small, readable agent harness that lets a model do real work, from a free local 3B model to Claude, measures how much each part of the harness helps, and can improve itself while a person keeps control.
 
-**The result so far (WIP, work in progress):** in an early, small run, the same free 3B model passed **0 of 4** tasks on its own and **4 of 4** inside the harness. Later runs don't confirm this yet, and tests with harder tasks are under way ([results](#results)).
+**The result so far (WIP, work in progress):** in an early, small run, the same free 3B model passed **0 of 4** tasks on its own and **4 of 4** inside the harness. Later runs don't confirm this yet. On harder tasks, a small Claude model passed more with the harness than without it, though not by enough to be sure, and a stronger one passed nearly everything without it ([results](#results)).
 
 > **Agent = model + harness.** The model writes the code. The harness decides what the model sees, what it may do, how its work is checked, and what happens when it goes wrong. This repository is about the harness.
 
@@ -127,12 +127,12 @@ The first command in the sandbox builds a small Docker image with pytest, ruff, 
 | `harness run WORKSPACE --task T.toml [--task …]` | Starts a job and works through the tasks feature by feature. A feature that fails is tried once more from a clean start (`max_attempts`), then left for a person, and the job goes on. The end lists what became of each feature and why. Refuses to start if the workspace has uncommitted changes, or an unfinished job (`--start-over` replaces it). |
 | `harness run WORKSPACE --resume` | Continues an interrupted job from its last saved step, without counting a new attempt. Ctrl-C stops a job at once. Features left for a person stay with that person: to try them again, start a new job with their tasks. |
 | `harness eval [--only bare,full] [--tasks …] [--repeat N] [--workers N]` | Runs the task suite for the configurations in [`evals.toml`](evals.toml) and writes a results table to `results/`. `--workers` runs several tasks at once, which [helps with a hosted model](docs/HARNESS.md#running-an-eval), hardly with a local one. `--split` runs one split of the hard tasks instead (`eval`, `held-out` or `tiny`). |
-| `harness study --models a,b [--repeat N] [--limit-usd X] [--workers N]` | Work in progress: runs the same configurations on the held-out hard tasks under each worker model named in [`study.toml`](study.toml), and writes one results file with [what each part adds to each model](docs/HARNESS.md#a-study-over-several-models). |
+| `harness study --models a,b [--repeat N] [--limit-usd X] [--workers N]` | Runs the same configurations on the held-out hard tasks under each worker model named in [`study.toml`](study.toml), and writes one results file with [what each part adds to each model](docs/HARNESS.md#a-study-over-several-models). |
 | `harness gen-tasks --kind K --seed N [--generator ROLE]` | Lets the model of a role write a candidate for a hard task on [Lumen Collective](practice/hard/workspace): spec, hidden tests, reference solution. It is written to `runs/candidates/` only if the solution passes the hidden tests and the untouched project fails them. |
 | `harness trace RUN_DIR` | Prints a one-line summary of a trace and turns it into one HTML page. |
 | `harness calibrate [--tasks …] [--repeat N] [--split eval\|held-out]` | Runs the candidates without the harness on the worker's model, three times each unless `--repeat` says otherwise. Those that the model fails in most runs join the hard tasks; [DATA.md](DATA.md) gets the outcome of every candidate that had all its runs. |
 | `harness lessons [RUNS_DIR] [--workspace W]` | Writes `failures.md` and proposes rules for repeated failures. |
-| `harness improve [--level code] [--approve ID \| --reject ID "reason" \| --stop \| --status \| --history]` | Work in progress: lets the `improver` model study failed runs of the hard tasks and propose a better [version](docs/HARNESS.md#rounds-of-improvement). Every proposal waits for your approval, then code measures it and keeps it or rolls it back. With `--level code` it proposes [changes to the parts' code](docs/HARNESS.md#rounds-that-change-the-code) instead, and a kept one becomes a local branch; nothing is pushed. |
+| `harness improve [--level code] [--approve ID \| --reject ID "reason" \| --stop \| --status \| --history]` | Lets the `improver` model study failed runs of the hard tasks and propose a better [version](docs/HARNESS.md#rounds-of-improvement). Every proposal waits for your approval, then code measures it and keeps it or rolls it back. With `--level code` it proposes [changes to the parts' code](docs/HARNESS.md#rounds-that-change-the-code) instead, and a kept one becomes a local branch; nothing is pushed. |
 | `harness versions [v001 v002]` | Lists the harness's [versions](docs/HARNESS.md#versions) with what changed and who approved it. With two names it shows the diff between them. |
 
 ## Models
@@ -161,7 +161,7 @@ agent = create_agent(model, tools=tools, middleware=[LoopBreaker(), Budget(max_c
 
 ## Self-improvement
 
-**Work in progress:** the commands work, but no real round has shown yet that it makes the harness better.
+**WIP (work in progress):** in the first real round, with Claude Haiku 5.5, one new rule for the worker made a large difference on the held-out hard tasks and was kept. It also showed that many of those tasks were hard for the same reason, so a gain like this can't be expected again ([more](results/README.md#the-first-round-of-improvement)). A round with `--level code` has not led to a kept change yet.
 
 `harness improve` runs one round. The `improver` model reads the failed runs of the hard tasks and proposes a change to the settings, to the worker's rules or, with `--level code`, to the code of the parts. What keeps it safe:
 
@@ -201,12 +201,16 @@ http on your own machine.
 ## Results
 
 **WIP (work in progress):** the final results are still to come. The table below is from an early, small run, and later
-runs don't confirm it yet:
+runs don't confirm it yet. What the runs so far say:
 
 - The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness. Most runs
   with the harness ended at the time or step limit.
 - Stronger models pass almost all of these tasks without the harness too, so the tasks are too easy to show what it adds
-  for them. Tests with harder tasks are under way.
+  for them. For that there are harder tasks.
+- On the harder tasks, Claude Haiku 5.5 passed more with the harness than without it. The difference is not large enough
+  to be sure. Of all parts, the reviewer seems to add the most.
+- Claude Sonnet 5.6 passed nearly all of the harder tasks without the harness, so what it adds to a model of that size
+  is still open.
 
 The early run: qwen2.5-coder 3B with an 8,192-token context window, one run per task
 ([results file](results/2026-11-29-harness-coder-bare+full.md)):
@@ -220,8 +224,8 @@ In this run the bare model stopped after about five steps and declared the work 
 the full harness it couldn't finish until ruff, mypy, pytest and the reviewer agreed, and the hidden graders confirmed
 the work.
 
-The ablations (one part switched off at a time), what the runs show and what they don't show yet:
-[results/README.md](results/README.md).
+What each part adds, per model, with every number: [results/STUDY.md](results/STUDY.md). What the runs show and what they
+don't show yet: [results/README.md](results/README.md).
 
 ## Safety
 
@@ -255,6 +259,7 @@ Releases are made by release-please from the commit prefixes; see [`CHANGELOG.md
 | [docs/HARNESS.md](docs/HARNESS.md) | How the harness works, part by part |
 | [docs/MODELS.md](docs/MODELS.md) | Providers, context windows and rate limits |
 | [results/README.md](results/README.md) | Every eval result, with what it shows and what it doesn't |
+| [results/STUDY.md](results/STUDY.md) | What each part adds, per model, and dollars per passed task |
 | [docs/V2_SPEC.md](docs/V2_SPEC.md), [docs/PLAN_V2.md](docs/PLAN_V2.md) | What v2 is and how it is built |
 | [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md), [docs/PROCESS.md](docs/PROCESS.md) | How the code is written and how work is done |
 | [AGENTS.md](AGENTS.md) | The instructions for coding agents |

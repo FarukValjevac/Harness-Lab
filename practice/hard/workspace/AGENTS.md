@@ -29,6 +29,8 @@ one: read the rule, then write the code. Every rule has a number (R5.2), and cod
 - Money is an integer of cents and energy an integer of Wh. No `float`, no `Decimal`, no `/`.
 - Money is rounded only in `billing.round_line`, energy only in `sharing.py` and `battery.py`.
 - The tariff never imports billing. All import rules are in `harness-rules.toml`.
+- When you add a new module, enter it in `harness-rules.toml`: add its name to `must_not_import` of every module that
+  may not import it, as `architecture.md` says by layer, and check that the import rules pass.
 - A changed rule changes its document, the code and a test together.
 
 Checks: `pytest -q`, `ruff check .`, `ruff format --check .`, `mypy .` (with uv: `uv run pytest -q` and so on).

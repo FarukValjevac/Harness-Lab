@@ -104,6 +104,10 @@ class Job:
         return self.features_file.is_file()
 
     def start(self, specs: list[TaskSpec], *, start_over: bool = False) -> None:
+        features = [Feature(**step.model_dump()) for spec in specs for step in spec.steps]
+        ids = [feature.id for feature in features]
+        if twice := next((name for name in ids if ids.count(name) > 1), None):
+            raise JobError(f'two features are named "{twice}"; run their tasks one after the other')
         if not start_over and self.exists() and self.next_open():
             raise JobError(f"{self.root} has an unfinished job; continue with --resume or replace it with --start-over")
         refuse_uncommitted_work(self.root)
@@ -111,7 +115,7 @@ class Job:
         self.state.mkdir(exist_ok=True)
         keep_rules(self.root)
         delete_checkpoint(self.checkpoint_file)  # before the new record, which it knows nothing about
-        self.save([Feature(**s.model_dump()) for s in specs])
+        self.save(features)
         self.progress_file.write_text("# Progress\n")
 
     def features(self) -> list[Feature]:

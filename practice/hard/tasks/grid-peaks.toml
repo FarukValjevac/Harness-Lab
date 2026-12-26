@@ -1,0 +1,7 @@
+id = "grid-peaks"
+goal = "Add a new module `lumen.peaks` to the energy layer, which tells when the cooperative buys most from the grid. `peak_hours(settled: Sequence[SettledInterval], count: int) -> list[Peak]` gives the `count` clock hours in which the members together bought the most, the largest first, equal ones in the order of time. `Peak` has `start` (the `Interval` with which the hour begins) and `bought` (Wh). An hour in which nothing was bought is not listed. `settled` is one or more whole days."
+acceptance = [
+  "An hour is four slots, the hour that happens twice in October counts as two, and a `count` below 1 is refused",
+  "The new module has its place in the project like every other module",
+  "The project's own checks pass, and the change follows its rulebook and its conventions (AGENTS.md, docs/)",
+]

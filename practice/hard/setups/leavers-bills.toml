@@ -1,0 +1,22 @@
+[[edit]]
+file = "src/lumen/members.py"
+old = "    return member.beams * active_days(member, month)"
+new = "    return member.beams * sum(member.joined < day for day in month.days())"
+
+[[edit]]
+file = "src/lumen/members.py"
+old = "self.left is not None and self.left in month"
+new = "self.left is not None and self.left.month == month.number"
+
+[[edit]]
+file = "tests/test_billing.py"
+old = "def test_the_fee_is_per_counted_third"
+new = '''
+def test_a_leaver_pays_a_smaller_part_of_the_losses() -> None:
+    """R2.9, R5.8"""
+    members = [member("ada"), member("bo", 3, Kind.HEARTH, left=date(2026, 3, 10))]
+    bills = bills_of(members, {("ada", date(2026, 3, 3), 48): (1500, 0)})
+    assert [bills[m].energy[Line.LOSSES] for m in ("ada", "bo")] == [77, 73]
+
+
+def test_the_fee_is_per_counted_third'''
