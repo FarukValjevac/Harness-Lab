@@ -226,6 +226,7 @@ def test_a_round_ends_when_its_limit_is_used_up(lab: Lab) -> None:
     assert len(sent(round)) == 1
     assert found.state["ended"].startswith("stopped: the round's limit is used up")
     assert (lab.records / "r001.json").exists()
+    assert found.spent["evaluations"].dollars == 6.0  # also shown once it is over
 
 
 def test_the_improver_knows_what_is_left(lab: Lab) -> None:

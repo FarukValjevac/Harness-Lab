@@ -262,13 +262,18 @@ that git ignores count too, except caches and virtual environments.
 It needs `sandbox.kind = "docker"`. With `"local"` no such round starts, because the checks run code that nobody has
 approved yet.
 
+First the repository's own checks (see step 2 below) run on the commit as it is, which takes some minutes. If one fails,
+no round starts, because no change could pass it. They see the files of the commit, also for a `harness.toml` that you
+have changed and not committed.
+
 1. The improver says what to change, and a coder does it: an ordinary session with the version in use, in a copy of the
    commit without graders, solutions and results. In that copy only Python files directly in `src/harness/parts/` may
    change, except those in the fence. Any other change, to a test for example, goes back to the improver.
 2. The repository's own checks (`ruff`, `mypy` and the tests without Docker) run on a second copy, in the sandbox and
    with the packages of `uv.lock`. A change that fails one goes back as well, with the end of the report. The copy has no
    graders, solutions, setups or origins of any task, since the report could carry them to the improver. So the few tests
-   that need them do not run here; `NEED_ANSWERS` in `improve_code.py` names them. Run all tests before you merge.
+   that need them do not run here, and neither does the one that compares your settings with the versions.
+   `NEED_ANSWERS` and `NEEDS_A_VERSION` in `improve_code.py` name them. Run all tests before you merge.
 3. You see the reason, the checks that passed and the whole diff. **Read it before you approve: from then on the code
    runs on your machine, outside the sandbox and with your rights.** See below what it could do.
 4. The change is measured with a third copy. Each agent session runs in a process of its own that loads the harness from
@@ -281,6 +286,9 @@ approved yet.
    scores on the held-out tasks before and after, and the verdict. **Nothing is pushed.** The file begins with the two
    commands that open the pull request. A branch of that name with other content is never moved: the round asks you to
    rename it.
+
+Some changes can't pass, because tests hold the exact wording and are in the fence: the reviewer's standard
+instructions, for example. A round on the settings can replace those, in `[instructions]`.
 
 Nothing but your reading of the diff protects you from approved code that means harm:
 

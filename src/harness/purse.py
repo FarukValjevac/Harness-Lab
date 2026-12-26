@@ -31,9 +31,12 @@ class Cost:
         return Cost((self.dollars or 0) + (other.dollars or 0) if known else None, self.minutes + other.minutes)
 
 
-def spent(lab: Lab) -> dict[str, Cost]:
-    """What the round in progress spent, by part, from its traces: these also have what a stopped run cost."""
-    folder = lab.round_folder()
+def spent(lab: Lab, folder: Path | None = None) -> dict[str, Cost]:
+    """What the round in progress, or the one in `folder`, spent by part, from its traces.
+
+    These also have what a stopped run cost.
+    """
+    folder = folder or lab.round_folder()
     parts = {"improver": cost(folder / "trace.jsonl", None)[0], "evaluations": Cost(), "judge": Cost()}
     coders = [cost(trace, None)[0] for trace in folder.glob("coder-*/trace.jsonl")]
     if coders:

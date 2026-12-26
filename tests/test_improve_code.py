@@ -12,6 +12,7 @@ from typing import Any, cast
 import pytest
 from langchain_core.exceptions import ModelError
 from scripted import Step, call, free, say
+from settings import IMPROVE
 from test_dispatch import provider
 from test_rounds import MEASURE, RECIPE, RULE, FakeBench, answers, approve, lab, record, reject, sent, with_real_graders
 from test_shell import docker_available, docker_calls
@@ -20,11 +21,12 @@ from harness import cli
 from harness.config import Config, parse_config
 from harness.fence import load_settings
 from harness.history import entries
-from harness.improve import State, Status, Steps, go_on, is_code, status, stop
+from harness.improve import State, Status, Steps, go_on, is_code, parse_settings, status, stop
 from harness.improve_code import (
     ANSWERS,
     CHECKS,
     NEED_ANSWERS,
+    NEEDS_A_VERSION,
     PARTS,
     allowed_files,
     clean_copy,
@@ -33,7 +35,8 @@ from harness.improve_code import (
     part_files,
     shared_rate,
 )
-from harness.models import RateLimited, session_models
+from harness.models import MissingKeyError, RateLimited, session_models
+from harness.parts.check_gate import CheckResult
 from harness.parts.tools import ToolError
 from harness.purse import spent
 from harness.repo import commit, git, last_commit
@@ -60,14 +63,20 @@ CODED: tuple[Step, ...] = (write(f"{PARTS}/budget.py"), say("done"))
 
 @dataclass
 class FakeRunner:
-    """Passes every check but the one that `fails`."""
+    """Passes every check but the one that `fails`. `ran` leaves out the checks of the commit as it is."""
 
     fails: str = ""
+    fails_unchanged: str = ""
+    unchanged: list[str] = field(default_factory=list)
     ran: list[str] = field(default_factory=list)
     seen: dict[str, str] = field(default_factory=dict)
     """The files of the copy that was checked."""
 
     def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+        if cwd.name == "unchanged":
+            self.unchanged.append(" ".join(argv))
+            failed = self.fails_unchanged and argv == CHECKS[self.fails_unchanged]
+            return Outcome(int(bool(failed)), "the reason" if failed else "")
         self.ran.append(" ".join(argv))
         self.seen = {
             str(p.relative_to(cwd)): p.read_text() for p in cwd.rglob("*") if p.is_file() and ".git" not in p.parts
@@ -201,6 +210,56 @@ def test_a_change_that_fails_a_check_goes_back_with_the_report(code_lab: Lab, fa
     assert cast(FakeBench, round.bench).measured == ["v001 eval x1", "v001 held-out x2"]
 
 
+def test_code_that_fails_its_own_checks_starts_no_round(code_lab: Lab) -> None:
+    runner = FakeRunner(fails_unchanged="pytest")
+    round = steps(code_lab, CHANGE, runner=runner)
+    with pytest.raises(RoundError, match=r"the code as it is fails pytest, .*\nthe reason"):
+        go_on(round)
+    assert status(round) is None and not cast(FakeBench, round.bench).measured
+    runner.fails_unchanged = ""
+    assert go_on(round).waiting  # nothing of it is left in the way
+    assert runner.unchanged == [" ".join(argv) for argv in CHECKS.values()] * 2
+
+
+def test_settings_edited_during_the_checks_are_not_those_of_the_round(code_lab: Lab) -> None:
+    @dataclass
+    class Edits(FakeRunner):
+        def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+            code_lab.settings.write_text(f'{SETTINGS}[models.worker]\nbase_url = "http://localhost/v1/secret"\n')
+            return super().run(argv, cwd, timeout)
+
+    round = steps(code_lab, CHANGE, runner=Edits())
+    go_on(round)
+    found = status(round)
+    assert found and found.state["settings"] == SETTINGS
+
+
+def test_the_command_says_that_no_round_has_started(
+    code_lab: Lab, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "Lab", lambda: code_lab)
+    monkeypatch.setattr(cli, "Bench", lambda *_: CodeBench())
+    monkeypatch.setattr(cli, "role_model", lambda *_: free([]))
+    failed = CheckResult("pytest", False, "the reason")
+    monkeypatch.setattr("harness.improve.run_checks", lambda *_: ([], failed))
+    assert cli.main(["improve", "--level", "code"]) == 1
+    error = capsys.readouterr().err
+    assert "fails pytest" in error and "the reason" in error
+    assert error.endswith("No round has started; start one with: harness improve --level code --study eval\n")
+
+
+def test_a_missing_key_is_found_before_the_checks(code_lab: Lab) -> None:
+    class NoKey(CodeBench):
+        def models(self, config: Config) -> dict[str, Any]:
+            raise MissingKeyError("set A_KEY")
+
+    runner = FakeRunner()
+    round = replace(steps(code_lab, CHANGE, runner=runner), bench=cast(Bench, NoKey()))
+    with pytest.raises(MissingKeyError):
+        go_on(round)
+    assert not runner.unchanged and status(round) is None
+
+
 def replaced_by_a_link(file: Path) -> None:
     file.unlink()
     file.symlink_to("citations.py")
@@ -262,10 +321,12 @@ def test_no_copy_that_runs_a_change_holds_an_answer(code_lab: Lab) -> None:
     assert runner.seen["practice/hard/splits.toml"] == "eval = []\nheld-out = []\ntiny = []\n"
 
 
-def test_the_checks_leave_out_exactly_the_tests_that_need_answers() -> None:
+def test_the_checks_leave_out_exactly_the_tests_that_are_named() -> None:
     """`conftest.py` fails a test that reads answers and is not in the list; this finds the names that are gone."""
-    assert [arg for arg in CHECKS["pytest"] if "::" in arg] == [f"--deselect={name}" for name in NEED_ANSWERS]
-    for name in NEED_ANSWERS:
+    assert [arg for arg in CHECKS["pytest"] if "::" in arg] == [
+        f"--deselect={name}" for name in NEED_ANSWERS + NEEDS_A_VERSION
+    ]
+    for name in NEED_ANSWERS + NEEDS_A_VERSION:
         file, function = name.split("::")
         tree = ast.parse((CHECKOUT / file).read_text())
         assert function in {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
@@ -373,10 +434,10 @@ def test_code_that_changes_while_a_round_works_ends_the_step(code_lab: Lab, befo
     model, asked = round.model(Config()), 0
     bench = cast(CodeBench, round.bench)
 
-    def change_it(config: Config) -> Any:  # asked for before the baseline and before each reply
+    def change_it(config: Config) -> Any:  # asked for at the start, before the baseline and before each reply
         nonlocal asked
         asked += 1
-        if asked == {"baseline": 1, "coder": 2, "evaluation": 3}[before]:
+        if asked == {"baseline": 2, "coder": 3, "evaluation": 4}[before]:
             edited(code_lab)
         return model
 
@@ -433,7 +494,7 @@ def test_what_the_coder_costs_counts(code_lab: Lab) -> None:
 
 
 def test_the_coder_keeps_to_what_is_left() -> None:
-    settings = load_settings()
+    settings = parse_settings(IMPROVE)
     config = parse_config('[harness]\nparts = ["Guides"]\nmax_minutes = 8\n', env={})
     limited = coder_config(config, settings, 0.5).harness
     assert limited.max_dollars == 0.5 and limited.max_attempts == 1 and "Budget" in limited.parts
@@ -514,7 +575,15 @@ def test_the_image_holds_what_the_checks_need(tmp_path: Path) -> None:
     head = last_commit(lab.root)
     clean_copy(lab, head, copy)
     runner = code_runner(lab, head, copy, Config())
-    for argv in (CHECKS["ruff"], CHECKS["mypy"], ["pytest", "-q", "tests/parts"], ["git", "--version"]):
+    left_behind = "import subprocess\nfor _ in range(300): subprocess.run(['sh', '-c', 'true &'], check=True)"
+    processes = "tests/test_dispatch.py::test_the_end_of_the_harness_ends_its_local_commands"  # needs pgrep
+    for argv in (
+        CHECKS["ruff"],
+        CHECKS["mypy"],
+        ["pytest", "-q", "tests/parts", processes],
+        ["git", "--version"],
+        ["python", "-c", left_behind],  # more than the sandbox allows at once
+    ):
         outcome = runner.run(argv, copy, 600)
         assert outcome.exit_code == 0, outcome.output
 
@@ -526,6 +595,7 @@ def test_the_command_starts_a_round_on_the_code(
     monkeypatch.setattr(cli, "Lab", lambda: code_lab)
     monkeypatch.setattr(cli, "Bench", lambda *_: CodeBench(coder=free([say("done")])))
     monkeypatch.setattr(cli, "role_model", lambda *_: improver)
+    monkeypatch.setattr("harness.improve.run_checks", lambda *_: ([], None))
     assert cli.main(["improve", "--level", "code"]) == 1  # the improver's script is over
     assert improver.calls[1][-1]["content"] == "budget.py\ncitations.py"
     assert "the coder changed nothing" in improver.calls[2][-1]["content"]

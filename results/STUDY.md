@@ -53,7 +53,7 @@ What all runs of a configuration cost, failed ones included, divided by the runs
 | `v001` | the start | 23% | $0.024 | |
 | `v002` | one rule in `AGENTS.md`: enter a new module in the import rules | 86% | $0.029 | kept ([r001]) |
 
-Both rows are from the same record, with Haiku in the full harness, two runs of each held-out task ([r001]). A task could have a second attempt there, and only one in the study. The [chart](rounds.svg) shows the versions too.
+Both rows are from the same record, with Haiku in the full harness, two runs of each held-out task ([r001]). A task could have a second attempt there, and only one in the study. The [chart](rounds.svg) shows the versions too. Three later rounds on the harness's code made no new version ([r002](rounds/r002.json), [r003](rounds/r003.json), [r004](rounds/r004.json)).
 
 For Haiku, this one rule did more than any part of the harness in the tables above. That also shows a weakness of the tasks: many were hard for this one reason, so the gain won't repeat elsewhere ([more](README.md#the-first-round-of-improvement)). The Claude columns above are from after it, and the 3B column is from before.
 

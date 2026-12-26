@@ -14,6 +14,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.sqlite import SqliteSaver
 from scripted import ScriptedModel, Step, call, free, say
+from settings import IMPROVE
 
 from harness import cli
 from harness.config import Config, parse_config
@@ -75,6 +76,10 @@ class FakeBench:
         return {f"{split}-secret-9": "Failed: 1 failed"}
 
 
+SETTINGS = (ROOT / "versions/v001/harness.toml").read_text()
+"""Not those of the checkout, which a person may have set to other models."""
+
+
 @pytest.fixture
 def lab(tmp_path: Path) -> Lab:
     """A checkout with what a round needs, and one task in each split."""
@@ -83,8 +88,8 @@ def lab(tmp_path: Path) -> Lab:
     (lab.root / "recipes").mkdir()
     shutil.copyfile(ROOT / "recipes/r001.md", lab.root / "recipes/r001.md")
     shutil.copytree(ROOT / "practice/easy/workspace", lab.suite.workspace)
-    for file in ("harness.toml", "improve.toml"):
-        shutil.copyfile(ROOT / file, lab.root / file)
+    lab.settings.write_text(SETTINGS)
+    (lab.root / "improve.toml").write_text(IMPROVE)
     for rules in (lab.rules, lab.root / "versions/v001/AGENTS.md"):
         rules.write_text("# lumen\n")
     task = (ROOT / "practice/easy/tasks/chunk.toml").read_text()
@@ -181,7 +186,7 @@ def test_a_round_keeps_a_better_version_and_a_better_recipe(lab: Lab) -> None:
         ("version", True, "Ada"),
         ("recipe", True, "Ada"),
     ]
-    assert saved["limits"] == (ROOT / "improve.toml").read_text()
+    assert saved["limits"] == IMPROVE
     assert status(round) is None
     more = call("propose_change", changed="More steps for it.", why="Runs ended early.", agents_md="# lumen, longer\n")
     assert go_on(steps(lab, more)).round == "r002"
@@ -245,9 +250,6 @@ def test_a_stop_while_measuring_loses_nothing(lab: Lab, problem: Any) -> None:
     found = go_on(round)
     assert found.waiting and found.waiting["what"] == "a new recipe"
     assert found.state["verdict"] and found.state["verdict"]["kept"]
-
-
-SETTINGS = (ROOT / "harness.toml").read_text()
 
 
 @pytest.mark.parametrize(
@@ -763,6 +765,15 @@ def test_a_problem_while_measuring_ends_with_a_message(
     monkeypatch.setattr(cli, "Bench", lambda *_: FakeBench(problem=problem))
     assert improve() == 1
     assert f"error: {problem}\nThe round stays where it is" in capsys.readouterr().err
+
+
+def test_a_damaged_round_ends_with_a_message(
+    lab: Lab, improve: Callable[..., int], capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab.round_folder().mkdir(parents=True)
+    (lab.round_folder() / "checkpoint.sqlite").write_text("not a database" * 100)
+    assert improve("--status") == 1
+    assert "error: " in capsys.readouterr().err
 
 
 def test_a_wrong_improve_toml_starts_nothing(

@@ -88,13 +88,15 @@ NEED_ANSWERS = (
     "tests/test_rounds.py::test_a_whole_round_with_real_runs",
 )
 """The tests that read `ANSWERS`, so they cannot run on a change. `tests/conftest.py` fails any other that does."""
+NEEDS_A_VERSION = ("tests/test_versions.py::test_todays_rules_are_the_newest_versions_and_todays_settings_a_versions",)
+"""Fails once a person has changed the settings or rules by hand, which a round allows."""
 CHECKS = {
     "ruff": ["ruff", "check", "--output-format=concise", "."],
     "ruff format": ["ruff", "format", "--check", "."],
     "mypy": ["mypy"],
-    "pytest": ["pytest", "-q", "-m", "not docker", *(f"--deselect={name}" for name in NEED_ANSWERS)],
+    "pytest": ["pytest", "-q", "-m", "not docker", *(f"--deselect={name}" for name in NEED_ANSWERS + NEEDS_A_VERSION)],
 }
-"""The repository's own checks, as in its CI but for `NEED_ANSWERS`."""
+"""The repository's own checks, as in its CI but for the tests named above."""
 CHECK_TIMEOUT_S = 1800.0
 CHECK_MEMORY = "4g"
 """For mypy, which reads LangChain too."""
@@ -103,7 +105,8 @@ NETWORK = {"http_proxy", "https_proxy", "all_proxy", "no_proxy", "ssl_cert_file"
 IMAGE = "harness-lab-checks"
 DOCKERFILE = """\
 FROM python:3.12-slim
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git procps tini \
+  && rm -rf /var/lib/apt/lists/*
 RUN git config --system safe.directory "*"
 RUN pip install --no-cache-dir uv
 WORKDIR /opt/harness-lab
@@ -112,6 +115,8 @@ RUN uv sync --locked --no-install-project --no-cache
 ENV PATH="/opt/harness-lab/.venv/bin:$PATH" PYTHONPATH=/workspace/src
 ENV PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS="-p no:cacheprovider"
 WORKDIR /workspace
+# Without it, the processes that the tests leave behind stay until no new one may start.
+ENTRYPOINT ["tini", "--"]
 """
 
 
