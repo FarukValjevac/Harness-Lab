@@ -167,8 +167,8 @@ A result from one run per task is a signal, not a finding. Say how many repeats 
 - Every pull request needs green CI and a review before it is merged. The maintainer or one of the maintainer's agents
   merges it; the maintainer's approval also merges it by itself (`.github/workflows/auto-merge.yml`). A push after the
   review needs a new look.
-- A review by one of the maintainer's agents is posted on the pull request before the merge, as a comment that starts
-  with "Automated review". It gives the findings and what was fixed, or says that nothing was found. It is not a review
+- A review by one of the maintainer's agents is posted on the pull request before the merge, as a comment review that
+  starts with "Automated review". It gives the findings and what was fixed, or says that nothing was found. It is not a review
   by the maintainer.
 - Releases: release-please keeps one release pull request (`chore: release x.y.z`) up to date with the merged
   `feat:` and `fix:` commits, which is why pull request titles need their prefix. The
