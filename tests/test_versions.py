@@ -38,11 +38,17 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-def test_the_newest_version_is_todays_configuration() -> None:
-    newest = load_version(version_names()[-1])
-    assert newest.config == TODAY
-    assert newest.rules == (HARD / "AGENTS.md").read_text()
-    assert version_in_use(TODAY, HARD) == f"{newest.name} at {code_version()}"
+def test_todays_rules_are_the_newest_versions_and_todays_settings_a_versions() -> None:
+    versions = [load_version(name) for name in version_names()]
+    assert versions[-1].rules == (HARD / "AGENTS.md").read_text()
+    assert TODAY in [version.config for version in versions]
+
+
+def test_a_version_is_in_use_with_exactly_its_settings_and_rules(tmp_path: Path) -> None:
+    for name in version_names():
+        version = load_version(name)
+        (tmp_path / "AGENTS.md").write_text(version.rules)
+        assert version_in_use(version.config, tmp_path) == f"{name} at {code_version()}"
 
 
 def test_every_version_after_the_first_says_who_approved_it() -> None:
@@ -199,10 +205,11 @@ def test_the_command_explains_a_wrong_name(
 def in_lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A folder with today's settings and the hard project, and a model that only talks."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("harness.cli.load_config", lambda: TODAY)
+    monkeypatch.setattr("harness.cli.load_config", lambda: load_config(ROOT / "versions/v001/harness.toml", env={}))
     monkeypatch.setattr("harness.models.chat_model", lambda *_: ScriptedModel([say("done")]))
     shutil.copy(ROOT / "harness.toml", tmp_path)
     shutil.copytree(HARD, tmp_path / "suite/workspace", ignore=shutil.ignore_patterns(".*_cache", ".venv"))
+    shutil.copyfile(ROOT / "versions/v001/AGENTS.md", tmp_path / "suite/workspace/AGENTS.md")
     (tmp_path / "suite/tasks").mkdir()
     (tmp_path / "suite/tasks/one.toml").write_text('id = "one"\ngoal = "Create the file one.py"\nacceptance = ["ok"]\n')
     return tmp_path

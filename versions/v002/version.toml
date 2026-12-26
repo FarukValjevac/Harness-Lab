@@ -1,0 +1,6 @@
+changed = "Add one rule to AGENTS.md \"Rules for every change\": a new module must also be entered in harness-rules.toml (in must_not_import of every module that must not import it, per architecture.md), before the change is finished."
+why = "Repeated failure kind: a new module was added but never registered in harness-rules.toml. The hidden test test_the_import_rules_know_the_new_module failed in 3 of 5 runs (bills-csv: lumen.export missing from units, clock, members, ... lists; beam-deposit: lumen.deposit missing from units, clock, flows, ...; meter-swaps: lumen.swaps missing from units, clock, flows, ...). Each run passed all other tests (165/177/184 passed), so the only miss was the import registration. The existing AGENTS.md line says all import rules are in harness-rules.toml but does not tell the worker to add a new module to them, which is the gap. The rule names the step and points to architecture.md for which layers to list."
+proposed_by = "the improver (claude-haiku-5-5)"
+approved_by = "the maintainer's agent"
+when = 2026-12-25
+based_on = "v001 with changes by hand"
