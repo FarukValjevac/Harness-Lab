@@ -6,7 +6,33 @@
 
 A small, readable agent harness that works with any model, from a free local 3B model to Claude, measures how much each part of the harness helps, and can improve itself while a person keeps control.
 
-**The result so far (WIP, work in progress):** in an early, small run, the same free 3B model passed **0 of 4** tasks on its own and **4 of 4** inside the harness. Later runs don't confirm this yet. On harder tasks, a small Claude model passed more with the harness than without it, though not by enough to be sure, and a stronger one passed nearly everything without it ([results](#results)).
+## It worked: the harness improved itself
+
+**Same model, better harness: Claude Haiku 5.5 went from 23% to 86%.** That is a large improvement for a small, cheap model (about 3 cents per task), and it came from one new rule.
+
+| Claude Haiku 5.5, held-out hard tasks | Runs passed |
+|---|---|
+| Before | 5 of 22 (23%) |
+| After one round of self-improvement | **19 of 22 (86%)** |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/first-round-dark.svg">
+  <img src="docs/images/first-round-light.svg" width="640" alt="Bar chart: Claude Haiku 5.5 passed 23% of its runs on the held-out hard tasks before the new rule and 86% after it.">
+</picture>
+
+**Keep in mind:** the table and the chart are one round: 11 tasks, two runs each, before and after. The maintainer's agent approved the rule, not a person. Many of these tasks failed for the same reason, so expect smaller gains elsewhere. [The round](results/README.md#the-first-round-of-improvement) · [its record](results/rounds/r001.json) · [all results](results/STUDY.md)
+
+**What the harness did:**
+
+1. **It found the mistake.** Haiku read five of its own runs. The three failed ones had the same gap: the new code passed every other test, but the new module was missing from the project's import rules.
+2. **It wrote a rule for it.** "When you add a new module, enter it in `harness-rules.toml`", with how to do it.
+3. **It tested the rule.** Once the rule was approved, code measured it on tasks that Haiku had not seen while writing it, and kept it.
+
+**It also catches mistakes while the model works.** In a later test, a reviewer, Haiku again, read the finished work and sent it back with reasons when something was wrong. With this reviewer Haiku passed 27 of 33 runs, without it 21 of 33. That is probably more than chance ([study](results/STUDY.md#what-each-part-adds)).
+
+**What's next:** a stronger model, Claude Sonnet 5.6, already passes nearly all of these tasks with the new rule in place, even with the harness's checks, reviewer and guides switched off. So the next question is whether the harness helps strong models on longer, harder jobs.
+
+## What a harness is
 
 > **Agent = model + harness.** The model writes the code. The harness decides what the model sees, what it may do, how its work is checked, and what happens when it goes wrong. This repository is about the harness.
 
@@ -161,7 +187,7 @@ agent = create_agent(model, tools=tools, middleware=[LoopBreaker(), Budget(max_c
 
 ## Self-improvement
 
-**WIP (work in progress):** in the first real round, with Claude Haiku 5.5, one new rule for the worker made a large difference on the held-out hard tasks and was kept. The maintainer's agent approved it, not a person. It also showed that many of those tasks were hard for the same reason, so a gain like this can't be expected again ([more](results/README.md#the-first-round-of-improvement)). Rounds with `--level code` ran too, but none led to a kept change yet ([why](results/README.md#the-first-rounds-on-the-code)).
+**WIP (work in progress):** the first real round is [the result at the top](#it-worked-the-harness-improved-itself). The rule it added: a new module must also be entered in the project's import rules. Rounds with `--level code` ran too, but none led to a kept change yet ([why](results/README.md#the-first-rounds-on-the-code)).
 
 `harness improve` runs one round. The `improver` model reads the failed runs of the hard tasks and proposes a change to the settings, to the worker's rules or, with `--level code`, to the code of the parts. What keeps it safe:
 
@@ -201,17 +227,22 @@ http on your own machine.
 
 ## Results
 
-**WIP (work in progress):** the final results are still to come. The table below is from an early, small run, and later
-runs don't confirm it yet. What the runs so far say:
+The clearest result so far is the round of self-improvement [at the top](#it-worked-the-harness-improved-itself). This
+section is about another question: how much the harness adds compared with the same model without its guides, checks,
+reviewer and context reset (`bare`).
+
+**WIP (work in progress):** that comparison is still open. The table below is from an early, small run, and later runs
+don't confirm it yet. What the runs so far say:
 
 - The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness. Most runs
   with the harness ended at the time or step limit.
 - Stronger models pass almost all of these tasks without the harness too (in runs that are not in `results/`), so the
   tasks are too easy to show what it adds for them. For that there are harder tasks.
-- On the harder tasks, Claude Haiku 5.5 passed more with the harness than without it. The difference is not large enough
-  to be sure, and most of it comes from the one research task. Of all parts, the reviewer seems to add the most.
-- Claude Sonnet 5.6 passed nearly all of the harder tasks without the harness, so what it adds to a model of that size
-  is still open.
+- On the harder tasks, with the new rule in place, Claude Haiku 5.5 passed 27 of 33 runs with the harness and 22 of 33
+  without it. The difference is not large enough to be sure, and most of it comes from the one research task. Of all
+  parts, the reviewer seems to add the most.
+- Claude Sonnet 5.6 passed 21 of 22 runs on the harder tasks without the harness, so what it adds to a model of that
+  size is still open.
 
 The early run: qwen2.5-coder 3B with an 8,192-token context window, one run per task
 ([results file](results/2026-11-29-harness-coder-bare+full.md)):

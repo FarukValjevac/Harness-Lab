@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 196" width="640" height="196" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" role="img" aria-labelledby="title">
+<title id="title">Claude Haiku 5.5 on the held-out hard tasks: 23% of runs passed before the new rule, 86% after it</title>
+<text x="16" y="26" fill="#191919" font-size="20" font-weight="600">Same model, one new rule: 23% to 86% passed</text>
+<text x="16" y="66" fill="#59636e" font-size="17">Before</text>
+<rect x="16" y="76" width="528" height="24" rx="4" fill="#eaeef2"/>
+<path d="M16 76h116.0a4 4 0 0 1 4 4v16a4 4 0 0 1 -4 4h-116.0z" fill="#7d8590"/>
+<text x="558" y="97" fill="#191919" font-size="26" font-weight="600">23%</text>
+<text x="16" y="134" fill="#59636e" font-size="17">After one round of self-improvement</text>
+<rect x="16" y="144" width="528" height="24" rx="4" fill="#eaeef2"/>
+<path d="M16 144h452.0a4 4 0 0 1 4 4v16a4 4 0 0 1 -4 4h-452.0z" fill="#257de0"/>
+<text x="558" y="165" fill="#191919" font-size="26" font-weight="600">86%</text>
+</svg>
