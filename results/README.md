@@ -1,6 +1,6 @@
 # Results
 
-> **WIP (work in progress):** the final results are still to come. The tables on this page are from early, small runs, and later runs don't confirm them yet. The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness, and most runs with the harness ended at the time or step limit. Stronger models pass almost all of these tasks without the harness too. A first small run on harder tasks shows no clear difference between the configurations. More runs are to come.
+> **WIP (work in progress):** the final results are still to come. The tables on this page are from early, small runs, and later runs don't confirm them yet. The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness, and most runs with the harness ended at the time or step limit. Stronger models pass almost all of these tasks without the harness too. On harder tasks, Claude Haiku 5.5 passes more with the harness than without it, and the reviewer adds the most; Claude Sonnet 5.6 needs no harness for them. [STUDY.md](STUDY.md) has what each part adds, per model.
 
 Results are written by `harness eval` to this folder. Each file names the model and provider, the harness version and, in a table of roles, the provider, model and endpoint of every role (files from before versions existed name only the model and provider); it shows the averages per run with their noise ([how to read them](../docs/HARNESS.md#running-an-eval); older files have fewer measures, count only the worker's tokens and have no noise) and how many attempts a task had (`max_attempts`; the tables without that column had one), and every trace starts with the same version, providers, models and endpoints, so results from hosted models stay comparable when a model name later points elsewhere. The run of 29 November 2026 ([`2026-11-29-harness-coder-bare+full.md`](2026-11-29-harness-coder-bare+full.md)), qwen2.5-coder 3B with an 8,192-token context window, one run per task:
 
@@ -64,6 +64,16 @@ To reproduce: `uv run harness eval --only bare,full --tasks fix-word-count,resea
 - *The tasks were picked with this model.* A task was kept only if the model failed at least two of three tries without the harness ([how](../DATA.md#the-hard-tasks)), so this says little about how often it fails in general.
 
 To reproduce: make `claude-haiku-5-5` the worker as in [docs/MODELS.md](../docs/MODELS.md#claude), with `effort = "low"`, `max_tokens = 16000`, `context_tokens = 100000`, `max_steps = 60`, `max_minutes = 15`, `max_dollars = 0.15` and the model's prices. Put `versions/v001/AGENTS.md` in place of the hard project's `AGENTS.md`, which has changed since. Then run `uv run harness eval --split tiny --repeat 3 --workers 6`.
+
+## The study: what each part adds, per model
+
+**WIP:** two of the three files ended at their limit in dollars before every configuration had run. [STUDY.md](STUDY.md) puts them side by side with the early runs of the 3B model, with every number. All were made after the round of improvement below, on the held-out hard tasks, with low effort and on GitHub-hosted runners (`ubuntu-24.04`): Claude Haiku 5.5 from Anthropic ([first file](2026-12-26-study-haiku.md), [second file](2026-12-26-study-haiku-2.md)) and Claude Sonnet 5.6 from Anthropic ([file](2026-12-26-study-sonnet.md)).
+
+- *With Haiku the harness helps.* More runs pass than without it, by somewhat more than the noise. A run costs more, but a passed task costs about the same.
+- *The reviewer adds the most of all parts with Haiku.* The checks make the difference in the one research task, where answers without them often had the right facts and the wrong sources. The guides and the context reset show no clear effect.
+- *Sonnet passes nearly every run without a harness.* So these tasks can't show what a harness adds to a model of that size.
+
+To reproduce: `uv run harness study` with the options at the top of each file, and the settings named at the end of [STUDY.md](STUDY.md#what-to-keep-in-mind).
 
 ## The first round of improvement
 
