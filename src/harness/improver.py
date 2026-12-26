@@ -7,13 +7,13 @@ can read is a `Study`, which the round fills: from the held-out tasks it holds a
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.tools import StructuredTool
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from harness.parts.tools import ToolError, make_tool
 from harness.tools.shell import keep_head_and_tail
@@ -40,6 +40,8 @@ CODE = (
 RECIPE = "How to go about it is up to you. This recipe is what worked so far:\n\n"
 PAGE_CHARS = 6000
 VALUE_CHARS = 300
+FAILED = "Failed: "
+"""How the text of every failed run begins."""
 
 
 @dataclass(frozen=True)
@@ -136,7 +138,9 @@ class RecipeArgs(BaseModel):
 
 
 class NothingArgs(BaseModel):
-    why: str = Field(min_length=10, description="Why nothing that you may change would help, from what you read")
+    why: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10)] = Field(
+        description="Why nothing that you may change would help, from what you read"
+    )
 
 
 class NoArgs(BaseModel):
@@ -220,7 +224,7 @@ def failed_run(detail: str, grader_output: str, records: list[dict[str, Any]]) -
     """A failed run as text: why it failed, what the grader printed and what the agent did, step by step."""
     return "\n".join(
         [
-            f"Failed: {detail}",
+            f"{FAILED}{detail}",
             "\n--- grader ---",
             grader_output.strip() or "(no output)",
             "\n--- the run ---",

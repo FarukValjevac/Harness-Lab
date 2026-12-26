@@ -75,7 +75,8 @@ def test_a_proposal_needs_its_reason() -> None:
 def test_ending_the_round_needs_a_reason() -> None:
     end = tools()["nothing_to_propose"]
     assert end.invoke({}) == "error: invalid arguments for nothing_to_propose: why: Field required"
-    assert "why: String should have at least 10 characters" in end.invoke({"why": ""})
+    for blank in ("", " " * 20):
+        assert "why: String should have at least 10 characters" in end.invoke({"why": blank})
 
 
 def test_the_recipe_is_wrapped_in_the_goal() -> None:

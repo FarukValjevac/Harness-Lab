@@ -58,7 +58,7 @@ from harness.improve_code import (
     run_checks,
     write_pull_request,
 )
-from harness.improver import Averages, Study, first_call, improver, improver_tools, instructions
+from harness.improver import FAILED, Averages, Study, first_call, improver, improver_tools, instructions
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import ToolError, problems
 from harness.purse import Cost, Purse, TooExpensive, spent, unpriced
@@ -554,7 +554,7 @@ def failures_read(state: State) -> set[str]:
     return {
         str(call["args"].get("run"))
         for reply, answer in pairwise(messages(state))
-        if isinstance(reply, AIMessage) and isinstance(answer, ToolMessage) and answer.text.startswith("Failed: ")
+        if isinstance(reply, AIMessage) and isinstance(answer, ToolMessage) and answer.text.startswith(FAILED)
         for call in reply.tool_calls
         if call["name"] == "read_results"
     }
