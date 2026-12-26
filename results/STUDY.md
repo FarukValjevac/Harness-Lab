@@ -18,7 +18,7 @@ How many points of the pass rate the full harness has more than the harness with
 
 The columns can't be compared number by number. The 3B model did 4 easy tasks once, and the Claude models did the 11 held-out hard tasks, three times (Haiku) and twice (Sonnet), both with low effort.
 
-**The 3B model.** The large early differences rest on a single run per task, and later runs did not confirm them. On all 12 easy tasks, on slower machines, it passed 0 of 36 runs without the harness and 2 of 36 with it ([f]). In a second series the full harness passed 1 of 36, and the harness without one part between 0 and 4 of 36 ([g]). Most of the runs with the harness ended at the time or step limit. A model this small needs an easier task or a faster machine before its parts can be compared.
+**The 3B model.** On 29 November 2026 it passed 0 of 4 tasks without the harness and 4 of 4 with it, with one run per task ([a]). On 25 December 2026, on all 12 easy tasks with three runs each and on slower machines, it passed 0 of 36 runs without the harness and 2 of 36 with it ([f]). In a second series the full harness passed 1 of 36, and the harness without one part between 0 and 4 of 36 ([g]). Most of the runs with the harness ended at the time or step limit. A model this small needs an easier task or a faster machine before its parts can be compared.
 
 **Haiku.** The full harness passed more than the bare model, 27 of 33 runs against 22 of 33 ([c]). That is less than twice the noise, so it is a hint and not a finding. Three of the five extra passes come from the one research task; on code it was 24 of 30 against 22 of 30.
 
