@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from settings import IMPROVE as TEXT
 
 from harness.config import Config
 from harness.fence import MINIMUM, ImproveSettings, load_settings, refused_paths, refused_settings
@@ -11,7 +12,6 @@ from harness.parts.tools import problems
 
 ROOT = Path(__file__).parent.parent
 SETTINGS = load_settings()
-TEXT = (ROOT / "improve.toml").read_text()
 
 
 def rejected(tmp_path: Path, old: str, new: str) -> list[str]:

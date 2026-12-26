@@ -799,12 +799,18 @@ def improve(args: argparse.Namespace, lab: Lab) -> int:
             show_round(go_on(steps, decision))
         return 0
     except KeyboardInterrupt:
-        print("\nstopped; go on with: harness improve", file=sys.stderr)
+        print(f"\nstopped\n{next_step(steps)}", file=sys.stderr)
         sys.stdout.flush()
         os._exit(130)  # Python itself would wait for the threads that are still in a model call
     except (EvalStopped, ModelError, RoundError, JobError, MissingKeyError, SandboxError, ValueError) as exc:
-        print(f"error: {exc}\nThe round stays where it is; go on with: harness improve", file=sys.stderr)
+        print(f"error: {exc}\n{next_step(steps)}", file=sys.stderr)
         return 1
+
+
+def next_step(steps: Steps) -> str:
+    if status(steps):
+        return "The round stays where it is; go on with: harness improve"
+    return "No round has started; try again with: harness improve" + (" --level code" if steps.level == "code" else "")
 
 
 def show_history(lab: Lab) -> int:

@@ -12,6 +12,7 @@ from typing import Any, cast
 import pytest
 from langchain_core.exceptions import ModelError
 from scripted import Step, call, free, say
+from settings import IMPROVE
 from test_dispatch import provider
 from test_rounds import MEASURE, RECIPE, RULE, FakeBench, answers, approve, lab, record, reject, sent, with_real_graders
 from test_shell import docker_available, docker_calls
@@ -20,11 +21,12 @@ from harness import cli
 from harness.config import Config, parse_config
 from harness.fence import load_settings
 from harness.history import entries
-from harness.improve import State, Status, Steps, go_on, is_code, status, stop
+from harness.improve import State, Status, Steps, go_on, is_code, parse_settings, status, stop
 from harness.improve_code import (
     ANSWERS,
     CHECKS,
     NEED_ANSWERS,
+    NEEDS_A_VERSION,
     PARTS,
     allowed_files,
     clean_copy,
@@ -34,6 +36,7 @@ from harness.improve_code import (
     shared_rate,
 )
 from harness.models import RateLimited, session_models
+from harness.parts.check_gate import CheckResult
 from harness.parts.tools import ToolError
 from harness.purse import spent
 from harness.repo import commit, git, last_commit
@@ -218,6 +221,33 @@ def test_code_that_fails_its_own_checks_starts_no_round(code_lab: Lab) -> None:
     assert runner.unchanged == [" ".join(argv) for argv in CHECKS.values()] * 2
 
 
+def test_settings_edited_during_the_checks_are_not_those_of_the_round(code_lab: Lab) -> None:
+    @dataclass
+    class Edits(FakeRunner):
+        def run(self, argv: list[str], cwd: Path, timeout: float) -> Outcome:
+            code_lab.settings.write_text(f'{SETTINGS}[models.worker]\nbase_url = "http://localhost/v1/secret"\n')
+            return super().run(argv, cwd, timeout)
+
+    round = steps(code_lab, CHANGE, runner=Edits())
+    go_on(round)
+    found = status(round)
+    assert found and found.state["settings"] == SETTINGS
+
+
+def test_the_command_says_that_no_round_has_started(
+    code_lab: Lab, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "Lab", lambda: code_lab)
+    monkeypatch.setattr(cli, "Bench", lambda *_: CodeBench())
+    monkeypatch.setattr(cli, "role_model", lambda *_: free([]))
+    failed = CheckResult("pytest", False, "the reason")
+    monkeypatch.setattr("harness.improve.run_checks", lambda *_: ([], failed))
+    assert cli.main(["improve", "--level", "code"]) == 1
+    error = capsys.readouterr().err
+    assert "fails pytest" in error and "the reason" in error
+    assert error.endswith("No round has started; try again with: harness improve --level code\n")
+
+
 def replaced_by_a_link(file: Path) -> None:
     file.unlink()
     file.symlink_to("citations.py")
@@ -279,10 +309,12 @@ def test_no_copy_that_runs_a_change_holds_an_answer(code_lab: Lab) -> None:
     assert runner.seen["practice/hard/splits.toml"] == "eval = []\nheld-out = []\ntiny = []\n"
 
 
-def test_the_checks_leave_out_exactly_the_tests_that_need_answers() -> None:
+def test_the_checks_leave_out_exactly_the_tests_that_are_named() -> None:
     """`conftest.py` fails a test that reads answers and is not in the list; this finds the names that are gone."""
-    assert [arg for arg in CHECKS["pytest"] if "::" in arg] == [f"--deselect={name}" for name in NEED_ANSWERS]
-    for name in NEED_ANSWERS:
+    assert [arg for arg in CHECKS["pytest"] if "::" in arg] == [
+        f"--deselect={name}" for name in NEED_ANSWERS + NEEDS_A_VERSION
+    ]
+    for name in NEED_ANSWERS + NEEDS_A_VERSION:
         file, function = name.split("::")
         tree = ast.parse((CHECKOUT / file).read_text())
         assert function in {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
@@ -450,7 +482,7 @@ def test_what_the_coder_costs_counts(code_lab: Lab) -> None:
 
 
 def test_the_coder_keeps_to_what_is_left() -> None:
-    settings = load_settings()
+    settings = parse_settings(IMPROVE)
     config = parse_config('[harness]\nparts = ["Guides"]\nmax_minutes = 8\n', env={})
     limited = coder_config(config, settings, 0.5).harness
     assert limited.max_dollars == 0.5 and limited.max_attempts == 1 and "Budget" in limited.parts

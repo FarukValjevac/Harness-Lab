@@ -14,6 +14,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.sqlite import SqliteSaver
 from scripted import ScriptedModel, Step, call, free, say
+from settings import IMPROVE
 
 from harness import cli
 from harness.config import Config, parse_config
@@ -88,7 +89,7 @@ def lab(tmp_path: Path) -> Lab:
     shutil.copyfile(ROOT / "recipes/r001.md", lab.root / "recipes/r001.md")
     shutil.copytree(ROOT / "practice/easy/workspace", lab.suite.workspace)
     lab.settings.write_text(SETTINGS)
-    shutil.copyfile(ROOT / "improve.toml", lab.root / "improve.toml")
+    (lab.root / "improve.toml").write_text(IMPROVE)
     for rules in (lab.rules, lab.root / "versions/v001/AGENTS.md"):
         rules.write_text("# lumen\n")
     task = (ROOT / "practice/easy/tasks/chunk.toml").read_text()
@@ -185,7 +186,7 @@ def test_a_round_keeps_a_better_version_and_a_better_recipe(lab: Lab) -> None:
         ("version", True, "Ada"),
         ("recipe", True, "Ada"),
     ]
-    assert saved["limits"] == (ROOT / "improve.toml").read_text()
+    assert saved["limits"] == IMPROVE
     assert status(round) is None
     more = call("propose_change", changed="More steps for it.", why="Runs ended early.", agents_md="# lumen, longer\n")
     assert go_on(steps(lab, more)).round == "r002"

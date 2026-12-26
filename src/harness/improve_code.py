@@ -88,13 +88,15 @@ NEED_ANSWERS = (
     "tests/test_rounds.py::test_a_whole_round_with_real_runs",
 )
 """The tests that read `ANSWERS`, so they cannot run on a change. `tests/conftest.py` fails any other that does."""
+NEEDS_A_VERSION = ("tests/test_versions.py::test_todays_rules_are_the_newest_versions_and_todays_settings_a_versions",)
+"""Fails once a person has changed the settings or rules by hand, which a round allows."""
 CHECKS = {
     "ruff": ["ruff", "check", "--output-format=concise", "."],
     "ruff format": ["ruff", "format", "--check", "."],
     "mypy": ["mypy"],
-    "pytest": ["pytest", "-q", "-m", "not docker", *(f"--deselect={name}" for name in NEED_ANSWERS)],
+    "pytest": ["pytest", "-q", "-m", "not docker", *(f"--deselect={name}" for name in NEED_ANSWERS + NEEDS_A_VERSION)],
 }
-"""The repository's own checks, as in its CI but for `NEED_ANSWERS`."""
+"""The repository's own checks, as in its CI but for the tests named above."""
 CHECK_TIMEOUT_S = 1800.0
 CHECK_MEMORY = "4g"
 """For mypy, which reads LangChain too."""

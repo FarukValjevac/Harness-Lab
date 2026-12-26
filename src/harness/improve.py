@@ -191,10 +191,10 @@ class Steps:
 
     def begin(self, state: State) -> State:
         recipe = self.lab.newest_recipe()
-        limits, config = (
-            (self.lab.root / "improve.toml").read_text(),
-            parse_config(self.lab.settings.read_text(), env={}),
-        )
+        # each file is read once, before the checks that take minutes: what is saved has to be what was looked at here
+        limits, settings = (self.lab.root / "improve.toml").read_text(), self.lab.settings.read_text()
+        rules, version = self.lab.rules.read_text(), self.lab.version_in_use()
+        config = parse_config(settings, env={})
         if reasons := unsafe_urls(config):
             raise RoundError("harness.toml: " + "; ".join(reasons))
         if parse_settings(limits).round.spending_limit_usd and (names := unpriced(config)):
@@ -208,9 +208,9 @@ class Steps:
             "study": self.study,
             "level": self.level,
             "commit": commit,
-            "version": self.lab.version_in_use(),
-            "settings": self.lab.settings.read_text(),
-            "rules": self.lab.rules.read_text(),
+            "version": version,
+            "settings": settings,
+            "rules": rules,
             "recipe": recipe.stem,
             "recipe_text": recipe.read_text(),
             "limits": limits,
@@ -229,7 +229,8 @@ class Steps:
         """The commit to start from. Its own checks have to pass, or no change could ever pass them."""
         refuse_without_sandbox(config)
         commit = clean_commit(self.lab)
-        self.model(config)  # a missing key ends the round before the checks, which take minutes
+        self.model(config)  # a missing key is found before the checks, which take minutes
+        self.bench.models(config)
         copy = self.lab.round_folder() / "unchanged"
         _, failed = run_checks(self.lab, commit, {}, copy, self.runner(self.lab, commit, copy, config), self.show)
         if failed:

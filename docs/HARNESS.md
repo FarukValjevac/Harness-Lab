@@ -262,8 +262,9 @@ that git ignores count too, except caches and virtual environments.
 It needs `sandbox.kind = "docker"`. With `"local"` no such round starts, because the checks run code that nobody has
 approved yet.
 
-Before anything is measured, the checks of step 2 run on the commit as it is, which takes some minutes. If one fails, no
-round starts, because no change could pass it.
+First the repository's own checks (see step 2 below) run on the commit as it is, which takes some minutes. If one fails,
+no round starts, because no change could pass it. They see the files of the commit, also for a `harness.toml` that you
+have changed and not committed.
 
 1. The improver says what to change, and a coder does it: an ordinary session with the version in use, in a copy of the
    commit without graders, solutions and results. In that copy only Python files directly in `src/harness/parts/` may
