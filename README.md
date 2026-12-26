@@ -4,35 +4,33 @@
 [![Release](https://img.shields.io/github/v/release/FarukValjevac/Harness-Lab)](https://github.com/FarukValjevac/Harness-Lab/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A small, readable agent harness that makes a free local model do real work, and measures how much each part of the harness helps.
+A small, readable agent harness that works with any model, from a free local 3B model to Claude, measures how much each part of the harness helps, and can improve itself while a person keeps control.
 
-**The result so far (WIP, work in progress):** in an early, small run, the same free 3B model passed **0 of 4** tasks on its own and **4 of 4** inside the harness. Later runs don't confirm this yet, and tests with harder tasks are under way ([results](#results)).
+**The result so far (WIP, work in progress):** in an early, small run, the same free 3B model passed **0 of 4** tasks on its own and **4 of 4** inside the harness. Later runs don't confirm this yet. On harder tasks, a small Claude model passed more with the harness than without it, though not by enough to be sure, and a stronger one passed nearly everything without it ([results](#results)).
 
 > **Agent = model + harness.** The model writes the code. The harness decides what the model sees, what it may do, how its work is checked, and what happens when it goes wrong. This repository is about the harness.
 
-Everything runs on your own machine with free tools: a 3B coding model in [Ollama](https://ollama.com), a Docker sandbox, plain Python. No API keys needed (free hosted APIs are optional, see [Models](#models)), an agent loop on LangChain's `create_agent`, about 3,000 lines you can read in an afternoon.
+By default everything runs on your own machine with free tools and no API key: a 3B coding model in [Ollama](https://ollama.com), a Docker sandbox, plain Python. A model from Anthropic, OpenRouter or any OpenAI-compatible server is a change of a few lines ([Models](#models)). The agent loop is LangChain's `create_agent`, and a job is a LangGraph graph that resumes where it stopped.
 
 ## Why
 
-harness-lab is a **proof of concept**. I wanted to see harness engineering work, not just read about it: can its ideas be built small, run for free on an ordinary laptop, and be checked by anyone?
+harness-lab is a **proof of concept**. I wanted to see harness engineering work, not just read about it: can its ideas be built small, run for free on an ordinary laptop, and be checked by anyone? v1 asked whether a harness helps a weak model at all. v2 asks whether it still matters when the model is strong, which parts do, and whether the harness can improve itself safely.
 
-**Why a 3B model.** On purpose. A strong model hides the problems a harness exists to solve. A 3B model guesses file contents, repeats the same failing edit and calls the job done when it isn't, so every part of the harness has visible work to do, and every fix shows up in the traces.
+**Why start with a 3B model.** On purpose. A strong model hides the problems a harness exists to solve. A 3B model guesses file contents, repeats the same failing edit and calls the job done when it isn't, so every part of the harness has visible work to do, and every fix shows up in the traces.
 
-**Why it matters for top-tier models.** The harness doesn't depend on the model's size. It depends on clear rules, checks the agent can't skip, and someone reading the traces. Stronger models fail less often, but they take on far bigger jobs, where a mistake costs more and is just as invisible in the model's own answer. Done right, the same approach around a top-tier model is where the real leverage is.
+**Why it matters for top-tier models.** I expect that a harness helps at any model size, though my runs with a stronger model don't show it yet ([results](#results)). It depends on clear rules, checks the agent can't skip, and someone reading the traces. Stronger models fail less often, but they take on far bigger jobs, where a mistake costs more and is just as invisible in the model's own answer. That is where I expect the most from the same approach.
 
 The [evals](#results) compare the bare model with the full harness, and with the full harness minus one part at a time, on the same tasks.
 
-## What's next: v2
+## What is in it
 
-v1 showed that a harness makes a weak model do real work. v2 asks the next two questions: does the harness still matter when the model is strong, and which parts? And can the harness improve itself, safely? **v2 is in progress.** The first pieces are in the code: the agent runs on LangChain's `create_agent`, `harness.models` builds a chat model for each role, and `harness.parts` holds the first parts as middleware ([example](examples/drop_in.py)). The plan:
+- **Any model, one per role.** The worker, the reviewer, the screener, the judge and the improver can each have their own, local or hosted.
+- **Parts you can reuse.** Guides, checks, reviewer, citations, loop breaker, context reset, budget and more are [LangChain middleware](#the-parts-in-your-own-agent) that you can drop into your own agent.
+- **Long jobs that hold up.** Each feature gets a fresh worker, a failed one is tried again from a clean start and then left for a person, and an interrupted job goes on where it stopped.
+- **Evals with noise and cost.** Every part can be switched off and measured, over repeated runs, on v1's 12 easy tasks or on harder ones about Lumen Collective, an invented solar cooperative with its own rulebook ([how they were made](DATA.md)).
+- **Self-improvement behind a fence.** A model proposes changes, a person approves each one, and a fixed rule keeps or drops it ([more](#self-improvement)).
 
-- **Any model, one per role.** Claude, OpenRouter or a free local model, chosen for the worker, the reviewer, the judge, the screener and the improver. Built on LangChain and LangGraph.
-- **Parts you can reuse.** Guides, checks, reviewer, citations, loop breaker, context reset, budget and screener as LangChain middleware you can drop into your own agent.
-- **Long jobs that hold up.** A fresh worker per feature, failures handled in layers, and jobs that resume where they stopped.
-- **Tasks no model has seen.** About 30 hard tasks on Lumen Collective, an invented solar cooperative with its own rulebook, next to v1's tasks kept as they are. Results with cost, time and noise, from a 3B model up to Opus.
-- **Self-improvement behind a fence.** An improver proposes better configurations, better recipes for improving, and changes to the harness's own code. A person approves every proposal, a fixed rule keeps or rolls it back on held-out scores, and the improver can never change how it is judged.
-
-Read the [spec](docs/V2_SPEC.md) and the [plan](docs/PLAN_V2.md), or pick up an issue from the [user stories](https://github.com/FarukValjevac/Harness-Lab/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22User%20Story%22). v1 stays available as the [`v1.3.0` release](https://github.com/FarukValjevac/Harness-Lab/releases/tag/v1.3.0), the last framework-free version.
+How v2 was planned: the [spec](docs/V2_SPEC.md) and the [plan](docs/PLAN_V2.md). v1 stays available as the [`v1.3.0` release](https://github.com/FarukValjevac/Harness-Lab/releases/tag/v1.3.0), the last version without a framework.
 
 ## How it works
 
@@ -51,48 +49,73 @@ flowchart LR
     L -. every event .-> Tr[Trace] --> E[Evals · lessons]
 ```
 
-The parts: an agent loop, tools locked to the workspace and a Docker sandbox, guides, checks the agent cannot skip,
-citation checks, a reviewer, job memory, context reset, traces, evals and lessons. Those that steer, check or limit the
-agent are the `parts` list in [`harness.toml`](harness.toml). Leave one out to switch it off, which is how the evals
-measure what each one adds. What each part does and where its code is: [docs/HARNESS.md](docs/HARNESS.md).
+The parts that steer, check or limit the agent are the `parts` list in [`harness.toml`](harness.toml). Leave one out to switch it off, which is how the evals measure what each one adds. What each part does and where its code is: [docs/HARNESS.md](docs/HARNESS.md).
 
 ## Quickstart
 
-On a Mac with [Homebrew](https://brew.sh) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) running:
+You need [uv](https://docs.astral.sh/uv/), [Docker](https://www.docker.com/products/docker-desktop/) running for the sandbox, and a model: a free local one, or an API key.
+
+<details open>
+<summary><b>On a Mac</b>, with <a href="https://brew.sh">Homebrew</a> and Docker Desktop</summary>
 
 ```sh
-brew install uv ollama
-brew services start ollama
+brew install uv
+brew install ollama && brew services start ollama   # only for a local model
 ```
 
-On Linux with systemd, tested on Ubuntu 24.04:
+</details>
+
+<details>
+<summary><b>On Linux with systemd</b>, tested on Ubuntu 24.04</summary>
 
 ```sh
 curl -LsSf https://astral.sh/uv/install.sh | sh
-curl -fsSL https://ollama.com/install.sh | sh   # also starts Ollama as a service
+curl -fsSL https://ollama.com/install.sh | sh   # only for a local model; also starts Ollama as a service
 curl -fsSL https://get.docker.com | sh          # Docker Engine, unless you have it
 sudo usermod -aG docker "$USER"                 # then log out and in again
 ```
 
+</details>
+
 Then, on both:
 
 ```sh
-ollama pull qwen2.5-coder:3b          # about 2 GB
-
 git clone https://github.com/FarukValjevac/Harness-Lab.git
 cd Harness-Lab
-ollama create harness-coder -f Modelfile   # adds the 8192-token context window, see Modelfile
 uv sync
-uv run harness ping                   # checks the model answers and can call tools
 ```
 
-Run the agent on a copy of the practice project:
+**Choose the model:**
+
+- **Local, with Ollama.** Free, and the model runs on your machine. This is what `harness.toml` names already:
+
+  ```sh
+  ollama pull qwen2.5-coder:3b               # about 2 GB
+  ollama create harness-coder -f Modelfile   # adds the 8192-token context window, see Modelfile
+  ```
+
+- **Anthropic.** Put the key into the environment with `export ANTHROPIC_API_KEY=...`, replace the `[models.worker]` table in `harness.toml`, and raise `context_tokens` in its `[harness]` table to `100000`:
+
+  ```toml
+  [models.worker]
+  provider = "anthropic"
+  model = "claude-haiku-5-5"
+  max_tokens = 16000        # the model's thinking counts too
+  ```
+
+- **OpenRouter.** The same with `export OPENROUTER_API_KEY=...`, `provider = "openrouter"` and the id of a model that can call tools. Set `context_tokens` to what the model can read at once, or less.
+
+Hosted models cost money, unless the provider says otherwise: [docs/MODELS.md](docs/MODELS.md) says how to set a spending limit.
+
+**Check it, then run the agent** on a copy of the practice project:
 
 ```sh
+uv run harness ping                       # the model answers and can call tools
 cp -r practice/easy/workspace /tmp/textkit
 uv run harness run /tmp/textkit --task practice/easy/tasks/slugify.toml
-uv run harness trace runs/<the new run>   # open the printed HTML file in a browser
 ```
+
+At the end it prints the path of an HTML file with everything that happened: open it in a browser. The 3B model often doesn't finish this task, and a run can take many minutes.
 
 The first command in the sandbox builds a small Docker image with pytest, ruff, mypy and Hypothesis; after that, commands start in about a second.
 
@@ -103,26 +126,51 @@ The first command in the sandbox builds a small Docker image with pytest, ruff, 
 | `harness ping` | Checks that the model of each role in `harness.toml` answers and can call tools, one line per role (the agent works only through tools). |
 | `harness run WORKSPACE --task T.toml [--task …]` | Starts a job and works through the tasks feature by feature. A feature that fails is tried once more from a clean start (`max_attempts`), then left for a person, and the job goes on. The end lists what became of each feature and why. Refuses to start if the workspace has uncommitted changes, or an unfinished job (`--start-over` replaces it). |
 | `harness run WORKSPACE --resume` | Continues an interrupted job from its last saved step, without counting a new attempt. Ctrl-C stops a job at once. Features left for a person stay with that person: to try them again, start a new job with their tasks. |
-| `harness eval [--only bare,full] [--tasks …] [--repeat N] [--workers N]` | Runs the task suite for the configurations in [`evals.toml`](evals.toml) and writes a results table to `results/`. `--workers` runs several tasks at once, which [helps with a hosted model](docs/HARNESS.md#running-an-eval), hardly with a local one. `--split` runs one split of the hard tasks instead, which are still being made. |
-| `harness study --models a,b [--repeat N] [--limit-usd X] [--workers N]` | Work in progress: runs the same configurations on the held-out hard tasks under each worker model named in [`study.toml`](study.toml), and writes one results file with [what each part adds to each model](docs/HARNESS.md#a-study-over-several-models). |
+| `harness eval [--only bare,full] [--tasks …] [--repeat N] [--workers N]` | Runs the task suite for the configurations in [`evals.toml`](evals.toml) and writes a results table to `results/`. `--workers` runs several tasks at once, which [helps with a hosted model](docs/HARNESS.md#running-an-eval), hardly with a local one. `--split` runs one split of the hard tasks instead (`eval`, `held-out` or `tiny`). |
+| `harness study --models a,b [--repeat N] [--limit-usd X] [--workers N]` | Runs the same configurations on the held-out hard tasks under each worker model named in [`study.toml`](study.toml), and writes one results file with [what each part adds to each model](docs/HARNESS.md#a-study-over-several-models). |
 | `harness gen-tasks --kind K --seed N [--generator ROLE]` | Lets the model of a role write a candidate for a hard task on [Lumen Collective](practice/hard/workspace): spec, hidden tests, reference solution. It is written to `runs/candidates/` only if the solution passes the hidden tests and the untouched project fails them. |
 | `harness trace RUN_DIR` | Prints a one-line summary of a trace and turns it into one HTML page. |
 | `harness calibrate [--tasks …] [--repeat N] [--split eval\|held-out]` | Runs the candidates without the harness on the worker's model, three times each unless `--repeat` says otherwise. Those that the model fails in most runs join the hard tasks; [DATA.md](DATA.md) gets the outcome of every candidate that had all its runs. |
 | `harness lessons [RUNS_DIR] [--workspace W]` | Writes `failures.md` and proposes rules for repeated failures. |
-| `harness improve [--level code] [--approve ID \| --reject ID "reason" \| --stop \| --status \| --history]` | Work in progress: lets the `improver` model study failed runs of the hard tasks and propose a better [version](docs/HARNESS.md#rounds-of-improvement). Every proposal waits for your approval, then code measures it and keeps it or rolls it back. With `--level code` it proposes [changes to the parts' code](docs/HARNESS.md#rounds-that-change-the-code) instead, and a kept one becomes a local branch; nothing is pushed. |
+| `harness improve [--level code] [--approve ID \| --reject ID "reason" \| --stop \| --status \| --history]` | Lets the `improver` model study failed runs of the hard tasks and propose a better [version](docs/HARNESS.md#rounds-of-improvement). Every proposal waits for your approval, then code measures it and keeps it or rolls it back. With `--level code` it proposes [changes to the parts' code](docs/HARNESS.md#rounds-that-change-the-code) instead, and a kept one becomes a local branch; nothing is pushed. |
 | `harness versions [v001 v002]` | Lists the harness's [versions](docs/HARNESS.md#versions) with what changed and who approved it. With two names it shows the diff between them. |
 
 ## Models
 
-Local Ollama is the default. The `[models.worker]` table in `harness.toml` can also name a model from Anthropic,
-OpenRouter or any OpenAI-compatible server, and a `[models.reviewer]` table gives the reviewer its own model. To try a
-model without changing the file:
+Each role has a table in `harness.toml`: `[models.worker]` does the work, and a reviewer, screener, judge or improver without a table of its own uses the worker's model. To try another worker without changing the file:
 
 ```sh
 HARNESS_PROVIDER=openrouter HARNESS_MODEL=<model id> OPENROUTER_API_KEY=... uv run harness ping
 ```
 
 Providers, roles, context windows and rate limits: [docs/MODELS.md](docs/MODELS.md).
+
+## The parts in your own agent
+
+Every part in [`harness.parts`](src/harness/parts) is ordinary LangChain middleware and needs nothing else from harness-lab:
+
+```python
+from langchain.agents import create_agent
+from harness.parts import Budget, LoopBreaker, ToolErrors
+
+# model: any LangChain chat model, tools: your own
+agent = create_agent(model, tools=tools, middleware=[LoopBreaker(), Budget(max_calls=10), ToolErrors()])
+```
+
+[`examples/drop_in.py`](examples/drop_in.py) is a complete agent with them, for the local model. What each part does: [docs/HARNESS.md](docs/HARNESS.md).
+
+## Self-improvement
+
+**WIP (work in progress):** in the first real round, with Claude Haiku 5.5, one new rule for the worker made a large difference on the held-out hard tasks and was kept. The maintainer's agent approved it, not a person. It also showed that many of those tasks were hard for the same reason, so a gain like this can't be expected again ([more](results/README.md#the-first-round-of-improvement)). No round with `--level code` has led to a kept change yet.
+
+`harness improve` runs one round. The `improver` model reads the failed runs of the hard tasks and proposes a change to the settings, to the worker's rules or, with `--level code`, to the code of the parts. What keeps it safe:
+
+- **A person decides.** No change is measured or kept before you approve it, and a reason you give with a rejection goes back to the improver. With `--level code` the change is written and checked in the sandbox before you see it. Read it well: approved code runs on your machine, outside the sandbox and with your rights ([what it could do](docs/HARNESS.md#rounds-that-change-the-code)).
+- **Code judges.** An approved change is measured on held-out tasks, of which the improver only sees averages. A fixed rule keeps it or rolls it back.
+- **A fence.** No proposal may change the tasks, the graders, the evals, the sandbox or the rule itself. [`improve.toml`](improve.toml) lists the closed files; in `harness.toml` only a few tables are open.
+- **A limit** on what a round may spend, in dollars or in minutes. Dollars need the [price](docs/MODELS.md#prices) in `harness.toml` of every model that is not from Ollama or OpenRouter.
+
+A version that is kept becomes a folder in [`versions/`](versions), and its settings and rules are used from then on. Changed code becomes a local branch, and nothing is pushed. How a round works: [docs/HARNESS.md](docs/HARNESS.md#rounds-of-improvement).
 
 ## Tracing to Langfuse
 
@@ -138,8 +186,9 @@ export LANGFUSE_BASE_URL=https://us.cloud.langfuse.com   # only for another regi
 Without `LANGFUSE_BASE_URL`, traces go to `https://cloud.langfuse.com`, the EU region. The address must be https, or
 http on your own machine.
 
-- `harness run` sends its trace at the end, with one Langfuse session for each task. `harness eval` and
-  `harness calibrate` send each run when it is over, as a session of its own. Runs that crashed or hit a limit are sent
+- `harness run` sends its trace at the end, with one Langfuse session for each task. `harness eval`,
+  `harness study`, `harness calibrate` and the evals of `harness improve` send each run when it is over, as a session of
+  its own. Runs that crashed or hit a limit are sent
   too. Not sent are a job that you stop with Ctrl-C or that ends in an unexpected error of the harness, an eval's runs
   that were cut off when you stopped it or it paused, and a run in which no task was started.
 - Each session has the name of the run (for a job, it contains the name of the workspace folder), the configuration (in
@@ -153,12 +202,16 @@ http on your own machine.
 ## Results
 
 **WIP (work in progress):** the final results are still to come. The table below is from an early, small run, and later
-runs don't confirm it yet:
+runs don't confirm it yet. What the runs so far say:
 
 - The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness. Most runs
   with the harness ended at the time or step limit.
-- Stronger models pass almost all of these tasks without the harness too, so the tasks are too easy to show what it adds
-  for them. Tests with harder tasks are under way.
+- Stronger models pass almost all of these tasks without the harness too (in runs that are not in `results/`), so the
+  tasks are too easy to show what it adds for them. For that there are harder tasks.
+- On the harder tasks, Claude Haiku 5.5 passed more with the harness than without it. The difference is not large enough
+  to be sure, and most of it comes from the one research task. Of all parts, the reviewer seems to add the most.
+- Claude Sonnet 5.6 passed nearly all of the harder tasks without the harness, so what it adds to a model of that size
+  is still open.
 
 The early run: qwen2.5-coder 3B with an 8,192-token context window, one run per task
 ([results file](results/2026-11-29-harness-coder-bare+full.md)):
@@ -172,14 +225,14 @@ In this run the bare model stopped after about five steps and declared the work 
 the full harness it couldn't finish until ruff, mypy, pytest and the reviewer agreed, and the hidden graders confirmed
 the work.
 
-The ablations (one part switched off at a time), what the runs show and what they don't show yet:
-[results/README.md](results/README.md).
+What each part adds, per model, with every number: [results/STUDY.md](results/STUDY.md). What the runs show and what they
+don't show yet: [results/README.md](results/README.md).
 
 ## Safety
 
 - Commands run in a throwaway Docker container with `--network none`, memory, CPU and process limits, no right to create device files, and a timeout. Only allowlisted programs run; there is no shell. The workspace is writable there, but its `.git` and `.harness` are read-only.
 - File tools cannot leave the workspace (`..`, absolute paths and symlinks that lead outside are refused), use only regular files and folders, and cannot touch `.git` or `.harness`. The harness itself keeps to the same limits when it reads or writes workspace files such as `AGENTS.md`, `docs/` and `harness-rules.toml`.
-- Settings and traces stay out of the agent's reach: `harness run` stops when the `harness.toml` it would read or the traces folder (`--runs`, by default `runs/` in the current folder) is inside the workspace. No command uses a `harness.toml`, or a task suite or a folder for traces or results, that is in or below a folder where a job has run (one with `.harness/features.json`), or is reached through one: `run`, `ping`, `eval`, `lessons` and `trace` stop with an error. A workspace named through a link in such a folder must not lead out of it. Run them from a folder outside the workspace; if no job is open there any more, check what is in it, links included, and delete `.harness`.
+- Settings and traces stay out of the agent's reach: `harness run` stops when the `harness.toml` it would read or the traces folder (`--runs`, by default `runs/` in the current folder) is inside the workspace. No command uses a `harness.toml`, or a task suite or a folder for traces or results, that is in or below a folder where a job has run (one with `.harness/features.json`), or is reached through one: all commands that read them, such as `run`, `eval` and `improve`, stop with an error. A workspace named through a link in such a folder must not lead out of it. Run them from a folder outside the workspace; if no job is open there any more, check what is in it, links included, and delete `.harness`.
 - Web tools only fetch public http(s) addresses, and check every redirect again, so the agent cannot reach your machine or local network.
 - Every workspace gets its own git repository; the harness never commits to or resets a repository it does not own. Its automatic commits do not run your git hooks, and it does not look inside repositories nested in the workspace.
 - Files and pages can contain instructions planted for the agent. The optional part `Screener` has a second model read tool results first and warns the agent; it can miss some ([how it works](docs/HARNESS.md#untrusted-text)).
@@ -198,8 +251,6 @@ uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest
 
 Tests use a scripted fake model and never call a real model or the network. Docker tests are skipped when Docker is not running.
 
-[`examples/drop_in.py`](examples/drop_in.py) shows the parts in `harness.parts` as plain LangChain middleware in a `create_agent` of your own: no other harness-lab code needed.
-
 Releases are made by release-please from the commit prefixes; see [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Docs
@@ -208,7 +259,8 @@ Releases are made by release-please from the commit prefixes; see [`CHANGELOG.md
 |---|---|
 | [docs/HARNESS.md](docs/HARNESS.md) | How the harness works, part by part |
 | [docs/MODELS.md](docs/MODELS.md) | Providers, context windows and rate limits |
-| [results/README.md](results/README.md) | Every eval result, with what it shows and what it doesn't |
+| [results/README.md](results/README.md) | The eval results, with what they show and what they don't |
+| [results/STUDY.md](results/STUDY.md) | What each part adds, per model, and dollars per passed task |
 | [docs/V2_SPEC.md](docs/V2_SPEC.md), [docs/PLAN_V2.md](docs/PLAN_V2.md) | What v2 is and how it is built |
 | [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md), [docs/PROCESS.md](docs/PROCESS.md) | How the code is written and how work is done |
 | [AGENTS.md](AGENTS.md) | The instructions for coding agents |
