@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.8.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.7.0...v1.8.0) (2026-12-26)
+
+
+### Features
+
+* 23 hard tasks that a cheap model mostly fails ([#238](https://github.com/FarukValjevac/Harness-Lab/issues/238)) ([5be7265](https://github.com/FarukValjevac/Harness-Lab/commit/5be726543fd914ae5846da7a7c741f7b00199ebe))
+* end a round that repeats the same proposal ([#254](https://github.com/FarukValjevac/Harness-Lab/issues/254)) ([b163455](https://github.com/FarukValjevac/Harness-Lab/commit/b163455b11e531acc019878384da7453f9c2b66c))
+* let the improver end a round with a reason ([#253](https://github.com/FarukValjevac/Harness-Lab/issues/253)) ([d4228dd](https://github.com/FarukValjevac/Harness-Lab/commit/d4228dd8cf5158fe7c71173e6468b3a9eeea3791))
+* show rounds with nothing to propose in the history ([#255](https://github.com/FarukValjevac/Harness-Lab/issues/255)) ([72240a8](https://github.com/FarukValjevac/Harness-Lab/commit/72240a8484ab9ee5e17a107963b716b5f6221964))
+* v002, the outcome of the first round of improvement ([#241](https://github.com/FarukValjevac/Harness-Lab/issues/241)) ([a26f2c3](https://github.com/FarukValjevac/Harness-Lab/commit/a26f2c3a69263ee1457a76e60b769fedcb046cea))
+
+
+### Bug Fixes
+
+* refuse a workspace below another job's folder ([#245](https://github.com/FarukValjevac/Harness-Lab/issues/245)) ([237fdef](https://github.com/FarukValjevac/Harness-Lab/commit/237fdefeae964f7c791bfd888ed33618bd4d4941))
+* rounds on the code can pass their checks, with the first records ([#244](https://github.com/FarukValjevac/Harness-Lab/issues/244)) ([1f3bda4](https://github.com/FarukValjevac/Harness-Lab/commit/1f3bda4a623926bc84d1f576c41a4052b70336c9))
+
+
+### Documentation
+
+* a study over models, with what each part adds ([#242](https://github.com/FarukValjevac/Harness-Lab/issues/242)) ([b04aaf0](https://github.com/FarukValjevac/Harness-Lab/commit/b04aaf0dfcff6a85ec96fa2d115c4af5ba14ce41))
+* show the 3B model's 0 of 4 to 4 of 4 the same way everywhere ([#247](https://github.com/FarukValjevac/Harness-Lab/issues/247)) ([2179c4e](https://github.com/FarukValjevac/Harness-Lab/commit/2179c4eac209b682ab3b6cd4eb2133de9a1f660b))
+* show the self-improvement result at the top of the README ([#246](https://github.com/FarukValjevac/Harness-Lab/issues/246)) ([9998e38](https://github.com/FarukValjevac/Harness-Lab/commit/9998e384cb37148d05ab6914b992299a41529ea6))
+* the first eval on the hard tasks ([#239](https://github.com/FarukValjevac/Harness-Lab/issues/239)) ([56e27ab](https://github.com/FarukValjevac/Harness-Lab/commit/56e27abf12fdcb4ee68be6f8726f94146d3d9c84))
+* the README for v2 ([#243](https://github.com/FarukValjevac/Harness-Lab/issues/243)) ([b7424e1](https://github.com/FarukValjevac/Harness-Lab/commit/b7424e1069e6429b0eccddf34872d1b40f34256b))
+
 ## [1.7.0](https://github.com/FarukValjevac/Harness-Lab/compare/v1.6.0...v1.7.0) (2026-12-25)
 
 
