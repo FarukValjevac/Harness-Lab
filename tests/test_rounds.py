@@ -38,13 +38,16 @@ RECIPE = call(
     recipe="# Recipe 2\n\nRead what failed, then add one rule that is short.\n",
 )
 MEASURE = call("run_evaluation")
+READ = call("read_results", about="failed_run", run="eval-secret-9")
+NOTHING = call("nothing_to_propose", why="It failed\nby chance.")
 
 
 @dataclass
 class FakeBench:
-    """Scores by rule: with `RULE` 8 of 10 held-out tasks pass, without it 6."""
+    """Scores by rule: how many of the 10 tasks of a split pass with `RULE`, and without it."""
 
     with_rule: int = 8
+    without_rule: int = 6
     measured: list[str] = field(default_factory=list)
     problem: Exception | None = None
     left: int = 0
@@ -62,7 +65,7 @@ class FakeBench:
         return [found.outcome for found in self.found(config, rules, split, repeat)]
 
     def found(self, config: Config, rules: str, split: str, repeat: int) -> list[Measured]:
-        passed = self.with_rule if RULE in rules else 6
+        passed = self.with_rule if RULE in rules else self.without_rule
         runs = [
             Outcome("version", f"{split}-secret-{n}", "code", n < passed, "", 1, 60, dollars=0.1) for n in range(10)
         ]
@@ -284,7 +287,8 @@ def test_the_steps_of_a_round_have_an_order(lab: Lab) -> None:
     assert [answer.split(";")[0] for answer in answers(round)] == [
         "error: there is no approved version",
         "error: first propose a change and measure it",
-        "error: unknown tool 'merge'. Available: read_results, propose_change, run_evaluation, propose_recipe",
+        "error: unknown tool 'merge'. Available: read_results, propose_change, run_evaluation, propose_recipe, "
+        "nothing_to_propose",
     ]
     approve(round)
     after = [answer.split(";")[0] for answer in answers(round)[4:]]
@@ -310,6 +314,43 @@ def test_an_improver_that_gets_nowhere_ends_the_round(lab: Lab) -> None:
     assert found.state["ended"] == f"stopped: the improver used its {MAX_REPLIES} replies"
     assert "you called no tool" in sent(round)[1][-1]["content"]
     assert (lab.records / "r001.json").exists()
+
+
+def test_a_round_with_no_failed_run_to_study_ends_before_the_improver_is_asked(lab: Lab) -> None:
+    before = files(lab)
+    round = steps(lab, bench=FakeBench(without_rule=10))
+    ended = go_on(round).state["ended"]
+    assert ended == "nothing to propose: v001 passed every task that the improver may study"
+    assert record(lab)["ended"] == ended and not sent(round) and status(round) is None
+    (lab.records / "r001.json").unlink()
+    assert files(lab) == before
+
+
+def test_the_improver_ends_the_round_with_a_reason_once_it_read_the_failed_runs(lab: Lab) -> None:
+    wrong = call("read_results", about="failed_run", run="eval-secret-9", start=9999)
+    round = steps(lab, NOTHING, wrong, NOTHING, READ, NOTHING)
+    found = go_on(round)
+    refused = "error: first read every failed run; you have not read eval-secret-9"
+    assert answers(round)[0] == answers(round)[2] == refused
+    assert found.state["ended"] == record(lab)["ended"] == "nothing to propose: It failed by chance."
+    assert record(lab)["tried"] is None and status(round) is None
+    again = steps(lab, call("read_results", about="earlier_rounds"), CHANGE)
+    go_on(again)
+    assert "r001, with recipe r001: nothing to propose: It failed by chance." in answers(again)[0]
+
+
+def test_the_reason_counts_even_in_the_last_reply(lab: Lab) -> None:
+    round = steps(lab, *[READ] * (MAX_REPLIES - 1), NOTHING)
+    assert go_on(round).state["ended"] == "nothing to propose: It failed by chance."
+
+
+def test_an_approved_version_is_measured_before_the_improver_can_end_the_round(lab: Lab) -> None:
+    round = steps(lab, READ, CHANGE, NOTHING, MEASURE, NOTHING)
+    go_on(round)
+    found = approve(round)
+    assert "error: v002 is approved; measure it with run_evaluation first" in answers(round)
+    assert found.state["ended"] == "nothing to propose: It failed by chance."
+    assert record(lab)["written"] and lab.version_in_use() == "v002"
 
 
 def test_files_changed_by_hand_are_not_overwritten(lab: Lab) -> None:

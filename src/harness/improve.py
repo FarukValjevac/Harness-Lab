@@ -15,6 +15,7 @@ from contextvars import Context
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from difflib import unified_diff
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal, TypedDict, cast, get_args
 
@@ -57,12 +58,12 @@ from harness.improve_code import (
     run_checks,
     write_pull_request,
 )
-from harness.improver import Averages, Study, first_call, improver, improver_tools, instructions
+from harness.improver import FAILED, Averages, Study, first_call, improver, improver_tools, instructions
 from harness.parts.tool_repair import argument_error, repaired
 from harness.parts.tools import ToolError, problems
 from harness.purse import Cost, Purse, TooExpensive, spent, unpriced
 from harness.results import MEASURES, RULED, UNGRADED, Outcome, average
-from harness.rounds import Bench, Lab, RoundError, following
+from harness.rounds import NOTHING_TO_PROPOSE, Bench, Lab, RoundError, following
 from harness.tools.shell import Runner
 from harness.trace import Tracer, fan_out, run_meta
 
@@ -127,7 +128,7 @@ MAX_REPLIES = 60
 THREAD: RunnableConfig = {"configurable": {"thread_id": "round"}, "recursion_limit": 3 * MAX_REPLIES}
 TOO_EXPENSIVE = "could not be measured within the round's limit"
 """The improver reads this, so it has no numbers: an estimate can come from a single held-out task."""
-BEGIN = "Begin the round. Go on with one tool call at a time until your recipe is approved."
+BEGIN = "Begin the round. Go on with one tool call at a time until the round is over."
 GO_ON = "Nothing was done, because you called no tool. Call exactly one."
 
 
@@ -247,10 +248,12 @@ class Steps:
         self.bench.models(config)
         same_code(self.lab, state)
         try:
-            self.measured(state, state["version"], state["settings"], state["rules"])
+            scores = self.measured(state, state["version"], state["settings"], state["rules"])
         except TooExpensive as exc:
             self.trace("limit", {"detail": str(exc)})
             return {"ended": f"stopped: the version in use {TOO_EXPENSIVE}"}
+        if all(outcome.passed for outcome in scores.study):
+            return {"ended": f"{NOTHING_TO_PROPOSE}: {state['version']} passed every task that the improver may study"}
         return {}
 
     def think(self, state: State) -> State:
@@ -284,7 +287,7 @@ class Steps:
             answer = f"error: {error}"
         else:
             answer = str(tools[call["name"]].invoke(call["args"]))
-        return update if update.get("proposal") else {**update, **self.answered(state, answer)}
+        return update if update.get("proposal") else {**self.answered(state, answer), **update}
 
     def decide(self, state: State) -> None:
         """Waits for a person. `go_on` saves the decision as the outcome of this step."""
@@ -412,8 +415,18 @@ class Steps:
             update["proposal"] = proposed("recipe", why, shown, {"name": name, "why": why, "text": text})
             return "It waits for a person."
 
-        propose = propose_code if is_code(state) else propose_change
-        return improver_tools(self.known(state), propose, run_evaluation, propose_recipe)
+        def nothing_to_propose(why: str) -> str:
+            if state["tried"] and not state["verdict"]:
+                raise ToolError(f"{state['tried']['name']} is approved; measure it with run_evaluation first")
+            read = failures_read(state)
+            if unread := [run for run in known.failed if run not in read]:
+                raise ToolError(f"first read every failed run; you have not read {', '.join(unread)}")
+            check_text(why)
+            update["ended"] = f"{NOTHING_TO_PROPOSE}: {' '.join(why.split())}"
+            return "The round is over."
+
+        known, propose = self.known(state), propose_code if is_code(state) else propose_change
+        return improver_tools(known, propose, run_evaluation, propose_recipe, nothing_to_propose)
 
     def checked_code(self, state: State, task: str) -> tuple[dict[str, str], str]:
         """What the coder made of the task, by path, and the names of the checks that it passed."""
@@ -534,6 +547,17 @@ def parse_settings(text: str) -> ImproveSettings:
 
 def messages(state: State) -> list[AnyMessage]:
     return cast(list[AnyMessage], messages_from_dict(state["messages"]))
+
+
+def failures_read(state: State) -> set[str]:
+    """The failed runs that the improver opened."""
+    return {
+        str(call["args"].get("run"))
+        for reply, answer in pairwise(messages(state))
+        if isinstance(reply, AIMessage) and isinstance(answer, ToolMessage) and answer.text.startswith(FAILED)
+        for call in reply.tool_calls
+        if call["name"] == "read_results"
+    }
 
 
 def added(state: State, new: list[AnyMessage]) -> list[dict[str, Any]]:

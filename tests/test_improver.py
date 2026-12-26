@@ -28,12 +28,13 @@ def tools(study: Study = STUDY) -> dict[str, StructuredTool]:
     def answer(**arguments: Any) -> str:
         return f"the round got {arguments}"
 
-    found = improver_tools(study, answer, lambda: "kept", answer)
+    found = improver_tools(study, answer, lambda: "kept", answer, answer)
     return {tool.name: tool for tool in found}
 
 
-def test_the_improver_has_these_four_tools() -> None:
-    assert list(tools()) == ["read_results", "propose_change", "run_evaluation", "propose_recipe"]
+def test_the_improver_has_these_five_tools() -> None:
+    names = ["read_results", "propose_change", "run_evaluation", "propose_recipe", "nothing_to_propose"]
+    assert list(tools()) == names
 
 
 def test_held_out_scores_come_as_averages_only() -> None:
@@ -69,6 +70,13 @@ def test_a_proposal_needs_its_reason() -> None:
     assert propose.invoke(change) == f"the round got {change | {'agents_md': ''}}"
     assert "why: Field required" in propose.invoke({"changed": "More steps for the worker."})
     assert "give the new text of harness_toml or agents_md" in propose.invoke(change | {"harness_toml": " "})
+
+
+def test_ending_the_round_needs_a_reason() -> None:
+    end = tools()["nothing_to_propose"]
+    assert end.invoke({}) == "error: invalid arguments for nothing_to_propose: why: Field required"
+    for blank in ("", " " * 20):
+        assert "why: String should have at least 10 characters" in end.invoke({"why": blank})
 
 
 def test_the_recipe_is_wrapped_in_the_goal() -> None:
