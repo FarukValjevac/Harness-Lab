@@ -35,6 +35,10 @@ TRIES = 2
 """How often a run is made within one evaluation, if the judge cannot grade its answer."""
 
 
+NOTHING_TO_PROPOSE = "nothing to propose"
+"""How the end of a round begins in its record if the improver had no proposal. The reason follows."""
+
+
 class RoundError(Exception):
     """Why a round cannot go on. It stays where it is."""
 

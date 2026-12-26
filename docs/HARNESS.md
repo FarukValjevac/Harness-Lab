@@ -222,6 +222,11 @@ next one; `r001.md` is based on what `harness lessons` does and says where it di
    the `harness.toml` and the hard project's `AGENTS.md` in use.
 5. The improver proposes a better recipe, which you approve or reject the same way. The next round follows it.
 
+A round also ends when there is nothing to propose, and the record says why. It ends right after step 1 if the version in
+use passed every task that the improver may study. Later the improver can end it with a reason, but only once it has
+read every failed run, and not while an approved version still has to be measured. Whatever happens, a round ends after
+60 replies of the improver.
+
 A round survives a restart: `harness improve` goes on where it was, and `--status` says where that is. `--stop` ends it:
 what you approved or the verdict decided is still carried out, and a version without a verdict changes nothing. A file
 that you changed by hand meanwhile stays as it is, and the record says so. `--stop` and `--status` work even if
