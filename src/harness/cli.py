@@ -198,14 +198,17 @@ MAX_LINKS = 40
 
 def folders_behind(path: Path) -> list[Path]:
     """Every folder a path lies in once links are followed, and every folder that holds a link on the way."""
-    places = []  # links are looked for in the path as given: its full name may lead through a closed folder
-    for _ in range(MAX_LINKS):
-        link = next((step for step in (*reversed(path.parents), path) if os.path.islink(step)), None)
-        if link is None:
-            break
-        places.append(link.parent)
-        path = link.parent / link.readlink() / path.relative_to(link)
-    real = [Path(os.path.normpath(place.absolute())) for place in (*places, path)]
+    places: list[Path] = []
+    here, steps = Path(), [*reversed(path.parts)]
+    while steps:
+        here = Path(os.path.normpath(here / steps.pop()))  # no link is left in here, so ".." can go by name
+        names = (here, Path(os.path.normpath(here.absolute())))  # either can lead through a closed folder
+        link = next((name for name in names if os.path.islink(name)), None)
+        if link and len(places) < MAX_LINKS:
+            places.append(link.parent)
+            here = link.parent
+            steps += reversed(link.readlink().parts)
+    real = [Path(os.path.normpath(place.absolute())) for place in (*places, here)]
     return [p for r in real for p in (r, *r.parents)]
 
 
@@ -744,6 +747,7 @@ def gen_task(kind: GeneratedKind, seed: int, role: Role, project: Path, out: Pat
 def learn(runs: Path, workspace: Path | None, min_runs: int) -> int:
     if in_a_job(runs) or (workspace and below_another_job(workspace)):
         return 2
+    workspace = workspace and workspace.resolve()  # the folder that was checked, whatever its links do later
     # an eval keeps each run's workspace next to its trace; files in there are the agent's
     traces = sorted(p for p in runs.rglob("trace.jsonl") if "workspace" not in p.relative_to(runs).parts)
     if not traces:

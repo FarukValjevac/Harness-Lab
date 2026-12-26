@@ -739,6 +739,25 @@ def test_a_workspace_keeps_its_own_job_when_its_name_cannot_be_followed(
     assert main(["run", "missing/..", "--resume", "--runs", "../runs"]) == 0
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["run", "missing/../alias", "--task", "task.toml"],
+        ["run", "clean", "--task", "task.toml", "--runs", "missing/../alias"],
+        ["lessons", "missing/../alias"],
+        ["lessons", "--workspace", "missing/../alias"],
+    ],
+)
+def test_a_link_into_a_job_is_seen_after_a_name_that_leads_nowhere(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    Job(ws).start([load_task(ws.parent / "task.toml")])
+    (ws.parent / "alias").symlink_to("ws/sub")
+    monkeypatch.setattr("harness.cli.run_job", lambda *_, **__: pytest.fail("the job went on"))
+    assert main(command) == 2
+    assert f" {ws}, where a job has run" in capsys.readouterr().err
+
+
 def test_run_takes_a_workspace_once_no_folder_above_has_job_state(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     use_model(monkeypatch, lambda: ScriptedModel([]))
     Job(ws).start([load_task(ws.parent / "task.toml")])
