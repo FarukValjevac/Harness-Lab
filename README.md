@@ -44,7 +44,7 @@ harness-lab is a **proof of concept**. I wanted to see harness engineering work,
 
 **Why start with a 3B model.** On purpose. A strong model hides the problems a harness exists to solve. A 3B model guesses file contents, repeats the same failing edit and calls the job done when it isn't, so every part of the harness has visible work to do, and every fix shows up in the traces.
 
-**Why it matters for top-tier models.** I expect that a harness helps at any model size, though my runs with a stronger model don't show it yet ([results](#results)). It depends on clear rules, checks the agent can't skip, and someone reading the traces. Stronger models fail less often, but they take on far bigger jobs, where a mistake costs more and is just as invisible in the model's own answer. That is where I expect the most from the same approach.
+**Why it matters for top-tier models.** I expect that a harness helps at any model size, though my runs don't show it for sure yet ([results](#results)). It depends on clear rules, checks the agent can't skip, and someone reading the traces. Stronger models fail less often, but they take on far bigger jobs, where a mistake costs more and is just as invisible in the model's own answer. That is where I expect the most from the same approach.
 
 The [evals](#results) compare the bare model with the full harness, and with the full harness minus one part at a time, on the same tasks.
 
@@ -231,8 +231,9 @@ The clearest result so far is the round of self-improvement [at the top](#it-wor
 section is about another question: how much the harness adds compared with the same model without its guides, checks,
 reviewer and context reset.
 
-**WIP (work in progress):** that comparison is still open. These runs are on the held-out hard tasks, with the new rule
-in place:
+**WIP (work in progress):** that comparison is still open. These are later, separate runs
+on the held-out hard tasks, with one attempt per task. The new rule is in place in both columns, because it stands in the
+project's `AGENTS.md`, which the model can also open by itself:
 
 | Model | Without those parts | Full harness |
 |---|---|---|
