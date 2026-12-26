@@ -206,8 +206,8 @@ runs don't confirm it yet. What the runs so far say:
 
 - The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness. Most runs
   with the harness ended at the time or step limit.
-- Stronger models pass almost all of these tasks without the harness too (in runs that are not in `results/`), so the tasks are too easy to show what it adds
-  for them. For that there are harder tasks.
+- Stronger models pass almost all of these tasks without the harness too (in runs that are not in `results/`), so the
+  tasks are too easy to show what it adds for them. For that there are harder tasks.
 - On the harder tasks, Claude Haiku 5.5 passed more with the harness than without it. The difference is not large enough
   to be sure, and most of it comes from the one research task. Of all parts, the reviewer seems to add the most.
 - Claude Sonnet 5.6 passed nearly all of the harder tasks without the harness, so what it adds to a model of that size
