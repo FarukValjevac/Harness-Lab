@@ -35,7 +35,7 @@ from harness.improve_code import (
     part_files,
     shared_rate,
 )
-from harness.models import RateLimited, session_models
+from harness.models import MissingKeyError, RateLimited, session_models
 from harness.parts.check_gate import CheckResult
 from harness.parts.tools import ToolError
 from harness.purse import spent
@@ -245,7 +245,19 @@ def test_the_command_says_that_no_round_has_started(
     assert cli.main(["improve", "--level", "code"]) == 1
     error = capsys.readouterr().err
     assert "fails pytest" in error and "the reason" in error
-    assert error.endswith("No round has started; try again with: harness improve --level code\n")
+    assert error.endswith("No round has started; start one with: harness improve --level code --study eval\n")
+
+
+def test_a_missing_key_is_found_before_the_checks(code_lab: Lab) -> None:
+    class NoKey(CodeBench):
+        def models(self, config: Config) -> dict[str, Any]:
+            raise MissingKeyError("set A_KEY")
+
+    runner = FakeRunner()
+    round = replace(steps(code_lab, CHANGE, runner=runner), bench=cast(Bench, NoKey()))
+    with pytest.raises(MissingKeyError):
+        go_on(round)
+    assert not runner.unchanged and status(round) is None
 
 
 def replaced_by_a_link(file: Path) -> None:

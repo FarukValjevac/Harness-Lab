@@ -767,6 +767,15 @@ def test_a_problem_while_measuring_ends_with_a_message(
     assert f"error: {problem}\nThe round stays where it is" in capsys.readouterr().err
 
 
+def test_a_damaged_round_ends_with_a_message(
+    lab: Lab, improve: Callable[..., int], capsys: pytest.CaptureFixture[str]
+) -> None:
+    lab.round_folder().mkdir(parents=True)
+    (lab.round_folder() / "checkpoint.sqlite").write_text("not a database" * 100)
+    assert improve("--status") == 1
+    assert "error: " in capsys.readouterr().err
+
+
 def test_a_wrong_improve_toml_starts_nothing(
     lab: Lab, improve: Callable[..., int], capsys: pytest.CaptureFixture[str]
 ) -> None:

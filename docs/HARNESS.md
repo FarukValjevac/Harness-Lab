@@ -272,7 +272,8 @@ have changed and not committed.
 2. The repository's own checks (`ruff`, `mypy` and the tests without Docker) run on a second copy, in the sandbox and
    with the packages of `uv.lock`. A change that fails one goes back as well, with the end of the report. The copy has no
    graders, solutions, setups or origins of any task, since the report could carry them to the improver. So the few tests
-   that need them do not run here; `NEED_ANSWERS` in `improve_code.py` names them. Run all tests before you merge.
+   that need them do not run here, and neither does the one that compares your settings with the versions.
+   `NEED_ANSWERS` and `NEEDS_A_VERSION` in `improve_code.py` name them. Run all tests before you merge.
 3. You see the reason, the checks that passed and the whole diff. **Read it before you approve: from then on the code
    runs on your machine, outside the sandbox and with your rights.** See below what it could do.
 4. The change is measured with a third copy. Each agent session runs in a process of its own that loads the harness from
@@ -286,8 +287,8 @@ have changed and not committed.
    commands that open the pull request. A branch of that name with other content is never moved: the round asks you to
    rename it.
 
-Some changes can't pass, because tests hold the exact wording and are in the fence: the standard instructions of the
-worker and the reviewer, for example. A round on the settings can change those, in `[harness.instructions]`.
+Some changes can't pass, because tests hold the exact wording and are in the fence: the reviewer's standard
+instructions, for example. A round on the settings can replace those, in `[instructions]`.
 
 Nothing but your reading of the diff protects you from approved code that means harm:
 

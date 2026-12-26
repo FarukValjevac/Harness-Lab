@@ -191,6 +191,7 @@ class Steps:
 
     def begin(self, state: State) -> State:
         recipe = self.lab.newest_recipe()
+        recipe_text = recipe.read_text()
         # each file is read once, before the checks that take minutes: what is saved has to be what was looked at here
         limits, settings = (self.lab.root / "improve.toml").read_text(), self.lab.settings.read_text()
         rules, version = self.lab.rules.read_text(), self.lab.version_in_use()
@@ -212,7 +213,7 @@ class Steps:
             "settings": settings,
             "rules": rules,
             "recipe": recipe.stem,
-            "recipe_text": recipe.read_text(),
+            "recipe_text": recipe_text,
             "limits": limits,
             "messages": [],
             "replies": 0,

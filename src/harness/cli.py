@@ -808,9 +808,13 @@ def improve(args: argparse.Namespace, lab: Lab) -> int:
 
 
 def next_step(steps: Steps) -> str:
-    if status(steps):
+    try:
+        started = status(steps) is not None
+    except JobError:  # what is saved can't be read, which may be the very error to report
+        started = True
+    if started:
         return "The round stays where it is; go on with: harness improve"
-    return "No round has started; try again with: harness improve" + (" --level code" if steps.level == "code" else "")
+    return f"No round has started; start one with: harness improve --level {steps.level} --study {steps.study}"
 
 
 def show_history(lab: Lab) -> int:
