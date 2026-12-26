@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/FarukValjevac/Harness-Lab)](https://github.com/FarukValjevac/Harness-Lab/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A small, readable agent harness that lets a model do real work, from a free local 3B model to Claude, measures how much each part of the harness helps, and can improve itself while a person keeps control.
+A small, readable agent harness that works with any model, from a free local 3B model to Claude, measures how much each part of the harness helps, and can improve itself while a person keeps control.
 
 **The result so far (WIP, work in progress):** in an early, small run, the same free 3B model passed **0 of 4** tasks on its own and **4 of 4** inside the harness. Later runs don't confirm this yet. On harder tasks, a small Claude model passed more with the harness than without it, though not by enough to be sure, and a stronger one passed nearly everything without it ([results](#results)).
 
@@ -18,7 +18,7 @@ harness-lab is a **proof of concept**. I wanted to see harness engineering work,
 
 **Why start with a 3B model.** On purpose. A strong model hides the problems a harness exists to solve. A 3B model guesses file contents, repeats the same failing edit and calls the job done when it isn't, so every part of the harness has visible work to do, and every fix shows up in the traces.
 
-**Why it matters for top-tier models.** The harness doesn't depend on the model's size. It depends on clear rules, checks the agent can't skip, and someone reading the traces. Stronger models fail less often, but they take on far bigger jobs, where a mistake costs more and is just as invisible in the model's own answer. Done right, the same approach around a top-tier model is where the real leverage is.
+**Why it matters for top-tier models.** I expect that a harness helps at any model size, though my runs with a stronger model don't show it yet ([results](#results)). It depends on clear rules, checks the agent can't skip, and someone reading the traces. Stronger models fail less often, but they take on far bigger jobs, where a mistake costs more and is just as invisible in the model's own answer. That is where I expect the most from the same approach.
 
 The [evals](#results) compare the bare model with the full harness, and with the full harness minus one part at a time, on the same tasks.
 
@@ -161,14 +161,14 @@ agent = create_agent(model, tools=tools, middleware=[LoopBreaker(), Budget(max_c
 
 ## Self-improvement
 
-**WIP (work in progress):** in the first real round, with Claude Haiku 5.5, one new rule for the worker made a large difference on the held-out hard tasks and was kept. It also showed that many of those tasks were hard for the same reason, so a gain like this can't be expected again ([more](results/README.md#the-first-round-of-improvement)). A round with `--level code` has not led to a kept change yet.
+**WIP (work in progress):** in the first real round, with Claude Haiku 5.5, one new rule for the worker made a large difference on the held-out hard tasks and was kept. The maintainer's agent approved it, not a person. It also showed that many of those tasks were hard for the same reason, so a gain like this can't be expected again ([more](results/README.md#the-first-round-of-improvement)). No round with `--level code` has led to a kept change yet.
 
 `harness improve` runs one round. The `improver` model reads the failed runs of the hard tasks and proposes a change to the settings, to the worker's rules or, with `--level code`, to the code of the parts. What keeps it safe:
 
 - **A person decides.** No change is measured or kept before you approve it, and a reason you give with a rejection goes back to the improver. With `--level code` the change is written and checked in the sandbox before you see it. Read it well: approved code runs on your machine, outside the sandbox and with your rights ([what it could do](docs/HARNESS.md#rounds-that-change-the-code)).
 - **Code judges.** An approved change is measured on held-out tasks, of which the improver only sees averages. A fixed rule keeps it or rolls it back.
 - **A fence.** No proposal may change the tasks, the graders, the evals, the sandbox or the rule itself. [`improve.toml`](improve.toml) lists the closed files; in `harness.toml` only a few tables are open.
-- **A limit** on what a round may spend, in dollars or in minutes. Dollars need the [price](docs/MODELS.md#prices) of every Anthropic model in `harness.toml`.
+- **A limit** on what a round may spend, in dollars or in minutes. Dollars need the [price](docs/MODELS.md#prices) in `harness.toml` of every model that is not from Ollama or OpenRouter.
 
 A version that is kept becomes a folder in [`versions/`](versions), and its settings and rules are used from then on. Changed code becomes a local branch, and nothing is pushed. How a round works: [docs/HARNESS.md](docs/HARNESS.md#rounds-of-improvement).
 
@@ -186,8 +186,9 @@ export LANGFUSE_BASE_URL=https://us.cloud.langfuse.com   # only for another regi
 Without `LANGFUSE_BASE_URL`, traces go to `https://cloud.langfuse.com`, the EU region. The address must be https, or
 http on your own machine.
 
-- `harness run` sends its trace at the end, with one Langfuse session for each task. `harness eval` and
-  `harness calibrate` send each run when it is over, as a session of its own. Runs that crashed or hit a limit are sent
+- `harness run` sends its trace at the end, with one Langfuse session for each task. `harness eval`,
+  `harness study`, `harness calibrate` and the evals of `harness improve` send each run when it is over, as a session of
+  its own. Runs that crashed or hit a limit are sent
   too. Not sent are a job that you stop with Ctrl-C or that ends in an unexpected error of the harness, an eval's runs
   that were cut off when you stopped it or it paused, and a run in which no task was started.
 - Each session has the name of the run (for a job, it contains the name of the workspace folder), the configuration (in
@@ -205,10 +206,10 @@ runs don't confirm it yet. What the runs so far say:
 
 - The same model on all 12 tasks, on slower machines, passed almost none of them, with or without the harness. Most runs
   with the harness ended at the time or step limit.
-- Stronger models pass almost all of these tasks without the harness too, so the tasks are too easy to show what it adds
+- Stronger models pass almost all of these tasks without the harness too (in runs that are not in `results/`), so the tasks are too easy to show what it adds
   for them. For that there are harder tasks.
 - On the harder tasks, Claude Haiku 5.5 passed more with the harness than without it. The difference is not large enough
-  to be sure. Of all parts, the reviewer seems to add the most.
+  to be sure, and most of it comes from the one research task. Of all parts, the reviewer seems to add the most.
 - Claude Sonnet 5.6 passed nearly all of the harder tasks without the harness, so what it adds to a model of that size
   is still open.
 
@@ -231,7 +232,7 @@ don't show yet: [results/README.md](results/README.md).
 
 - Commands run in a throwaway Docker container with `--network none`, memory, CPU and process limits, no right to create device files, and a timeout. Only allowlisted programs run; there is no shell. The workspace is writable there, but its `.git` and `.harness` are read-only.
 - File tools cannot leave the workspace (`..`, absolute paths and symlinks that lead outside are refused), use only regular files and folders, and cannot touch `.git` or `.harness`. The harness itself keeps to the same limits when it reads or writes workspace files such as `AGENTS.md`, `docs/` and `harness-rules.toml`.
-- Settings and traces stay out of the agent's reach: `harness run` stops when the `harness.toml` it would read or the traces folder (`--runs`, by default `runs/` in the current folder) is inside the workspace. No command uses a `harness.toml`, or a task suite or a folder for traces or results, that is in or below a folder where a job has run (one with `.harness/features.json`), or is reached through one: `run`, `ping`, `eval`, `lessons` and `trace` stop with an error. A workspace named through a link in such a folder must not lead out of it. Run them from a folder outside the workspace; if no job is open there any more, check what is in it, links included, and delete `.harness`.
+- Settings and traces stay out of the agent's reach: `harness run` stops when the `harness.toml` it would read or the traces folder (`--runs`, by default `runs/` in the current folder) is inside the workspace. No command uses a `harness.toml`, or a task suite or a folder for traces or results, that is in or below a folder where a job has run (one with `.harness/features.json`), or is reached through one: all commands that read them, such as `run`, `eval` and `improve`, stop with an error. A workspace named through a link in such a folder must not lead out of it. Run them from a folder outside the workspace; if no job is open there any more, check what is in it, links included, and delete `.harness`.
 - Web tools only fetch public http(s) addresses, and check every redirect again, so the agent cannot reach your machine or local network.
 - Every workspace gets its own git repository; the harness never commits to or resets a repository it does not own. Its automatic commits do not run your git hooks, and it does not look inside repositories nested in the workspace.
 - Files and pages can contain instructions planted for the agent. The optional part `Screener` has a second model read tool results first and warns the agent; it can miss some ([how it works](docs/HARNESS.md#untrusted-text)).
@@ -258,7 +259,7 @@ Releases are made by release-please from the commit prefixes; see [`CHANGELOG.md
 |---|---|
 | [docs/HARNESS.md](docs/HARNESS.md) | How the harness works, part by part |
 | [docs/MODELS.md](docs/MODELS.md) | Providers, context windows and rate limits |
-| [results/README.md](results/README.md) | Every eval result, with what it shows and what it doesn't |
+| [results/README.md](results/README.md) | The eval results, with what they show and what they don't |
 | [results/STUDY.md](results/STUDY.md) | What each part adds, per model, and dollars per passed task |
 | [docs/V2_SPEC.md](docs/V2_SPEC.md), [docs/PLAN_V2.md](docs/PLAN_V2.md) | What v2 is and how it is built |
 | [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md), [docs/PROCESS.md](docs/PROCESS.md) | How the code is written and how work is done |

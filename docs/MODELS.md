@@ -3,8 +3,8 @@
 Each role has its own model, set in [`harness.toml`](../harness.toml): the `worker` writes the code and the research
 answers, the `reviewer` reviews them, the `screener` looks for planted instructions in what tools return (off by
 default, see [HARNESS.md](HARNESS.md#untrusted-text)), the `judge` grades research answers in an eval, and the
-`improver` proposes better versions of the harness. A role without its own `[models.<role>]` table uses the worker's. Local Ollama is the default and
-costs nothing.
+`improver` proposes better versions of the harness. A role without its own `[models.<role>]` table uses the
+worker's. Local Ollama is the default and costs nothing.
 
 ```toml
 [models.worker]
